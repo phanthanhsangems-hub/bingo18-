@@ -1,0 +1,32 @@
+# Secrets
+.env
+*.env
+
+# Database
+data/*.db
+data/backups/
+
+# Models
+model_store/
+*.h5
+*.pkl
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Logs
+logs/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+*.bat

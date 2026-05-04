@@ -1,0 +1,15 @@
+models/
+model_store/
+data/
+logs/
+__pycache__/
+*.pyc
+*.pyo
+*.h5
+*.pkl
+*.db
+*.log
+.git/
+.gitignore
+*.bat
+*.md
