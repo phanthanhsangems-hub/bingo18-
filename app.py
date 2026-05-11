@@ -1,6 +1,7 @@
 import os
 import json
 import time as _time
+import requests
 from collections import Counter
 from datetime import datetime, timezone
 from flask import Flask, jsonify, request, send_from_directory, make_response, render_template, Response
@@ -19,9 +20,61 @@ _CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
 CORS(app, origins=_CORS_ORIGINS)
 db  = DatabaseManager()
 
+# ── Telegram dedup ────────────────────────────────────────────
+_PROCESSED_UPDATES: set = set()
+_PROCESSED_MAX = 1000
+
 # ── P0 Alert throttle ─────────────────────────────────────────
-_last_alert_ts: float = 0.0
-_ALERT_COOLDOWN_SEC   = 600   # 10 minutes between Telegram alerts
+_last_alert_ts: float      = 0.0
+_ALERT_COOLDOWN_SEC        = 600   # 10 minutes between Telegram alerts
+
+# ── Sync lag alert ────────────────────────────────────────────
+_last_sync_alert_ts: float = 0.0
+_SYNC_ALERT_COOLDOWN_SEC   = 3600  # max 1 alert/hour
+_SYNC_LAG_THRESHOLD_MIN    = 60    # alert nếu lag > 60 phút trong giờ game
+
+# ── Size bias alert ───────────────────────────────────────────
+_last_bias_alert_ts: float = 0.0
+_BIAS_ALERT_COOLDOWN_SEC   = 7200  # max 1 alert/2 hours
+_BIAS_HOA_THRESHOLD        = 30.0  # alert nếu predicted HOA% > 30 (actual ~20%)
+
+
+def _check_sync_lag():
+    """Gửi Telegram alert nếu sync lag > threshold trong giờ game. Gọi từ cron endpoint."""
+    global _last_sync_alert_ts
+    try:
+        from zoneinfo import ZoneInfo
+        vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
+        if vn_hour < 6 or vn_hour >= 22:
+            return  # ngoài giờ game, không cần alert
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("SELECT draw_time FROM draw_history ORDER BY draw_number DESC LIMIT 1")
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return
+        draw_dt = row[0]
+        if isinstance(draw_dt, str):
+            draw_dt = datetime.strptime(draw_dt, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        elif not getattr(draw_dt, 'tzinfo', None):
+            draw_dt = draw_dt.replace(tzinfo=timezone.utc)
+        lag_min = (datetime.now(timezone.utc) - draw_dt).total_seconds() / 60
+        if lag_min < _SYNC_LAG_THRESHOLD_MIN:
+            return
+        now_t = _time.monotonic()
+        if now_t - _last_sync_alert_ts < _SYNC_ALERT_COOLDOWN_SEC:
+            return
+        _last_sync_alert_ts = now_t
+        from telegram_bot import TelegramBot
+        TelegramBot().send_message(
+            f"⚠️ <b>Sync Lag Alert</b>\n"
+            f"Lag: <b>{round(lag_min)} phút</b> (ngưỡng {_SYNC_LAG_THRESHOLD_MIN} phút)\n"
+            f"Hãy kiểm tra <code>sync_to_supabase.py --mode watch</code> trên máy local.\n"
+            f"Time: {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"
+        )
+    except Exception:
+        pass
 
 # ── Rate Limiting ─────────────────────────────────────────────
 # Dùng memory storage (Cloud Run stateless – mỗi instance độc lập)
@@ -147,6 +200,7 @@ def auto_predict_cron():
     try:
         from prediction_service import run_prediction_cycle
         result = run_prediction_cycle()
+        _check_sync_lag()
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -242,7 +296,14 @@ def health_check():
                 parsed_dt = last_draw_dt if getattr(last_draw_dt, 'tzinfo', None) else last_draw_dt.replace(tzinfo=timezone.utc)
             lag_sec = (datetime.now(timezone.utc) - parsed_dt).total_seconds()
             lag_min = round(lag_sec / 60, 1)
-            sync_status = "error" if lag_min > 60 else ("warning" if lag_min > 15 else "ok")
+            # Bingo18 chỉ quay 06:00–22:00 VN — ngoài giờ này lag cao là bình thường
+            from zoneinfo import ZoneInfo
+            vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
+            _is_game_off = vn_hour < 6 or vn_hour >= 22
+            if _is_game_off:
+                sync_status = "ok"
+            else:
+                sync_status = "error" if lag_min > 60 else ("warning" if lag_min > 15 else "ok")
             draw_time_str = parsed_dt.isoformat()
         else:
             last_draw_num = 0
@@ -265,7 +326,7 @@ def health_check():
 
     # ── Model health ──────────────────────────────────────────
     _MS_THRESHOLD   = 3.0   # % multiset exact match
-    _SIZE_THRESHOLD = 30.0  # % size category match
+    _SIZE_THRESHOLD = 25.0  # % size category match (baseline ~33%, alert only if significantly below)
     try:
         cur.execute(
             "SELECT draw_number, full_time_vietnam FROM predictions_vn ORDER BY draw_number DESC LIMIT 1"
@@ -277,9 +338,10 @@ def health_check():
         # Both win rates over last 100 evaluated predictions
         cur.execute("""
             SELECT COUNT(*),
-                   COALESCE(SUM(CASE WHEN is_win      THEN 1 ELSE 0 END), 0)
+                   COALESCE(SUM(CASE WHEN is_win      THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END), 0)
             FROM (
-                SELECT is_win FROM prediction_results
+                SELECT is_win, is_win_size FROM prediction_results
                 WHERE actual_numbers IS NOT NULL
                 ORDER BY created_at DESC LIMIT 100
             ) sub
@@ -319,6 +381,35 @@ def health_check():
             "status":                    "warning",
         }
 
+    # ── Prediction staleness check ────────────────────────────
+    try:
+        last_draw_num = result["components"].get("sync", {}).get("last_draw_number") or 0
+        last_pred_num = result["components"].get("model", {}).get("last_prediction_number") or 0
+        pred_gap      = max(0, last_draw_num - last_pred_num)
+
+        from zoneinfo import ZoneInfo as _ZI
+        _vn_hour = datetime.now(_ZI("Asia/Ho_Chi_Minh")).hour
+        _game_on = 6 <= _vn_hour < 22
+
+        if not _game_on:
+            gap_status = "ok"
+        elif pred_gap >= 5:
+            gap_status = "error"
+        elif pred_gap >= 2:
+            gap_status = "warning"
+        else:
+            gap_status = "ok"
+
+        result["components"]["prediction_gap"] = {
+            "last_draw_number":      last_draw_num,
+            "last_prediction_number": last_pred_num,
+            "gap_draws":             pred_gap,
+            "game_hours_active":     _game_on,
+            "status":                gap_status,
+        }
+    except Exception:
+        pass
+
     conn.close()
 
     # ── Aggregate overall status ──────────────────────────────
@@ -328,6 +419,12 @@ def health_check():
     elif "warning" in statuses:
         result["status"] = "warning"
 
+    # ── Size bias alert (background, non-blocking) ───────────
+    try:
+        _check_size_bias()
+    except Exception:
+        pass
+
     # ── Throttled Telegram alert on ERROR ─────────────────────
     if result["status"] == "error":
         now_t = _time.monotonic()
@@ -335,11 +432,16 @@ def health_check():
             _last_alert_ts = now_t
             try:
                 from telegram_bot import TelegramBot
-                bad = [k for k, v in result["components"].items() if v["status"] == "error"]
+                bad  = [k for k, v in result["components"].items() if v["status"] == "error"]
+                gap  = result["components"].get("prediction_gap", {})
+                extra = (f"\n⚠️ Prediction gap: {gap.get('gap_draws')} kỳ "
+                         f"(draw #{gap.get('last_draw_number')} vs pred #{gap.get('last_prediction_number')})"
+                         if gap.get("status") == "error" else "")
                 TelegramBot().send_message(
                     f"🚨 <b>Bingo18 P0 Alert</b>\n"
                     f"Status: ERROR\n"
-                    f"Components: {', '.join(bad)}\n"
+                    f"Components: {', '.join(bad)}"
+                    f"{extra}\n"
                     f"Time: {result['timestamp']}"
                 )
             except Exception:
@@ -442,6 +544,29 @@ def get_number_frequency():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/transition-stats')
+def get_transition_stats():
+    """P(next_size | prev_sum) and top-3 next sums, computed from full draw history."""
+    try:
+        from prediction_service import _transition_cache, _query_transition_probs
+        # Use live cache if available, else query fresh
+        cache = _transition_cache
+        if cache and cache.get('probs'):
+            probs    = cache['probs']
+            top_sums = cache.get('top_sums', {})
+            loaded_at = cache.get('loaded_at', 0)
+        else:
+            probs, top_sums = _query_transition_probs(db)
+            loaded_at = 0
+        return jsonify({
+            "probs":     {str(k): v for k, v in probs.items()},
+            "top_sums":  {str(k): v for k, v in top_sums.items()},
+            "loaded_at": loaded_at,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/api/next_prediction')
 def get_next_prediction():
     try:
@@ -449,7 +574,7 @@ def get_next_prediction():
         cur  = conn.cursor()
         cur.execute(
             "SELECT predicted_numbers, confidence, model_name, draw_number, "
-            "full_time_vietnam, display_time_vietnam "
+            "full_time_vietnam, display_time_vietnam, vote_breakdown "
             "FROM predictions_vn ORDER BY draw_number DESC LIMIT 1")
         row = conn.cursor().fetchone() if False else cur.fetchone()
         conn.close()
@@ -458,6 +583,7 @@ def get_next_prediction():
 
         raw_conf   = float(row[1]) if row[1] else 0.0
         model_name = row[2]
+        vb_raw     = row[6]
 
         # Apply calibration: replace raw model score with historical win rate
         try:
@@ -467,15 +593,21 @@ def get_next_prediction():
         except Exception:
             win_prob, cal_meta = raw_conf, {}
 
+        try:
+            vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+        except Exception:
+            vb = None
+
         return jsonify({
             "predicted_numbers":    json.loads(row[0]) if isinstance(row[0], str) else row[0],
-            "confidence":           win_prob,      # calibrated — honest P(win)
-            "raw_confidence":       raw_conf,      # model's internal score
+            "confidence":           win_prob,
+            "raw_confidence":       raw_conf,
             "calibration":          cal_meta,
             "model_name":           model_name,
             "draw_number":          row[3],
             "prediction_time":      str(row[4]) if row[4] else None,
             "display_time_vietnam": str(row[5]) if row[5] else None,
+            "vote_breakdown":       vb,
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -618,6 +750,393 @@ def win_rate_history():
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/size-distribution')
+@limiter.limit("30 per minute")
+def size_distribution():
+    """Phân bố SIZE predicted vs actual, last N draws."""
+    try:
+        n    = min(int(request.args.get('n', 100)), 500)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT cat, COUNT(*) FROM (
+                    SELECT CASE WHEN sum_value<=9 THEN 'NHO' WHEN sum_value<=11 THEN 'HOA' ELSE 'LON' END AS cat
+                    FROM draw_history ORDER BY draw_number DESC LIMIT %s
+                ) s GROUP BY cat
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT cat, COUNT(*) FROM (
+                    SELECT CASE WHEN sum_value<=9 THEN 'NHO' WHEN sum_value<=11 THEN 'HOA' ELSE 'LON' END AS cat
+                    FROM draw_history ORDER BY draw_number DESC LIMIT ?
+                ) s GROUP BY cat
+            """, (n,))
+        actual = {r[0]: r[1] for r in cur.fetchall()}
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT cat, COUNT(*) FROM (
+                    SELECT CASE WHEN s<=9 THEN 'NHO' WHEN s<=11 THEN 'HOA' ELSE 'LON' END AS cat
+                    FROM (
+                        SELECT (SELECT SUM(v::int) FROM json_array_elements_text(predicted_numbers::json) v) AS s
+                        FROM predictions ORDER BY draw_number DESC LIMIT %s
+                    ) inner_q
+                ) sub GROUP BY cat
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT cat, COUNT(*) FROM (
+                    SELECT CASE WHEN s<=9 THEN 'NHO' WHEN s<=11 THEN 'HOA' ELSE 'LON' END AS cat
+                    FROM (
+                        SELECT SUM(CAST(je.value AS INTEGER)) AS s
+                        FROM predictions p, json_each(p.predicted_numbers) je
+                        GROUP BY p.id ORDER BY p.draw_number DESC LIMIT ?
+                    ) inner_q
+                ) sub GROUP BY cat
+            """, (n,))
+        predicted = {r[0]: r[1] for r in cur.fetchall()}
+        conn.close()
+
+        ta = sum(actual.values()) or 1
+        tp = sum(predicted.values()) or 1
+        dist = {}
+        for cat in ['NHO', 'HOA', 'LON']:
+            dist[cat] = {
+                'actual_n':   actual.get(cat, 0),
+                'actual_pct': round(actual.get(cat, 0) / ta * 100, 1),
+                'pred_n':     predicted.get(cat, 0),
+                'pred_pct':   round(predicted.get(cat, 0) / tp * 100, 1),
+            }
+        return jsonify({'n': n, 'distribution': dist,
+                        'total_actual': ta, 'total_predicted': tp})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/voter-stats')
+@limiter.limit("30 per minute")
+def voter_stats():
+    """Per-voter SIZE accuracy from stored vote_breakdown (last N predictions)."""
+    try:
+        n    = min(int(request.args.get('n', 200)), 1000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        # Fetch vote_breakdown + actual SIZE for each evaluated prediction
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.vote_breakdown,
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL
+                  AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT p.vote_breakdown, 'NHO' as actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        voter_acc = defaultdict(lambda: {'correct': 0, 'total': 0,
+                                          'votes_nho': 0, 'votes_hoa': 0, 'votes_lon': 0})
+        for vb_raw, actual_size in rows:
+            try:
+                vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+                if not vb:
+                    continue
+                # Use per-voter SIZE from all_votes if available, else fall back to majority voters list
+                all_votes = vb.get('all_votes')
+                if all_votes:
+                    for voter_name, voted_size in all_votes.items():
+                        voter_acc[voter_name]['total'] += 1
+                        voter_acc[voter_name][f'votes_{voted_size.lower()}'] += 1
+                        if voted_size == actual_size:
+                            voter_acc[voter_name]['correct'] += 1
+                else:
+                    # Legacy: only majority voters recorded; use majority_size as their vote
+                    m_size = vb.get('majority_size', 'NHO')
+                    for voter_name in vb.get('voters', []):
+                        voter_acc[voter_name]['total'] += 1
+                        voter_acc[voter_name][f'votes_{m_size.lower()}'] += 1
+                        if m_size == actual_size:
+                            voter_acc[voter_name]['correct'] += 1
+            except Exception:
+                continue
+
+        baseline = 0.375
+        voter_list = []
+        for name, acc in voter_acc.items():
+            t = acc['total']
+            if t < 5:
+                continue
+            wr = round(acc['correct'] / t, 4) if t > 0 else 0
+            voter_list.append({
+                'voter':    name,
+                'total':    t,
+                'wins':     acc['correct'],
+                'win_rate': wr,
+                'edge':     round(wr - baseline, 4),
+                'size_votes': {
+                    'NHO': acc['votes_nho'],
+                    'HOA': acc['votes_hoa'],
+                    'LON': acc['votes_lon'],
+                }
+            })
+        voter_list.sort(key=lambda x: x['win_rate'], reverse=True)
+
+        note = f"Phân tích {len(rows)} kỳ. Mỗi voter: SIZE vote của họ vs actual SIZE (baseline ~37.5%)"
+        return jsonify({'n': n, 'rows_analyzed': len(rows), 'voters': voter_list, 'note': note})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/size-accuracy')
+@limiter.limit("30 per minute")
+def size_accuracy():
+    """Win rate broken down by predicted SIZE — last N evaluated predictions."""
+    try:
+        n    = min(int(request.args.get('n', 200)), 1000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT pred_size, COUNT(*) AS total,
+                       SUM(CASE WHEN is_win THEN 1 ELSE 0 END) AS wins
+                FROM (
+                    SELECT pr.is_win,
+                        CASE
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS pred_size
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC LIMIT %s
+                ) sub
+                GROUP BY pred_size
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT pred_size, COUNT(*) AS total,
+                       SUM(CASE WHEN is_win THEN 1 ELSE 0 END) AS wins
+                FROM (
+                    SELECT pr.is_win,
+                        CASE
+                            WHEN (SELECT SUM(CAST(je.value AS INTEGER)) FROM json_each(p.predicted_numbers) je) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(CAST(je.value AS INTEGER)) FROM json_each(p.predicted_numbers) je) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS pred_size
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC LIMIT ?
+                ) sub
+                GROUP BY pred_size
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        result = {}
+        total_all = sum(r[1] for r in rows)
+        for pred_size, total, wins in rows:
+            wr = round(wins / total, 4) if total > 0 else 0
+            result[pred_size] = {
+                'total':    total,
+                'wins':     wins,
+                'win_rate': wr,
+                'pct_of_predictions': round(total / total_all * 100, 1) if total_all else 0,
+            }
+        # Baseline for each SIZE: P(correct SIZE guess) = P(actual SIZE)
+        # NHO ≈ 37.5%, HOA ≈ 25%, LON ≈ 37.5%
+        baselines = {'NHO': 0.375, 'HOA': 0.25, 'LON': 0.375}
+        for cat, base in baselines.items():
+            if cat in result:
+                result[cat]['baseline'] = base
+                result[cat]['edge'] = round(result[cat]['win_rate'] - base, 4)
+
+        return jsonify({'n': n, 'by_size': result, 'total': total_all})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/size-confusion')
+@limiter.limit("30 per minute")
+def size_confusion():
+    """3×3 confusion matrix: predicted SIZE vs actual SIZE for last N evaluated predictions."""
+    try:
+        n = min(int(request.args.get('n', 300)), 1000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS pred_size,
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT 'NHO' AS pred_size, 'NHO' AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        matrix = defaultdict(lambda: defaultdict(int))
+        for pred_size, actual_size in rows:
+            matrix[pred_size][actual_size] += 1
+
+        # Total per predicted SIZE (row totals)
+        sizes = ['NHO', 'HOA', 'LON']
+        result = {}
+        for ps in sizes:
+            row_total = sum(matrix[ps].values())
+            result[ps] = {
+                'total': row_total,
+                'actual': {asz: matrix[ps][asz] for asz in sizes},
+                'win_rate': round(matrix[ps][ps] / row_total, 4) if row_total else 0,
+            }
+        return jsonify({'n': len(rows), 'matrix': result})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/daily-trend')
+@limiter.limit("30 per minute")
+def daily_trend():
+    """Win rate per VN day for the last 7 days."""
+    try:
+        days = min(int(request.args.get('days', 7)), 30)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS vn_date,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END) AS wins
+                FROM prediction_results pr
+                WHERE pr.created_at >= NOW() - INTERVAL '1 day' * %s
+                GROUP BY vn_date
+                ORDER BY vn_date ASC
+            """, (days,))
+        else:
+            cur.execute("""
+                SELECT date(created_at, '+7 hours') AS vn_date,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN is_win THEN 1 ELSE 0 END) AS wins
+                FROM prediction_results
+                WHERE created_at >= datetime('now', '-' || ? || ' days')
+                GROUP BY vn_date
+                ORDER BY vn_date ASC
+            """, (days,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        trend = []
+        for vn_date, total, wins in rows:
+            wr = round(wins / total, 4) if total > 0 else 0
+            trend.append({
+                'date':     str(vn_date),
+                'total':    total,
+                'wins':     wins,
+                'losses':   total - wins,
+                'win_rate': wr,
+            })
+        return jsonify({'days': days, 'trend': trend})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+def _check_size_bias():
+    """Gửi Telegram alert nếu HOA predicted > threshold. Gọi từ health check."""
+    global _last_bias_alert_ts
+    try:
+        now_t = _time.monotonic()
+        if now_t - _last_bias_alert_ts < _BIAS_ALERT_COOLDOWN_SEC:
+            return
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    COUNT(*) as total,
+                    SUM(CASE WHEN s<=9 THEN 1 ELSE 0 END) as nho,
+                    SUM(CASE WHEN s BETWEEN 10 AND 11 THEN 1 ELSE 0 END) as hoa,
+                    SUM(CASE WHEN s>=12 THEN 1 ELSE 0 END) as lon
+                FROM (
+                    SELECT (SELECT SUM(v::int) FROM json_array_elements_text(predicted_numbers::json) v) AS s
+                    FROM predictions ORDER BY draw_number DESC LIMIT 50
+                ) sub
+            """)
+        else:
+            cur.execute("""
+                SELECT COUNT(*) as total,
+                    SUM(CASE WHEN s<=9 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN s BETWEEN 10 AND 11 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN s>=12 THEN 1 ELSE 0 END)
+                FROM (
+                    SELECT SUM(CAST(je.value AS INTEGER)) AS s
+                    FROM predictions p, json_each(p.predicted_numbers) je
+                    GROUP BY p.id ORDER BY p.draw_number DESC LIMIT 50
+                ) sub
+            """)
+        row = cur.fetchone()
+        conn.close()
+        if not row or not row[0]:
+            return
+        total = row[0]
+        hoa_pct = round((row[2] or 0) / total * 100, 1)
+        if hoa_pct <= _BIAS_HOA_THRESHOLD:
+            return
+        _last_bias_alert_ts = now_t
+        nho_pct = round((row[1] or 0) / total * 100, 1)
+        lon_pct = round((row[3] or 0) / total * 100, 1)
+        from telegram_bot import TelegramBot
+        TelegramBot().send_message(
+            f"⚠️ <b>Size Bias Alert</b>\n"
+            f"HOA dự đoán: <b>{hoa_pct}%</b> (thực tế ~20%)\n"
+            f"50 kỳ gần nhất: NHO={nho_pct}% HOA={hoa_pct}% LON={lon_pct}%\n"
+            f"SizePredictor có thể cần điều chỉnh."
+        )
+    except Exception:
+        pass
 
 
 @app.route('/api/model-performance')
@@ -822,6 +1341,104 @@ def retrain_models():
     })
 
 
+@app.route('/api/weekly-summary', methods=['GET', 'POST'])
+@limiter.limit("5 per minute")
+def weekly_summary():
+    """Tổng kết tuần (7 ngày qua theo giờ VN). Cloud Scheduler có thể gọi mỗi Chủ nhật."""
+    from datetime import datetime, timedelta, timezone
+    from telegram_bot import TelegramBot
+
+    try:
+        from database import USE_POSTGRES as _USE_PG
+        vn_tz   = timezone(timedelta(hours=7))
+        now_vn  = datetime.now(vn_tz)
+
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        # Tổng 7 ngày
+        if _USE_PG:
+            cur.execute("""
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END) AS wins,
+                       SUM(CASE WHEN COALESCE(pr.is_win_sum, FALSE) THEN 1 ELSE 0 END) AS sum_wins
+                FROM prediction_results pr
+                WHERE pr.created_at >= NOW() - INTERVAL '7 days'
+            """)
+        else:
+            cur.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN COALESCE(is_win_sum, 0) THEN 1 ELSE 0 END)
+                FROM prediction_results
+                WHERE created_at >= datetime('now', '-7 days')
+            """)
+        row = cur.fetchone()
+        total = row[0] or 0
+        wins  = row[1] or 0
+        sum_wins = row[2] or 0
+        losses = total - wins
+        wr = wins / total if total > 0 else 0
+        sum_wr = sum_wins / total if total > 0 else 0
+
+        # Ngày tốt nhất trong tuần
+        if _USE_PG:
+            cur.execute("""
+                SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d,
+                       COUNT(*) AS t,
+                       SUM(CASE WHEN is_win THEN 1 ELSE 0 END) AS w
+                FROM prediction_results
+                WHERE created_at >= NOW() - INTERVAL '7 days'
+                GROUP BY d ORDER BY w::float/NULLIF(t,0) DESC LIMIT 1
+            """)
+        else:
+            cur.execute("""
+                SELECT date(created_at,'+7 hours') AS d, COUNT(*) AS t,
+                       SUM(CASE WHEN is_win THEN 1 ELSE 0 END) AS w
+                FROM prediction_results
+                WHERE created_at >= datetime('now','-7 days')
+                GROUP BY d ORDER BY CAST(w AS FLOAT)/MAX(t) DESC LIMIT 1
+            """)
+        best_row = cur.fetchone()
+        best_day = f"{best_row[0]} ({best_row[2]}/{best_row[1]} = {best_row[2]/best_row[1]*100:.0f}%)" if best_row and best_row[1] else "N/A"
+
+        conn.close()
+
+        if total == 0:
+            return jsonify({"status": "empty", "message": "Không có dữ liệu 7 ngày qua."})
+
+        week_icon = "🏆" if wr >= 0.42 else ("✅" if wr >= 0.37 else "⚠️")
+        msg = (
+            f"{week_icon} <b>TỔNG KẾT TUẦN {now_vn.strftime('%d/%m/%Y')}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"📊 <b>Tổng kỳ (7 ngày):</b> {total}\n"
+            f"✅ Thắng SIZE: <b>{wins}</b>  ({wr*100:.1f}%)\n"
+            f"🎯 Đúng tổng: <b>{sum_wins}</b>  ({sum_wr*100:.1f}%)\n"
+            f"❌ Thua: <b>{losses}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"🌟 Ngày tốt nhất: {best_day}\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"🕐 Báo cáo lúc {now_vn.strftime('%H:%M')} giờ VN"
+        )
+
+        tg   = TelegramBot()
+        sent = tg.send_message(msg)
+
+        return jsonify({
+            "status":       "ok" if sent else "partial",
+            "total":        total,
+            "wins":         wins,
+            "losses":       losses,
+            "win_rate":     round(wr, 4),
+            "sum_wins":     sum_wins,
+            "sum_win_rate": round(sum_wr, 4),
+            "best_day":     best_day,
+            "telegram_sent": sent,
+        })
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @app.route('/api/daily-summary', methods=['GET', 'POST'])
 @limiter.limit("10 per minute")
 def daily_summary():
@@ -847,14 +1464,16 @@ def daily_summary():
             cur.execute("""
                 SELECT COUNT(*) AS total,
                        SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END) AS wins,
-                       SUM(pr.match_count) AS total_matches
+                       SUM(pr.match_count) AS total_matches,
+                       SUM(CASE WHEN COALESCE(pr.is_win_sum, FALSE) THEN 1 ELSE 0 END) AS sum_wins
                 FROM prediction_results pr
                 JOIN predictions p ON p.id = pr.prediction_id
                 WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
             """)
         else:
             cur.execute("""
-                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END), SUM(match_count)
+                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END), SUM(match_count),
+                       SUM(CASE WHEN COALESCE(is_win_sum, 0) THEN 1 ELSE 0 END)
                 FROM prediction_results
                 WHERE date(created_at, '+7 hours') = date('now', '+7 hours')
             """)
@@ -862,7 +1481,9 @@ def daily_summary():
         total = row[0] or 0
         wins  = row[1] or 0
         total_matches = row[2] or 0
+        sum_wins = row[3] or 0
         win_rate = (wins / total) if total > 0 else 0
+        sum_win_rate = (sum_wins / total) if total > 0 else 0
         losses   = total - wins
 
         # Phân tích theo từng model hôm nay
@@ -927,10 +1548,10 @@ def daily_summary():
             f"{status_icon} <b>TỔNG KẾT NGÀY {now_vn.strftime('%d/%m/%Y')}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"📊 <b>Tổng kỳ dự đoán:</b> {total}\n"
-            f"✅ Thắng: <b>{wins}</b>\n"
+            f"✅ Thắng SIZE: <b>{wins}</b>  ({win_rate*100:.1f}%)\n"
+            f"🎯 Đúng tổng: <b>{sum_wins}</b>  ({sum_win_rate*100:.1f}%)\n"
             f"❌ Thua: <b>{losses}</b>\n"
-            f"🎯 Win Rate: <b>{win_rate*100:.2f}%</b>\n"
-            f"🔢 Tổng số khớp: {total_matches}/3 × {total}\n"
+            f"🔢 Số khớp: {total_matches}/3 × {total}\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"🔥 Win streak dài nhất: <b>{max_streak} kỳ</b>\n"
             f"❄️ Loss streak dài nhất: <b>{max_losing} kỳ</b>\n"
@@ -958,6 +1579,8 @@ def daily_summary():
             "wins":              wins,
             "losses":            losses,
             "win_rate":          round(win_rate, 4),
+            "sum_wins":          sum_wins,
+            "sum_win_rate":      round(sum_win_rate, 4),
             "max_win_streak":    max_streak,
             "max_loss_streak":   max_losing,
             "telegram_sent":     sent,
@@ -1009,6 +1632,47 @@ def learning_status():
         wins_24h  = row[1] or 0
         win_rate_24h = (wins_24h / total_24h) if total_24h > 0 else 0
 
+        # Win rate last 50 draws (draw-count window, not time — reflects post-fix accuracy)
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN COALESCE(is_win_sum, FALSE) THEN 1 ELSE 0 END)
+                FROM (
+                    SELECT is_win, is_win_sum FROM prediction_results
+                    ORDER BY draw_number DESC LIMIT 50
+                ) sub
+            """)
+        else:
+            cur.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN COALESCE(is_win_sum, 0) THEN 1 ELSE 0 END)
+                FROM (
+                    SELECT is_win, is_win_sum FROM prediction_results
+                    ORDER BY draw_number DESC LIMIT 50
+                ) sub
+            """)
+        row50 = cur.fetchone()
+        total_50  = row50[0] or 0
+        wins_50   = row50[1] or 0
+        sum_wins_50 = row50[2] or 0
+        win_rate_50 = (wins_50 / total_50) if total_50 > 0 else 0
+
+        # Current win/loss streak (last draw decides streak type)
+        cur.execute("""
+            SELECT is_win FROM prediction_results
+            ORDER BY draw_number DESC LIMIT 30
+        """)
+        streak_rows = [r[0] for r in cur.fetchall()]
+        current_streak = 0
+        streak_type = None
+        if streak_rows:
+            streak_type = 'win' if streak_rows[0] else 'loss'
+            for w in streak_rows:
+                if bool(w) == (streak_type == 'win'):
+                    current_streak += 1
+                else:
+                    break
+
         # Markov transitions đã học
         cur.execute("SELECT COUNT(*) FROM markov_transitions")
         markov_states = cur.fetchone()[0]
@@ -1027,6 +1691,12 @@ def learning_status():
             "learned_last_24h":      learned_24h,
             "win_rate_last_24h":     round(win_rate_24h, 4),
             "total_wins_24h":        wins_24h,
+            "win_rate_last_50":      round(win_rate_50, 4),
+            "wins_last_50":          wins_50,
+            "total_last_50":         total_50,
+            "sum_wins_last_50":      sum_wins_50,
+            "current_streak":        current_streak,
+            "current_streak_type":   streak_type,
             "markov_states_learned": markov_states,
             "last_prediction_time":  str(last_pred_time) if last_pred_time else None,
             "currently_predicting":  next_predicting,
@@ -1513,11 +2183,616 @@ def _fallback_dashboard() -> str:
 </html>'''
 
 
+# ── Telegram helpers ──────────────────────────────────────────
+def _tg_reply(bot_token: str, chat_id: str, text: str,
+              reply_markup: dict = None, parse_mode: str = "HTML"):
+    payload = {"chat_id": chat_id, "text": text, "parse_mode": parse_mode}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{bot_token}/sendMessage",
+            json=payload, timeout=10
+        )
+    except Exception:
+        pass
+
+
+def _tg_main_keyboard():
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🎯 Dự đoán", "callback_data": "/predict"},
+                {"text": "📊 Thống kê", "callback_data": "/stats"},
+            ],
+            [
+                {"text": "📋 10 kỳ gần nhất", "callback_data": "/history 10"},
+                {"text": "🔍 Trạng thái", "callback_data": "/status"},
+            ],
+        ]
+    }
+
+
+def _tg_cmd_predict(conn, reply):
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT p.draw_number, p.predicted_numbers, p.model_name, p.confidence,
+               p.created_at, pr.is_win, pr.actual_numbers
+        FROM predictions p
+        LEFT JOIN prediction_results pr ON p.draw_number = pr.draw_number
+        ORDER BY p.draw_number DESC LIMIT 1
+    """)
+    row = cur.fetchone()
+    if not row:
+        reply("⚠️ Chưa có dự đoán nào trong DB.")
+        return
+    draw_num, pred_nums, model, conf, created_at, is_win, actual = row
+    import ast as _ast
+    if isinstance(pred_nums, str):
+        pred_nums = _ast.literal_eval(pred_nums)
+    nums_str = " - ".join(str(n) for n in pred_nums)
+    conf_str = f"{conf:.1%}" if conf else "N/A"
+    if is_win is None:
+        verdict = "⏳ Chưa có kết quả"
+    elif is_win:
+        actual_str = " - ".join(str(n) for n in (actual if isinstance(actual, list) else _ast.literal_eval(actual or "[]")))
+        verdict = f"✅ THẮNG | Thực tế: <b>{actual_str}</b>"
+    else:
+        actual_str = " - ".join(str(n) for n in (actual if isinstance(actual, list) else _ast.literal_eval(actual or "[]")))
+        verdict = f"❌ THUA | Thực tế: <b>{actual_str}</b>"
+    reply(
+        f"🎯 <b>DỰ ĐOÁN KỲ #{draw_num}</b>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"🔢 Số dự đoán: <b>{nums_str}</b>\n"
+        f"📊 Tin cậy: <b>{conf_str}</b>\n"
+        f"🤖 Model: {model}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"{verdict}"
+    )
+
+
+def _tg_cmd_status(conn, reply):
+    from zoneinfo import ZoneInfo
+    vn_now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+    cur = conn.cursor()
+    # Kỳ mới nhất
+    cur.execute("SELECT draw_number, draw_time FROM draw_history ORDER BY draw_number DESC LIMIT 1")
+    row = cur.fetchone()
+    last_draw, last_time = (row[0], row[1]) if row else (0, None)
+    if last_time:
+        if hasattr(last_time, 'tzinfo') and last_time.tzinfo is None:
+            last_time = last_time.replace(tzinfo=timezone.utc)
+        lag = round((datetime.now(timezone.utc) - last_time.astimezone(timezone.utc)).total_seconds() / 60, 1)
+        last_time_vn = last_time.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m")
+    else:
+        lag, last_time_vn = None, "N/A"
+    # Win rate 24h
+    cur.execute("""
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN is_win THEN 1 ELSE 0 END), 0)
+        FROM prediction_results
+        WHERE actual_numbers IS NOT NULL
+          AND created_at > NOW() - INTERVAL '24 hours'
+    """)
+    r24 = cur.fetchone()
+    n24, w24 = (r24[0], r24[1]) if r24 else (0, 0)
+    wr24 = f"{w24/n24:.1%}" if n24 else "N/A"
+    # Tổng dự đoán
+    cur.execute("SELECT COUNT(*) FROM predictions")
+    total_preds = cur.fetchone()[0]
+    vn_hour = vn_now.hour
+    game_status = "🟢 Đang quay" if 6 <= vn_hour < 22 else "🔴 Đã đóng"
+    lag_str = f"{lag} phút" if lag else "N/A"
+    reply(
+        f"🔍 <b>TRẠNG THÁI HỆ THỐNG</b>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"🕐 VN: {vn_now.strftime('%H:%M %d/%m/%Y')}\n"
+        f"🎰 Game: {game_status}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"📌 Kỳ cuối: <b>#{last_draw}</b> ({last_time_vn})\n"
+        f"⏱ Lag sync: {lag_str}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"📈 Win rate 24h: <b>{wr24}</b> ({w24}/{n24})\n"
+        f"📦 Tổng dự đoán: {total_preds:,}\n"
+        f"🗄 DB: ✅ Online"
+    )
+
+
+def _tg_cmd_stats(conn, reply):
+    cur = conn.cursor()
+    # 24h
+    cur.execute("""
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN is_win THEN 1 ELSE 0 END),0),
+               COALESCE(SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END),0)
+        FROM prediction_results
+        WHERE actual_numbers IS NOT NULL
+          AND created_at > NOW() - INTERVAL '24 hours'
+    """)
+    r = cur.fetchone(); n24,w24,ws24 = r if r else (0,0,0)
+    # 7 ngày
+    cur.execute("""
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN is_win THEN 1 ELSE 0 END),0),
+               COALESCE(SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END),0)
+        FROM prediction_results
+        WHERE actual_numbers IS NOT NULL
+          AND created_at > NOW() - INTERVAL '7 days'
+    """)
+    r = cur.fetchone(); n7,w7,ws7 = r if r else (0,0,0)
+    # Model tốt nhất
+    cur.execute("""
+        SELECT model_name, win_rate, total_predictions
+        FROM model_stats
+        WHERE total_predictions > 0
+        ORDER BY win_rate DESC LIMIT 3
+    """)
+    models = cur.fetchall()
+    model_lines = "\n".join(
+        f"  {'🥇' if i==0 else '🥈' if i==1 else '🥉'} {m[0]}: <b>{m[1]:.1%}</b> ({m[2]} kỳ)"
+        for i, m in enumerate(models)
+    ) if models else "  Chưa có dữ liệu"
+    def pct(w, n): return f"{w/n:.1%}" if n else "N/A"
+    reply(
+        f"📊 <b>THỐNG KÊ HIỆU SUẤT</b>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>24 giờ qua:</b>\n"
+        f"  Số/Size: <b>{pct(w24,n24)}</b> / {pct(ws24,n24)}  ({n24} kỳ)\n"
+        f"<b>7 ngày qua:</b>\n"
+        f"  Số/Size: <b>{pct(w7,n7)}</b> / {pct(ws7,n7)}  ({n7} kỳ)\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>Top model:</b>\n{model_lines}"
+    )
+
+
+def _tg_cmd_history(conn, reply, n: int = 10):
+    import ast as _ast
+    from zoneinfo import ZoneInfo
+    n = max(1, min(n, 20))
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT dh.draw_number, dh.draw_time, dh.numbers,
+               p.predicted_numbers, pr.is_win
+        FROM draw_history dh
+        LEFT JOIN predictions p ON dh.draw_number = p.draw_number
+        LEFT JOIN prediction_results pr ON dh.draw_number = pr.draw_number
+        ORDER BY dh.draw_number DESC LIMIT %s
+    """, (n,))
+    rows = cur.fetchall()
+    if not rows:
+        reply("⚠️ Không có dữ liệu.")
+        return
+    lines = [f"📋 <b>{n} KỲ GẦN NHẤT</b>"]
+    for draw_num, draw_time, numbers, pred, is_win in rows:
+        if isinstance(numbers, str):
+            numbers = _ast.literal_eval(numbers)
+        nums_str = "-".join(str(x) for x in numbers)
+        if draw_time:
+            if hasattr(draw_time,'tzinfo') and draw_time.tzinfo is None:
+                draw_time = draw_time.replace(tzinfo=timezone.utc)
+            t = draw_time.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
+        else:
+            t = "--:--"
+        win_icon = "✅" if is_win else ("❌" if is_win is False else "⏳")
+        lines.append(f"{win_icon} <b>#{draw_num}</b> {t} | <code>{nums_str}</code>")
+    reply("\n".join(lines))
+
+
+# ── Telegram AI Chat ──────────────────────────────────────────
+def _tg_ai_chat(conn, user_message: str, reply):
+    """Gọi LLM với context DB, trả lời tiếng Việt qua Telegram."""
+    import ast as _ast
+
+    # 1. Thu thập context từ DB
+    cur = conn.cursor()
+    # 10 kỳ gần nhất
+    cur.execute("""
+        SELECT draw_number, numbers, size_category, sum_value
+        FROM draw_history ORDER BY draw_number DESC LIMIT 10
+    """)
+    rows = cur.fetchall()
+    draws_ctx = ""
+    for dn, nums, cat, sv in reversed(rows):
+        if isinstance(nums, str):
+            try: nums = _ast.literal_eval(nums)
+            except Exception: pass
+        nums_str = "-".join(str(x) for x in nums) if isinstance(nums, list) else str(nums)
+        draws_ctx += f"  #{dn}: {nums_str} tổng={sv} ({cat})\n"
+
+    # Win rate 24h
+    cur.execute("""
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN is_win THEN 1 ELSE 0 END),0)
+        FROM prediction_results
+        WHERE actual_numbers IS NOT NULL
+          AND created_at > NOW() - INTERVAL '24 hours'
+    """)
+    r = cur.fetchone(); n24, w24 = (r[0], r[1]) if r else (0, 0)
+    wr24 = f"{w24/n24:.1%}" if n24 else "N/A"
+
+    # Dự đoán mới nhất
+    cur.execute("""
+        SELECT draw_number, predicted_numbers, model_name, confidence
+        FROM predictions ORDER BY draw_number DESC LIMIT 1
+    """)
+    pr = cur.fetchone()
+    if pr:
+        pnums = pr[1]
+        if isinstance(pnums, str):
+            try: pnums = _ast.literal_eval(pnums)
+            except Exception: pass
+        pred_ctx = (f"Dự đoán kỳ #{pr[0]}: "
+                    f"{'-'.join(str(x) for x in pnums) if isinstance(pnums, list) else pnums} "
+                    f"(model={pr[2]}, conf={pr[3]:.1%})" if pr[3] else f"(model={pr[2]})")
+    else:
+        pred_ctx = "Chưa có dự đoán."
+
+    from zoneinfo import ZoneInfo
+    vn_now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
+
+    system_prompt = (
+        "Bạn là trợ lý AI của hệ thống dự đoán Bingo18 (xổ số Việt Nam).\n"
+        "Luật game: mỗi kỳ rút 3 số (1–6), tổng 3–9=NHO, 10–11=HOA, 12–18=LON.\n"
+        "Trả lời ngắn gọn, thân thiện, bằng tiếng Việt. Tối đa 200 từ.\n"
+        "Không bịa số liệu ngoài context được cung cấp."
+    )
+    user_prompt = (
+        f"[Context hệ thống - {vn_now}]\n"
+        f"10 kỳ gần nhất:\n{draws_ctx}"
+        f"Win rate 24h: {wr24} ({w24}/{n24} kỳ)\n"
+        f"Dự đoán mới nhất: {pred_ctx}\n\n"
+        f"[Câu hỏi của người dùng]\n{user_message}"
+    )
+
+    # 2. Gọi LLM: Groq (nhanh) → Gemini (fallback)
+    groq_key   = config.GROQ_API_KEY   if hasattr(config, 'GROQ_API_KEY')   else os.environ.get('GROQ_API_KEY', '')
+    gemini_key = config.GEMINI_API_KEY if hasattr(config, 'GEMINI_API_KEY') else os.environ.get('GEMINI_API_KEY', '')
+    openrouter_key = config.OPENROUTER_API_KEY if hasattr(config, 'OPENROUTER_API_KEY') else os.environ.get('OPENROUTER_API_KEY', '')
+
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user",   "content": user_prompt},
+    ]
+    answer = None
+
+    # Thử Groq trước (latency ~1s)
+    if groq_key and not answer:
+        try:
+            r = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                json={"model": "llama-3.3-70b-versatile", "messages": messages,
+                      "max_tokens": 400, "temperature": 0.5},
+                headers={"Authorization": f"Bearer {groq_key}",
+                         "Content-Type": "application/json"},
+                timeout=15,
+            )
+            if r.ok:
+                answer = r.json()["choices"][0]["message"]["content"].strip()
+        except Exception:
+            pass
+
+    # Fallback: OpenRouter
+    if openrouter_key and not answer:
+        try:
+            r = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                json={"model": "openrouter/auto", "messages": messages,
+                      "max_tokens": 400, "temperature": 0.5},
+                headers={"Authorization": f"Bearer {openrouter_key}",
+                         "Content-Type": "application/json",
+                         "HTTP-Referer": "https://bingo18-633959711537.asia-southeast1.run.app"},
+                timeout=20,
+            )
+            if r.ok:
+                answer = r.json()["choices"][0]["message"]["content"].strip()
+        except Exception:
+            pass
+
+    # Fallback: Gemini
+    if gemini_key and not answer:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-2.0-flash:generateContent?key={gemini_key}",
+                json={"contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}],
+                      "generationConfig": {"temperature": 0.5, "maxOutputTokens": 400}},
+                headers={"Content-Type": "application/json"},
+                timeout=20,
+            )
+            if r.ok:
+                answer = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception:
+            pass
+
+    if answer:
+        reply(f"🤖 {answer}")
+    else:
+        reply("⚠️ AI tạm thời không khả dụng. Thử lại sau hoặc dùng /status, /stats.")
+
+
+# ── Telegram Webhook: commands + ảnh → vision AI ─────────────
+@app.route('/telegram/webhook', methods=['POST'])
+def telegram_webhook():
+    import logging as _log
+    _wlog = _log.getLogger("telegram_webhook")
+    try:
+        update = request.get_json(force=True, silent=True) or {}
+
+        # Dedup: bỏ qua nếu update_id đã xử lý (Telegram có thể retry)
+        uid = update.get("update_id")
+        if uid:
+            if uid in _PROCESSED_UPDATES:
+                return jsonify({"ok": True})
+            _PROCESSED_UPDATES.add(uid)
+            if len(_PROCESSED_UPDATES) > _PROCESSED_MAX:
+                _PROCESSED_UPDATES.pop()
+
+        # Hỗ trợ cả message và callback_query (inline keyboard)
+        cb = update.get("callback_query")
+        if cb:
+            message  = cb.get("message") or {}
+            chat_id  = str(message.get("chat", {}).get("id", ""))
+            text_msg = cb.get("data", "")
+            # Ack callback
+            try:
+                requests.post(
+                    f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/answerCallbackQuery",
+                    json={"callback_query_id": cb["id"]}, timeout=5
+                )
+            except Exception:
+                pass
+        else:
+            message  = update.get("message") or update.get("edited_message") or {}
+            chat_id  = str(message.get("chat", {}).get("id", ""))
+            text_msg = message.get("text", "")
+
+        bot_token = config.TELEGRAM_BOT_TOKEN
+
+        def reply(text: str, markup=None):
+            _tg_reply(bot_token, chat_id, text, reply_markup=markup)
+
+        # ── Auth: chỉ phản hồi chat được cấu hình ────────────
+        if chat_id and str(config.TELEGRAM_CHAT_ID) and chat_id != str(config.TELEGRAM_CHAT_ID):
+            return jsonify({"ok": True})
+
+        # ── Xử lý lệnh text ──────────────────────────────────
+        photos = message.get("photo")
+        cmd = text_msg.split()[0].lower().split("@")[0] if text_msg.strip() else ""
+
+        if cmd in ("/start", "/help"):
+            reply(
+                "🤖 <b>BINGO18 BOT</b>\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                "Chọn lệnh hoặc gõ:\n"
+                "/predict — Dự đoán kỳ tiếp theo\n"
+                "/stats   — Thống kê win rate\n"
+                "/history — 10 kỳ gần nhất\n"
+                "/status  — Trạng thái hệ thống\n"
+                "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
+                markup=_tg_main_keyboard()
+            )
+            return jsonify({"ok": True})
+
+        if cmd in ("/predict", "/stats", "/status", "/history"):
+            conn2 = None
+            try:
+                conn2 = db.get_connection()
+                if cmd == "/predict":
+                    _tg_cmd_predict(conn2, reply)
+                elif cmd == "/stats":
+                    _tg_cmd_stats(conn2, reply)
+                elif cmd == "/status":
+                    _tg_cmd_status(conn2, reply)
+                elif cmd == "/history":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+                    _tg_cmd_history(conn2, reply, n)
+            except Exception as ce:
+                _wlog.error("Command %s error: %s", cmd, ce)
+                reply(f"❌ Lỗi: {str(ce)[:200]}")
+            finally:
+                if conn2:
+                    try: conn2.close()
+                    except Exception: pass
+            return jsonify({"ok": True})
+
+        if not photos and not text_msg.startswith("/") and text_msg.strip():
+            # Tin nhắn tự do → AI chat
+            conn2 = None
+            try:
+                conn2 = db.get_connection()
+                _tg_ai_chat(conn2, text_msg.strip(), reply)
+            except Exception as ce:
+                _wlog.error("AI chat error: %s", ce)
+                reply("❌ Lỗi xử lý tin nhắn.")
+            finally:
+                if conn2:
+                    try: conn2.close()
+                    except Exception: pass
+            return jsonify({"ok": True})
+
+        if not photos:
+            return jsonify({"ok": True})
+
+        # Báo ngay lập tức cho user biết đang xử lý
+        reply("⏳ Đang đọc phiếu cược...")
+
+        # Chạy async để tránh Telegram 60s webhook timeout
+        import threading
+        _cap_token   = bot_token
+        _cap_chat    = chat_id
+        _cap_file_id = photos[-1]["file_id"]
+        _cap_log     = _wlog
+
+        def _process_photo():
+            def _reply(text):
+                _tg_reply(_cap_token, _cap_chat, text)
+            try:
+                # ── Download ảnh ──────────────────────────────────
+                gf = requests.get(
+                    f"https://api.telegram.org/bot{_cap_token}/getFile",
+                    params={"file_id": _cap_file_id}, timeout=10)
+                fp = gf.json()["result"]["file_path"]
+                image_bytes = requests.get(
+                    f"https://api.telegram.org/file/bot{_cap_token}/{fp}",
+                    timeout=30).content
+
+                import concurrent.futures, psycopg2, ast as _ast
+
+                # ── Probs query chạy song song với Vision extraction ──
+                def _fetch_probs():
+                    if not config.DATABASE_URL:
+                        return {}, 0
+                    try:
+                        c = psycopg2.connect(config.DATABASE_URL)
+                        try:
+                            cur = c.cursor()
+                            cur.execute(
+                                "SELECT numbers FROM draw_history "
+                                "WHERE numbers IS NOT NULL ORDER BY draw_number DESC LIMIT 500")
+                            counts = {}
+                            for (nums,) in cur.fetchall():
+                                if isinstance(nums, str):
+                                    nums = _ast.literal_eval(nums)
+                                try:
+                                    s = sum(int(n) for n in nums)
+                                    if 3 <= s <= 18:
+                                        counts[s] = counts.get(s, 0) + 1
+                                except Exception:
+                                    pass
+                            w = sum(counts.values())
+                            return ({k: v / w for k, v in counts.items()} if w else {}), w
+                        finally:
+                            c.close()
+                    except Exception as pe:
+                        _cap_log.warning("Prob query failed: %s", pe)
+                        return {}, 0
+
+                from image_processor import extract_from_image, format_result
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                    fut_probs  = ex.submit(_fetch_probs)
+                    fut_vision = ex.submit(extract_from_image, image_bytes)
+                    data              = fut_vision.result(timeout=30)
+                    probs, window     = fut_probs.result(timeout=5)
+
+                _cap_log.info("Extracted: %s", data)
+
+                # ── 1 DB connection: lookup + insert ──────────────
+                if config.DATABASE_URL:
+                    try:
+                        conn = psycopg2.connect(config.DATABASE_URL)
+                        try:
+                            cur = conn.cursor()
+                            # Lookup kết quả nếu ảnh không có
+                            if data.get("actual_result") is None and data.get("draw_number"):
+                                cur.execute(
+                                    "SELECT numbers FROM draw_history WHERE draw_number = %s LIMIT 1",
+                                    (data["draw_number"],))
+                                row_draw = cur.fetchone()
+                                if row_draw and row_draw[0]:
+                                    nums = row_draw[0]
+                                    if isinstance(nums, str):
+                                        nums = _ast.literal_eval(nums)
+                                    tong = sum(int(n) for n in nums)
+                                    if 3 <= tong <= 18:
+                                        data["actual_result"] = tong
+                                        data["actual_numbers"] = nums
+                            # Insert
+                            cur.execute("""
+                                SELECT insert_and_analyze_betting(
+                                    %s, %s, %s, %s,
+                                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                    %s, %s, %s, %s, %s, %s,
+                                    %s, %s, %s, %s, %s, %s,
+                                    %s, %s
+                                )
+                            """, (
+                                data["draw_number"],
+                                data["nho_bet"],  data["hoa_bet"],  data["lon_bet"],
+                                data["tong_3"],   data["tong_4"],   data["tong_5"],
+                                data["tong_6"],   data["tong_7"],   data["tong_8"],
+                                data["tong_9"],   data["tong_10"],  data["tong_11"],
+                                data["tong_12"],  data["tong_13"],  data["tong_14"],
+                                data["tong_15"],  data["tong_16"],  data["tong_17"],
+                                data["tong_18"],
+                                data["bo_ba_111"], data["bo_ba_222"], data["bo_ba_333"],
+                                data["bo_ba_444"], data["bo_ba_555"], data["bo_ba_666"],
+                                data.get("bo_2_11", 0), data.get("bo_2_22", 0), data.get("bo_2_33", 0),
+                                data.get("bo_2_44", 0), data.get("bo_2_55", 0), data.get("bo_2_66", 0),
+                                data.get("bo_ba_bat_ki", 0),
+                                data["actual_result"],
+                            ))
+                            conn.commit()
+                        finally:
+                            conn.close()
+                    except Exception as db_err:
+                        _cap_log.warning("DB ops failed: %s", db_err)
+
+                _reply(format_result(data, probs=probs, window=window))
+
+            except Exception as e:
+                import concurrent.futures as _cf
+                _cap_log.error("Photo processing error: %s (%s)", type(e).__name__, e)
+                try:
+                    if isinstance(e, _cf.TimeoutError):
+                        _reply("❌ Vision AI timeout (>30s). Thử gửi lại ảnh.")
+                    elif "All vision APIs failed" in str(e) or "vision" in type(e).__name__.lower():
+                        _reply("❌ Tất cả Vision AI đều lỗi. Thử gửi lại ảnh.")
+                    else:
+                        err_msg = str(e) or type(e).__name__
+                        _reply(f"❌ Lỗi xử lý: {err_msg[:200]}")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_process_photo, daemon=True).start()
+
+    except Exception as e:
+        _log.getLogger("telegram_webhook").error("Webhook error: %s", e)
+        try:
+            reply(f"❌ Lỗi xử lý: {str(e)[:200]}")
+        except Exception:
+            pass
+
+    return jsonify({"ok": True})
+
+
+@app.route('/telegram/set-webhook', methods=['POST'])
+def set_telegram_webhook():
+    """One-time setup: register webhook URL with Telegram."""
+    secret = request.headers.get("X-Admin-Secret", "")
+    if secret != config.ADMIN_SECRET_KEY:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    webhook_url = f"https://bingo18-633959711537.asia-southeast1.run.app/telegram/webhook"
+    bot_token   = config.TELEGRAM_BOT_TOKEN
+    r = requests.post(
+        f"https://api.telegram.org/bot{bot_token}/setWebhook",
+        json={"url": webhook_url, "drop_pending_updates": True},
+        timeout=10
+    )
+    return jsonify(r.json())
+
+
 def create_app():
     import logging
+    import threading
     logging.basicConfig(
         level=getattr(logging, config.LOG_LEVEL.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
+
+    def _warm_transition_cache():
+        try:
+            from prediction_service import _ensure_transition_cache
+            conn = db.get_connection()
+            cur  = conn.cursor()
+            cur.execute("SELECT MAX(draw_number) FROM draw_history")
+            latest = cur.fetchone()[0] or 0
+            conn.close()
+            _ensure_transition_cache(db, latest)
+        except Exception as e:
+            logging.getLogger(__name__).warning("Transition cache warm-up failed: %s", e)
+
+    threading.Thread(target=_warm_transition_cache, daemon=True).start()
     return app
 
 

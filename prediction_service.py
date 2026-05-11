@@ -15,7 +15,7 @@ from typing import List, Optional, Tuple
 
 import config
 from database import DatabaseManager
-from models import HybridModel, MarkovModel, ColdNumberModel, FWBRModel, MLEnsembleModel, ModelSelector
+from models import HybridModel, MarkovModel, ColdNumberModel, FWBRModel, MLEnsembleModel, ModelSelector, SizePredictor, ComboColdModel
 from ensemble_model import VotingEnsemble
 from lstm_model import BingoPredictor
 from telegram_bot import TelegramBot
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 MODEL_SAVE_PATH = os.path.join(config.MODELS_PATH, "hybrid_model.pkl")
 ALL_MODEL_NAMES = [
     'markov_order_2', 'cold_number_window_30', 'fwbr_w30', 'fwbr_w60',
-    'ml_ensemble', 'hybrid_model', 'lstm', 'voting_ensemble',
+    'ml_ensemble', 'hybrid_model', 'lstm', 'voting_ensemble', 'majority_vote',
 ]
 
 # ── Lazy singleton (tồn tại trong 1 container instance) ──────
@@ -41,24 +41,34 @@ def invalidate_model_cache():
     logger.info("🔄 Đã xóa cache model. Các request tiếp theo sẽ load model mới.")
 
 def _background_retrain():
-    """Hàm chạy ngầm để train lại model mà không làm lag web"""
+    """Retrain HybridModel + SizePredictor từ 500 kỳ gần nhất, chạy ngầm."""
     try:
-        logger.info("Bắt đầu lấy dữ liệu để Retrain...")
+        logger.info("Auto-Retrain: bắt đầu...")
         db = DatabaseManager()
-        df = db.get_recent_draws(500) # Lấy 500 kỳ gần nhất
-        
-        if len(df) >= 50:
-            hybrid = HybridModel()
-            hybrid.train(df)
-            hybrid.save(MODEL_SAVE_PATH)
-            
-            # Sau khi lưu model mới, xóa cache để hệ thống load lại
-            invalidate_model_cache()
-            logger.info("✅ Auto-Retrain hoàn tất! Sẵn sàng dự đoán với dữ liệu mới.")
-        else:
-            logger.warning("Không đủ dữ liệu để retrain (cần ít nhất 50 kỳ).")
+        df = db.get_recent_draws(500)
+
+        if len(df) < 50:
+            logger.warning("Auto-Retrain: không đủ data (%d rows).", len(df))
+            return
+
+        hybrid = HybridModel()
+        hybrid.train(df)
+        hybrid.save(MODEL_SAVE_PATH)
+
+        size_pred = SizePredictor(decay_rate=0.005)
+        size_pred.train(df)
+
+        # Ghi trực tiếp vào cache thay vì invalidate → tránh reload toàn bộ
+        global _model_cache
+        with _model_cache_lock:
+            if _model_cache is not None:
+                old = _model_cache
+                _model_cache = (hybrid, old[1], old[2], old[3], size_pred)
+            # Nếu cache chưa có, để None — lần sau _get_models() sẽ rebuild đầy đủ
+
+        logger.info("Auto-Retrain: hoàn tất (df=%d rows).", len(df))
     except Exception as e:
-        logger.error(f"❌ Lỗi trong quá trình Auto-Retrain: {e}")
+        logger.error("Auto-Retrain error: %s", e)
         traceback.print_exc()
 
 def _get_models(db):
@@ -96,11 +106,22 @@ def _get_models(db):
                   fwbr, fwbr60, hybrid.ml_model, hybrid, lstm, ensemble]:
             selector.add_model(m)
 
-        _model_cache = (hybrid, selector, fwbr, ensemble)
+        size_pred = SizePredictor(decay_rate=0.005)
+        if len(df) >= 30:
+            size_pred.train(df)
+
+        # Pre-warm transition cache so first prediction has full signal
+        try:
+            if len(df) > 0:
+                _ensure_transition_cache(db, int(df.iloc[0]['draw_number']))
+        except Exception:
+            pass
+
+        _model_cache = (hybrid, selector, fwbr, ensemble, size_pred)
         return _model_cache
 
 # ── Ban-list diversity ────────────────────────────────────────
-BAN_WINDOW = 10   # số kỳ gần nhất không được lặp combo
+BAN_WINDOW = 8    # số kỳ gần nhất không được lặp combo
 
 def _get_banned_combos(db: DatabaseManager) -> set:
     """Trả về set các combo (tuple sorted) đã predict trong BAN_WINDOW kỳ gần nhất."""
@@ -153,6 +174,113 @@ def get_diverse_prediction(history: List[List[int]], banned: set,
     return list(scored[0])
 
 
+# ── Blended cold score for combo selection ──────────────────
+def _build_recent_freq(df, window: int = 30):
+    """Returns (combo_freq, num_freq, sum_freq) from last `window` draws."""
+    from models import _parse_numbers as _pn
+    combo_freq: Counter = Counter()
+    num_freq: Counter   = Counter()
+    sum_freq: Counter   = Counter()
+    for row in df.head(window).itertuples():
+        nums = [int(x) for x in _pn(row.numbers)]
+        combo_freq[tuple(sorted(nums))] += 1
+        for n in nums:
+            num_freq[n] += 1
+        sum_freq[sum(nums)] += 1
+    return combo_freq, num_freq, sum_freq
+
+
+def _cold_score(combo: tuple, combo_freq: Counter, num_freq: Counter,
+                sum_freq: Counter = None) -> float:
+    """Lower = colder = better prediction target.
+    Blends combo-level, number-level, and sum-level recency.
+    18 possible sums → avg ~1.67 appearances per 30 draws; 0.10 weight keeps sum gentle.
+    """
+    c = combo_freq.get(combo, 0)
+    n = sum(num_freq.get(x, 0) for x in combo) / 3.0
+    s = (sum_freq.get(sum(combo), 0) / 1.5) if sum_freq else 0.0
+    return c + 0.25 * n + 0.10 * s
+
+
+# ── Dynamic voter weight cache ───────────────────────────────
+_voter_weight_cache: dict = {}
+_voter_weight_ts: int = 0
+_VOTER_WEIGHT_MIN_SAMPLES = 30   # per-voter minimum before applying multiplier
+_VOTER_WEIGHT_REFRESH_EVERY = 50  # draws between refreshes
+
+def _get_voter_multipliers(db, current_draw: int) -> dict:
+    """
+    Returns {voter_name: multiplier} where multiplier = voter_size_accuracy / baseline.
+    Multiplier > 1.0 → voter is above baseline → upweight their confidence.
+    Only applied if voter has ≥ _VOTER_WEIGHT_MIN_SAMPLES evaluated predictions.
+    Falls back to 1.0 per voter when insufficient data.
+    """
+    global _voter_weight_cache, _voter_weight_ts
+    if _voter_weight_cache and (current_draw - _voter_weight_ts) < _VOTER_WEIGHT_REFRESH_EVERY:
+        return _voter_weight_cache
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        ph   = db._ph()
+        if config.DATABASE_URL:
+            cur.execute("""
+                SELECT p.vote_breakdown,
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL
+                  AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT 200
+            """)
+        else:
+            cur.execute("""
+                SELECT p.vote_breakdown, 'NHO' AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT 200
+            """)
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        acc = defaultdict(lambda: {'correct': 0, 'total': 0})
+        for vb_raw, actual_size in rows:
+            try:
+                vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+                all_votes = (vb or {}).get('all_votes')
+                if all_votes:
+                    for voter_name, voted_size in all_votes.items():
+                        acc[voter_name]['total'] += 1
+                        if voted_size == actual_size:
+                            acc[voter_name]['correct'] += 1
+            except Exception:
+                continue
+
+        baseline = 0.375
+        multipliers = {}
+        for name, a in acc.items():
+            t = a['total']
+            if t >= _VOTER_WEIGHT_MIN_SAMPLES:
+                wr   = a['correct'] / t
+                mult = max(0.4, min(wr / baseline, 2.5))
+                multipliers[name] = round(mult, 3)
+
+        _voter_weight_cache = multipliers
+        _voter_weight_ts    = current_draw
+        if multipliers:
+            logger.info("VoterWeights (n=%d): %s", len(rows),
+                        {k: f"{v:.2f}x" for k, v in sorted(multipliers.items())})
+        return multipliers
+    except Exception as e:
+        logger.warning("VoterWeights load error: %s", e)
+        return {}
+
+
 # ── system_config reader ─────────────────────────────────────
 def _get_active_model_from_config(db):
     """Read model_selection_mode and active_model from system_config table."""
@@ -174,6 +302,207 @@ def _get_active_model_from_config(db):
         return 'auto', 'hybrid_model'
 
 
+# ── Size predictor adjustment ────────────────────────────────
+_SIZE_ADJUST_THRESHOLD = 0.38         # only swap if predictor beats this confidence
+_SIZE_ADJUST_THRESHOLD_HOA = 0.72     # HOA swap needs very high confidence (12.5% recent win rate vs 22% actual)
+_HOA_VOTE_SHARE_MIN = 0.65            # HOA must own >65% of total vote weight to win majority_vote
+_TRANSITION_ADJUST_THRESHOLD = 0.38  # only act when transition signal above NHO/LON baseline (~37%)
+_TRANSITION_REFRESH_INTERVAL = 100   # recompute from DB every N new draws (~25 min of game time)
+
+# Static fallback — used when DB query hasn't run yet
+_TRANSITION_PROBS = {
+    3:  {'NHO': 0.367, 'HOA': 0.262, 'LON': 0.371},
+    4:  {'NHO': 0.372, 'HOA': 0.273, 'LON': 0.355},
+    5:  {'NHO': 0.349, 'HOA': 0.289, 'LON': 0.362},
+    6:  {'NHO': 0.347, 'HOA': 0.283, 'LON': 0.369},
+    7:  {'NHO': 0.363, 'HOA': 0.263, 'LON': 0.374},
+    8:  {'NHO': 0.369, 'HOA': 0.266, 'LON': 0.365},
+    9:  {'NHO': 0.373, 'HOA': 0.262, 'LON': 0.365},
+    10: {'NHO': 0.374, 'HOA': 0.264, 'LON': 0.361},
+    11: {'NHO': 0.374, 'HOA': 0.265, 'LON': 0.361},
+    12: {'NHO': 0.371, 'HOA': 0.271, 'LON': 0.358},
+    13: {'NHO': 0.364, 'HOA': 0.261, 'LON': 0.375},
+    14: {'NHO': 0.378, 'HOA': 0.257, 'LON': 0.365},
+    15: {'NHO': 0.377, 'HOA': 0.250, 'LON': 0.373},
+    16: {'NHO': 0.376, 'HOA': 0.266, 'LON': 0.358},
+    17: {'NHO': 0.358, 'HOA': 0.273, 'LON': 0.369},
+    18: {'NHO': 0.377, 'HOA': 0.242, 'LON': 0.381},
+}
+_TRANSITION_FALLBACK = {'NHO': 0.370, 'HOA': 0.265, 'LON': 0.365}
+
+# ── Dynamic transition cache ──────────────────────────────────
+_transition_cache: dict = {}           # {probs: {...}, top_sums: {...}, loaded_at: int}
+_transition_cache_lock = threading.Lock()
+
+def _query_transition_probs(db) -> tuple:
+    """Query DB for P(next_size|prev_sum) and top-3 next sums. Returns (probs, top_sums)."""
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            WITH ordered AS (
+                SELECT sum_value,
+                       LEAD(sum_value) OVER (ORDER BY draw_number) AS next_sum
+                FROM draw_history
+            ),
+            totals AS (
+                SELECT sum_value, COUNT(*) AS total
+                FROM ordered WHERE next_sum IS NOT NULL GROUP BY sum_value
+            )
+            SELECT o.sum_value,
+                   CASE WHEN o.next_sum <= 9 THEN 'NHO'
+                        WHEN o.next_sum <= 11 THEN 'HOA'
+                        ELSE 'LON' END AS next_size,
+                   ROUND(COUNT(*) * 100.0 / t.total, 2) AS pct
+            FROM ordered o JOIN totals t ON o.sum_value = t.sum_value
+            WHERE o.next_sum IS NOT NULL
+            GROUP BY o.sum_value,
+                     CASE WHEN o.next_sum <= 9 THEN 'NHO'
+                          WHEN o.next_sum <= 11 THEN 'HOA'
+                          ELSE 'LON' END,
+                     t.total
+            ORDER BY o.sum_value
+        """)
+        probs: dict = {}
+        for prev_sum, next_size, pct in cur.fetchall():
+            if prev_sum not in probs:
+                probs[prev_sum] = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
+            probs[prev_sum][next_size] = float(pct) / 100.0  # pct stored as 0-100, normalize to 0-1
+
+        cur.execute("""
+            WITH ordered AS (
+                SELECT sum_value,
+                       LEAD(sum_value) OVER (ORDER BY draw_number) AS next_sum
+                FROM draw_history
+            ),
+            totals AS (
+                SELECT sum_value, COUNT(*) AS total
+                FROM ordered WHERE next_sum IS NOT NULL GROUP BY sum_value
+            ),
+            counted AS (
+                SELECT o.sum_value, o.next_sum,
+                       ROUND(COUNT(*) * 100.0 / t.total, 1) AS pct
+                FROM ordered o JOIN totals t ON o.sum_value = t.sum_value
+                WHERE o.next_sum IS NOT NULL
+                GROUP BY o.sum_value, o.next_sum, t.total
+            ),
+            ranked AS (
+                SELECT sum_value, next_sum, pct,
+                       RANK() OVER (PARTITION BY sum_value ORDER BY pct DESC) AS rnk
+                FROM counted
+            )
+            SELECT sum_value, next_sum, pct FROM ranked WHERE rnk <= 3
+            ORDER BY sum_value, rnk
+        """)
+        top_sums: dict = {}
+        for prev_sum, next_sum, pct in cur.fetchall():
+            top_sums.setdefault(prev_sum, []).append([int(next_sum), float(pct) / 100.0])  # normalize to 0-1
+
+        return probs, top_sums
+    finally:
+        conn.close()
+
+
+def _ensure_transition_cache(db, current_draw: int):
+    """Refresh _transition_cache if stale (> _TRANSITION_REFRESH_INTERVAL draws since last load)."""
+    global _transition_cache
+    if (_transition_cache and
+            current_draw - _transition_cache.get('loaded_at', 0) < _TRANSITION_REFRESH_INTERVAL):
+        return
+    with _transition_cache_lock:
+        if (_transition_cache and
+                current_draw - _transition_cache.get('loaded_at', 0) < _TRANSITION_REFRESH_INTERVAL):
+            return
+        try:
+            probs, top_sums = _query_transition_probs(db)
+            _transition_cache = {'probs': probs, 'top_sums': top_sums, 'loaded_at': current_draw}
+            logger.info("TransitionCache refreshed at draw #%d (%d sums)", current_draw, len(probs))
+        except Exception as e:
+            logger.warning("TransitionCache reload failed: %s", e)
+            if not _transition_cache:
+                _transition_cache = {'probs': _TRANSITION_PROBS, 'top_sums': {}, 'loaded_at': 0}
+
+
+def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
+                           prev_sum: Optional[int] = None) -> List[int]:
+    """
+    If SizePredictor is confident about a category that differs from the
+    current numbers' size, swap to the coldest combo in the predicted category.
+    Returns original numbers if predictor is uncertain or no valid swap found.
+    """
+    try:
+        df_s = df.sort_values('draw_number')
+        if 'sum_value' in df_s.columns:
+            sums = [int(x) for x in df_s['sum_value'].tolist()]
+        else:
+            from models import _parse_numbers as _pn
+            sums = [sum(_pn(r)) for r in df_s['numbers']]
+        sizes = [SizePredictor._cat(s) for s in sums]
+
+        pred_cat, pred_conf = size_pred.predict(sums, sizes)
+        current_cat = ('NHO' if sum(numbers) <= 9 else ('HOA' if sum(numbers) <= 11 else 'LON'))
+
+        if current_cat == pred_cat:
+            return numbers
+        # HOA requires very high confidence AND transition support
+        effective_threshold = _SIZE_ADJUST_THRESHOLD_HOA if pred_cat == 'HOA' else _SIZE_ADJUST_THRESHOLD
+        if pred_cat == 'HOA' and pred_conf >= effective_threshold and prev_sum is not None:
+            _tc = _transition_cache
+            t_probs = ((_tc['probs'].get(prev_sum) if _tc else None)
+                       or _TRANSITION_PROBS.get(prev_sum, _TRANSITION_FALLBACK))
+            if t_probs.get('HOA', 0) < 0.35:
+                logger.debug("HOA swap blocked: SizePredictor=%.2f but transition HOA=%.1f%%",
+                             pred_conf, t_probs.get('HOA', 0) * 100)
+                return numbers
+        if pred_conf < effective_threshold:
+            # SizePredictor uncertain — fallback to transition probability from prev draw
+            if prev_sum is not None:
+                _tc = _transition_cache
+                t_probs = ((_tc['probs'].get(prev_sum) if _tc else None)
+                           or _TRANSITION_PROBS.get(prev_sum, _TRANSITION_FALLBACK))
+                t_best = max(t_probs, key=t_probs.get)
+                if t_best != current_cat and t_probs[t_best] >= _TRANSITION_ADJUST_THRESHOLD:
+                    pred_cat, pred_conf = t_best, t_probs[t_best]
+                    logger.info("TransitionPredictor: prev_sum=%d → prefer %s (%.1f%%)",
+                                prev_sum, pred_cat, pred_conf * 100)
+                else:
+                    return numbers
+            else:
+                return numbers
+
+        # Coldest combo in predicted size that is not banned
+        combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
+
+        target_combos = [
+            c for c in ComboColdModel.ALL_COMBOS
+            if SizePredictor._cat(sum(c)) == pred_cat and c not in banned
+        ]
+        if not target_combos:
+            return numbers
+
+        # Narrow to likely next sum from transition cache (improves is_win_sum)
+        # Only apply when transition gives clear signal (pct > 8.5% = 35% above uniform baseline 6.25%)
+        if prev_sum is not None:
+            _tc = _transition_cache
+            top_sums = (_tc.get('top_sums', {}).get(prev_sum, []) if _tc else [])
+            for next_sum, pct in top_sums[:2]:
+                if (SizePredictor._cat(next_sum) == pred_cat and pct > 0.085):
+                    sum_filtered = [c for c in target_combos if sum(c) == next_sum]
+                    if sum_filtered:
+                        target_combos = sum_filtered
+                        logger.info("SumAlign: prev=%d → prefer sum=%d (%.1f%%) → %d combos",
+                                    prev_sum, next_sum, pct * 100, len(sum_filtered))
+                        break
+
+        coldest = min(target_combos, key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq))
+        logger.info("SizePredictor: %s→%s (conf=%.2f) swap %s→%s",
+                    current_cat, pred_cat, pred_conf, sorted(numbers), sorted(coldest))
+        return list(coldest)
+    except Exception as e:
+        logger.warning("_apply_size_prediction error: %s", e)
+        return numbers
+
+
 # ── Filter kèo đẹp ───────────────────────────────────────────
 def _apply_filter(numbers: List[int], confidence: float, df) -> Optional[Tuple]:
     if confidence < 0.5:
@@ -187,6 +516,143 @@ def _apply_filter(numbers: List[int], confidence: float, df) -> Optional[Tuple]:
     if any(n in hot for n in numbers) and any(n not in hot for n in numbers):
         return (numbers, min(1.0, confidence * 1.1))
     return None
+
+# ── Majority Vote: tất cả ML models bầu SIZE, chọn số đồng thuận ──
+def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
+                       banned: set, prev_sum: Optional[int] = None,
+                       voter_multipliers: dict = None):
+    """
+    Chạy tất cả ML models → mỗi model bầu 1 SIZE (NHO/HOA/LON) →
+    SIZE được chọn nhiều nhất thắng → lấy combo được nhiều model đồng ý nhất
+    trong SIZE đó.
+    Returns (numbers, confidence, vote_summary) hoặc (None, 0, {}) nếu lỗi.
+    """
+    recent_draws = [row["numbers"] for _, row in df.head(50).iterrows()]
+
+    # (name, model, dùng df hay recent_draws)
+    candidates = [
+        ('markov',    hybrid.markov_model, False),
+        ('cold',      hybrid.cold_model,   False),
+        ('fwbr_w30',  fwbr,                False),
+        ('ml',        hybrid.ml_model,     True),
+        ('hybrid',    hybrid,              True),
+        ('ensemble',  ensemble,            True),
+    ]
+    m60 = selector.get_model('fwbr_w60')
+    if m60:
+        candidates.append(('fwbr_w60', m60, False))
+
+
+    votes = []
+    for name, model, use_df in candidates:
+        try:
+            arg  = df if use_df else recent_draws
+            preds = model.predict(arg, next_draw)
+            if preds:
+                nums, conf = preds[0]
+                nums = [int(n) for n in nums]
+                if len(nums) == 3:
+                    size = SizePredictor._cat(sum(nums))
+                    votes.append({'name': name, 'nums': nums, 'size': size, 'conf': float(conf)})
+        except Exception as e:
+            logger.debug("MajorityVote skip %s: %s", name, e)
+
+    if not votes:
+        return None, 0.0, {}
+
+    # NOTE: Transition voter removed (P23). DB analysis shows max transition signal is
+    # only ~1.4% above base rate (game is essentially memoryless). Adding it introduced
+    # NHO bias with zero predictive value. Transition logic kept in _apply_size_prediction.
+
+    # LON base-rate prior voter: LON actual freq=37.7% ≈ NHO=37.5% — equal base rates.
+    # Without this, 4 always-NHO models give NHO ~68% vote share, making LON predictions
+    # impossible. This anchors the prior to actual game frequencies. conf = LON base rate.
+    votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.375})
+
+    # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
+    _mults = voter_multipliers or {}
+    size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
+    for v in votes:
+        mult = _mults.get(v['name'], 1.0)
+        size_weights[v['size']] += v['conf'] * mult
+    size_tally = Counter(v['size'] for v in votes)  # kept for logging
+    majority_size = max(size_weights, key=size_weights.get)
+
+    # HOA suppression: HOA win rate is 15.5% (far below 25% baseline).
+    # Require HOA to hold >50% of total vote weight before accepting it.
+    total_weight = sum(size_weights.values()) or 1.0
+
+    # Anomaly guard: single voter >50% of weight = confidence scale bug
+    for _v in votes:
+        _vw = _v['conf'] * _mults.get(_v['name'], 1.0)
+        if _vw / total_weight > 0.50:
+            logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
+                           "(expected <50%% with ≥3 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
+
+    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < _HOA_VOTE_SHARE_MIN:
+        # Fall back to better of NHO/LON — LON gets tiebreak (historical +10% edge)
+        majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
+        logger.info("HOA suppressed (share=%.1f%%) → fallback to %s",
+                    size_weights['HOA'] / total_weight * 100, majority_size)
+
+    # LON preference: NHO=37.5% and LON=37.7% have equal base rates. Prefer LON unless
+    # NHO holds a strong vote majority (≥65%). With prior_lon added, 4 NHO voters
+    # produce NHO_share ≈ 60% → LON wins. 5+ NHO voters → NHO_share ≥ 65% → NHO wins.
+    elif majority_size == 'NHO':
+        nho_share = size_weights['NHO'] / total_weight
+        if size_weights['LON'] > 0 and nho_share < 0.65:
+            majority_size = 'LON'
+            logger.debug("LON preference: NHO_share=%.0f%% < 65%% → LON", nho_share * 100)
+
+    majority_count = size_tally[majority_size]
+    majority_votes = [v for v in votes if v['size'] == majority_size]
+
+    # Combo được nhiều model đồng ý nhất trong majority SIZE
+    combo_tally = Counter(tuple(sorted(v['nums'])) for v in majority_votes)
+    _top = combo_tally.most_common(1)
+    best_combo, best_count = _top[0] if _top else (None, 0)
+
+    combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
+
+    if best_count >= 2:
+        numbers = list(best_combo)
+    else:
+        # No exact-combo consensus → pick coldest combo across ALL combos in majority SIZE
+        all_size_combos = [c for c in ComboColdModel.ALL_COMBOS
+                           if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
+        if all_size_combos:
+            numbers = list(min(all_size_combos,
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq)))
+        else:
+            best_vote = max(majority_votes, key=lambda v: v['conf'])
+            numbers = best_vote['nums']
+
+    # Kiểm tra ban-list; nếu bị ban → coldest combo trong majority SIZE
+    current_combo = tuple(sorted(numbers))
+    if current_combo in banned:
+        target = [c for c in ComboColdModel.ALL_COMBOS
+                  if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
+        if target:
+            numbers = list(min(target,
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq)))
+
+    vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
+
+    vote_summary = {
+        'total_models':    len(votes),
+        'size_tally':      dict(size_tally),
+        'size_weights':    {k: round(v, 3) for k, v in size_weights.items()},
+        'majority_size':   majority_size,
+        'majority_count':  majority_count,
+        'vote_share':      round(vote_share, 3),
+        'voters':          [v['name'] for v in majority_votes],
+        'all_votes':       {v['name']: v['size'] for v in votes},
+    }
+    logger.info("MajorityVote: %d/%d → SIZE=%s share=%.0f%% tally=%s weights={NHO:%.3f HOA:%.3f LON:%.3f} → %s",
+                majority_count, len(votes), majority_size, vote_share * 100, dict(size_tally),
+                size_weights['NHO'], size_weights['HOA'], size_weights['LON'], sorted(numbers))
+    return numbers, vote_share, vote_summary
+
 
 # ── Main: 1 chu kỳ dự đoán ───────────────────────────────────
 def run_prediction_cycle() -> dict:
@@ -238,10 +704,27 @@ def run_prediction_cycle() -> dict:
             _update_markov_online(db, draw_number, actual_numbers)
 
             match_count = len(set(predicted) & set(actual_numbers))
-            is_win = Counter(predicted) == Counter(actual_numbers) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+            is_win     = (db.get_size_category(predicted) == db.get_size_category(actual_numbers)) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+            is_win_sum = (sum(int(x) for x in predicted) == sum(int(x) for x in actual_numbers)) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+
+            # Fetch last 7 resolved results for W/L trail (exclude current draw)
+            recent_wl: list = []
+            try:
+                conn_wl = db.get_connection()
+                cur_wl  = conn_wl.cursor()
+                ph_wl   = db._ph()
+                cur_wl.execute(
+                    f"SELECT is_win FROM prediction_results WHERE draw_number < {ph_wl} "
+                    f"ORDER BY draw_number DESC LIMIT 7",
+                    (draw_number,)
+                )
+                recent_wl = [bool(r[0]) for r in reversed(cur_wl.fetchall())]
+                conn_wl.close()
+            except Exception:
+                pass
 
             telegram.send_result(draw_number, actual_numbers, predicted,
-                                 model_name, match_count, is_win)
+                                 model_name, match_count, is_win, is_win_sum, recent_wl)
 
             processed_results.append({
                 "draw_number": draw_number,
@@ -257,11 +740,42 @@ def run_prediction_cycle() -> dict:
         db.refresh_model_stats(ALL_MODEL_NAMES)
         invalidate_calibrator()  # new results → recalibrate next cycle
         try:
-            hybrid, _, __, ensemble = _get_models(db)
+            hybrid, _, __, ensemble, _sz = _get_models(db)
             hybrid.update_weights(db)
             ensemble.update_weights_from_db(db)
         except Exception:
             pass
+
+        # Streak milestone alert (5, 10, 20, 30, …)
+        try:
+            conn_s = db.get_connection()
+            cur_s  = conn_s.cursor()
+            cur_s.execute(
+                "SELECT is_win FROM prediction_results ORDER BY draw_number DESC LIMIT 30"
+            )
+            streak_seq = [r[0] for r in cur_s.fetchall()]
+            conn_s.close()
+            streak = 0
+            for w in streak_seq:
+                if w:
+                    streak += 1
+                else:
+                    break
+            if streak in (5, 10, 20, 30, 50):
+                telegram.send_message(
+                    f"🏆 <b>WIN STREAK {streak} KỲ LIÊN TIẾP!</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"Hệ thống đang dự đoán ĐÚNG SIZE <b>{streak} kỳ</b> liên tiếp!\n"
+                    f"Win rate 50 kỳ gần nhất đang rất tốt. 🎯"
+                )
+                logger.info("Streak milestone: %d wins in a row", streak)
+        except Exception as e:
+            logger.debug("Streak alert error: %s", e)
+
+        # Trigger retrain khi có đủ results mới — không chờ milestone draw_number
+        if len(processed_results) >= 5:
+            logger.info("Batch %d results → trigger background retrain", len(processed_results))
+            threading.Thread(target=_background_retrain, daemon=True).start()
 
     # ── Bước 2: Xác định kỳ tiếp theo để dự đoán ─────────────
     conn = db.get_connection()
@@ -280,64 +794,123 @@ def run_prediction_cycle() -> dict:
         logger.info("Draw #%d already predicted – skip", next_draw)
         return {"skipped": True, "draw_number": next_draw, "processed": processed_results}
 
+    _ensure_transition_cache(db, last)
+
     df = db.get_recent_draws(300)
     if len(df) < 20:
         logger.warning("Not enough history for prediction")
         return {"error": "not_enough_data"}
 
-    hybrid, selector, fwbr, ensemble = _get_models(db)
+    hybrid, selector, fwbr, ensemble, size_pred = _get_models(db)
 
     mode, active_name = _get_active_model_from_config(db)
     logger.info("system_config: mode=%s active=%s", mode, active_name)
 
+    banned = _get_banned_combos(db)
+    skip_size_adjust = False
+    prev_sum = None  # computed below; initialized here for _tg_signal scope safety
+    _vote_info = None  # set only in majority_vote mode; stored in predictions.vote_breakdown
+    try:
+        if 'sum_value' in df.columns and len(df) > 0:
+            prev_sum = int(df.iloc[0]['sum_value'])
+    except Exception:
+        pass
+
     if mode == 'forced':
         best_name  = active_name
         best_model = selector.get_model(best_name)
+        if best_model is None:
+            best_name  = 'cold_number_window_30'
+            best_model = selector.get_model(best_name) or hybrid.cold_model
+            logger.warning("Fallback to cold_number_window_30")
+        try:
+            if hasattr(best_model, "markov_model") or best_name in ["ml_ensemble", "hybrid_model", "lstm"]:
+                preds = best_model.predict(df, next_draw)
+            else:
+                recent_draws = [row["numbers"] for _, row in df.head(50).iterrows()]
+                preds = best_model.predict(recent_draws, next_draw)
+        except Exception as e:
+            logger.error("Predict error: %s", e)
+            traceback.print_exc()
+            return {"error": str(e)}
+        if not preds:
+            return {"error": "no_prediction"}
+        numbers, confidence = preds[0]
+        filtered = _apply_filter(numbers, confidence, df)
+        if filtered:
+            numbers, confidence = filtered
+        current_combo = tuple(sorted(int(x) for x in numbers))
+        if current_combo in banned:
+            recent_draws_raw = [row["numbers"] for _, row in df.head(60).iterrows()]
+            numbers = get_diverse_prediction(recent_draws_raw, banned, window=30)
+            logger.warning("Ban-list hit %s → diversified to %s", current_combo, numbers)
+
     elif mode == 'ensemble':
         best_name  = 'voting_ensemble'
-        best_model = ensemble
-    else:  # auto
-        best_name  = selector.select_best_model()
-        best_model = selector.get_model(best_name)
+        try:
+            preds = ensemble.predict(df, next_draw)
+        except Exception as e:
+            logger.error("Ensemble predict error: %s", e)
+            traceback.print_exc()
+            return {"error": str(e)}
+        if not preds:
+            return {"error": "no_prediction"}
+        numbers, confidence = preds[0]
+        current_combo = tuple(sorted(int(x) for x in numbers))
+        if current_combo in banned:
+            recent_draws_raw = [row["numbers"] for _, row in df.head(60).iterrows()]
+            numbers = get_diverse_prediction(recent_draws_raw, banned, window=30)
+            logger.warning("Ban-list hit %s → diversified to %s", current_combo, numbers)
 
-    if best_model is None:
-        best_name  = 'cold_number_window_30'
-        best_model = selector.get_model(best_name) or hybrid.cold_model
-        logger.warning("Fallback to cold_number_window_30")
+    else:  # auto → majority vote
+        voter_mults = _get_voter_multipliers(db, next_draw)
+        numbers, confidence, _vote_info = _run_majority_vote(
+            df, next_draw, hybrid, selector, fwbr, ensemble, banned, prev_sum,
+            voter_multipliers=voter_mults)
+        best_name = 'majority_vote'
+        skip_size_adjust = False  # allow SizePredictor to correct SIZE bias
+        if numbers is None:
+            logger.warning("MajorityVote: tất cả models lỗi → fallback hybrid")
+            preds = hybrid.predict(df, next_draw)
+            if not preds:
+                return {"error": "no_prediction"}
+            numbers, confidence = preds[0]
+            best_name = 'hybrid_model'
+            skip_size_adjust = False
 
-    try:
-        if hasattr(best_model, "markov_model") or best_name in ["ml_ensemble", "hybrid_model", "lstm"]:
-            preds = best_model.predict(df, next_draw)
-        else:
-            recent_draws = [row["numbers"] for _, row in df.head(50).iterrows()]
-            preds = best_model.predict(recent_draws, next_draw)
-    except Exception as e:
-        logger.error("Predict error: %s", e)
-        traceback.print_exc()
-        return {"error": str(e)}
-
-    if not preds:
-        return {"error": "no_prediction"}
-
-    numbers, confidence = preds[0]
-    filtered = _apply_filter(numbers, confidence, df)
-    if filtered:
-        numbers, confidence = filtered
-
-    # Ban-list: không repeat combo trong BAN_WINDOW kỳ gần nhất
-    banned = _get_banned_combos(db)
-    current_combo = tuple(sorted(int(x) for x in numbers))
-    if current_combo in banned:
-        recent_draws_raw = [row["numbers"] for _, row in df.head(60).iterrows()]
-        numbers = get_diverse_prediction(recent_draws_raw, banned, window=30)
-        logger.warning("Ban-list hit %s → diversified to %s", current_combo, numbers)
+    # Size predictor chạy cho tất cả modes khi skip_size_adjust=False
+    if not skip_size_adjust:
+        numbers = _apply_size_prediction(numbers, df, size_pred, banned, prev_sum)
 
     # Calibrate confidence: replace raw model score with honest historical win rate
     calibrator = get_calibrator(db)
     win_prob, cal_meta = calibrator.calibrate(best_name, confidence)
 
-    pred_id = db.insert_prediction(next_draw, best_name, numbers, confidence)
-    telegram.send_prediction(next_draw, best_name, numbers, win_prob)
+    # Build transition signal line for Telegram ("SIZE P% từ tổng X → tổng Y P%")
+    _tg_signal = ""
+    try:
+        _tc = _transition_cache
+        if _tc and prev_sum is not None:
+            t_probs = _tc['probs'].get(prev_sum) or {}
+            pred_size_final = SizePredictor._cat(sum(numbers))
+            size_pct = t_probs.get(pred_size_final, 0)
+            top_sums = _tc.get('top_sums', {}).get(prev_sum, [])
+            next_sum_val = sum(numbers)
+            # Find the pct for the predicted sum
+            sum_pct = next((pct for ns, pct in top_sums if ns == next_sum_val), None)
+            size_label = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}.get(pred_size_final, pred_size_final)
+            if sum_pct is not None:
+                _tg_signal = (f"Tổng trước: {prev_sum} → {size_label} {size_pct:.0%} "
+                              f"| Tổng {next_sum_val}: {sum_pct:.1%}")
+            elif size_pct:
+                _tg_signal = f"Tổng trước: {prev_sum} → {size_label} {size_pct:.0%}"
+    except Exception:
+        pass
+
+    _tg_vote_tally = (_vote_info or {}).get('size_tally')
+    pred_id = db.insert_prediction(next_draw, best_name, numbers, confidence, _vote_info)
+    telegram.send_prediction(next_draw, best_name, numbers, win_prob,
+                             signal=_tg_signal, vote_tally=_tg_vote_tally)
 
     logger.info("Predicted draw #%d: %s (model=%s raw_conf=%.1f%% calibrated=%.2f%%)",
                 next_draw, sorted(numbers), best_name, confidence * 100, win_prob * 100)
@@ -380,10 +953,26 @@ def process_actual_result(draw_number: int, actual_numbers: List[int]) -> dict:
         db.update_prediction_result(pred_id, draw_number, actual_numbers)
 
         match_count = len(set(predicted) & set(actual_numbers))
-        is_win = Counter(predicted) == Counter(actual_numbers) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+        is_win     = (db.get_size_category(predicted) == db.get_size_category(actual_numbers)) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+        is_win_sum = (sum(int(x) for x in predicted) == sum(int(x) for x in actual_numbers)) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+
+        recent_wl: list = []
+        try:
+            conn_wl = db.get_connection()
+            cur_wl  = conn_wl.cursor()
+            ph_wl   = db._ph()
+            cur_wl.execute(
+                f"SELECT is_win FROM prediction_results WHERE draw_number < {ph_wl} "
+                f"ORDER BY draw_number DESC LIMIT 7",
+                (draw_number,)
+            )
+            recent_wl = [bool(r[0]) for r in reversed(cur_wl.fetchall())]
+            conn_wl.close()
+        except Exception:
+            pass
 
         telegram.send_result(draw_number, actual_numbers, predicted,
-                             model_name, match_count, is_win)
+                             model_name, match_count, is_win, is_win_sum, recent_wl)
 
         result_info = {
             "predicted": predicted,
@@ -395,7 +984,7 @@ def process_actual_result(draw_number: int, actual_numbers: List[int]) -> dict:
 
     db.refresh_model_stats(ALL_MODEL_NAMES)
     try:
-        hybrid, _, __, ensemble = _get_models(db)
+        hybrid, _, __, ensemble, _sz = _get_models(db)
         hybrid.update_weights(db)
         ensemble.update_weights_from_db(db)
     except Exception as e:

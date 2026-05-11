@@ -111,8 +111,10 @@ class ConfidenceCalibrator:
             calibrated = wr_all
             source = "all_time"
 
-        # Clamp to reasonable range [0.005, 0.30]
-        calibrated = max(0.005, min(calibrated, 0.30))
+        # Clamp to reasonable range [0.05, 0.60]
+        # Lower bound: avoid showing 0% confidence; upper bound: SIZE prediction
+        # theoretical max is ~60% for a near-perfect predictor (baseline ≈ 37.5%)
+        calibrated = max(0.05, min(calibrated, 0.60))
 
         return calibrated, {
             "source":      source,

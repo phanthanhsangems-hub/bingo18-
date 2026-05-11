@@ -35,22 +35,89 @@ class TelegramBot:
             logger.error("Telegram send error: %s", e)
             return False
 
+    # ── Bảng odds ─────────────────────────────────────────────
+    _SUM_ODDS = {
+        3: 120, 4: 40,  5: 20,  6: 12,  7: 8,   8: 5.5, 9: 4.7,
+        10: 4.4, 11: 4.4, 12: 4.7, 13: 5.5, 14: 8, 15: 12,
+        16: 20, 17: 40, 18: 120,
+    }
+    _SIZE_ODDS = {'NHO': 1.5, 'HOA': 2.0, 'LON': 1.5}
+    _SIZE_LABEL = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}
+
+    def _betting_tips(self, numbers: List[int]) -> str:
+        """Trả về chuỗi gợi ý cược dựa trên combo dự đoán."""
+        s    = sum(numbers)
+        size = self._size_cat(numbers)         # 'NHO'/'HOA'/'LON'
+        nums = sorted(numbers)
+        uniq = set(nums)
+        counts = {n: nums.count(n) for n in uniq}
+        max_count = max(counts.values())
+
+        lines = []
+
+        # 1. SIZE bet
+        size_odds = self._SIZE_ODDS[size]
+        lines.append(f"  {'NHỎ' if size=='NHO' else ('HÒA' if size=='HOA' else 'LỚN'):<5} ×{size_odds}")
+
+        # 2. Tổng chính xác
+        sum_odds = self._SUM_ODDS.get(s, '?')
+        lines.append(f"  Tổng {s:<3} ×{sum_odds}")
+
+        # 3. Bộ ba / bộ hai (nếu có)
+        if max_count == 3:
+            n = nums[0]
+            lines.append(f"  Bộ 3 bất kỳ  ×20   ← có [{n},{n},{n}]!")
+            lines.append(f"  Bộ 3 ({n}-{n}-{n})  ×120  ← chính xác!")
+        elif max_count == 2:
+            pair_n = [n for n, c in counts.items() if c == 2][0]
+            lines.append(f"  Bộ đôi ({pair_n}-{pair_n})  ×7.5")
+
+        # 4. Bộ một cho từng số duy nhất
+        singles = " | ".join(f"Số {n} ×1.2" for n in sorted(uniq))
+        lines.append(f"  {singles}")
+
+        return "\n".join(lines)
+
+    @staticmethod
+    def _conf_tier(conf: float) -> str:
+        if conf >= 0.44:
+            return "🔥 Cao"
+        elif conf >= 0.37:
+            return "✅ Vừa"
+        else:
+            return "⚠️ Thấp"
+
     def send_prediction(self, draw_number: int, model_name: str,
-                        numbers: List[int], confidence: float) -> bool:
-        nums_str = " - ".join(str(n) for n in sorted(numbers))
-        vn_now = datetime.now(timezone(timedelta(hours=7)))
-        draw_time = vn_now.strftime("%H:%M ICT (%d/%m/%Y)")
+                        numbers: List[int], confidence: float,
+                        signal: str = "", vote_tally: dict = None) -> bool:
+        nums_str  = " · ".join(str(n) for n in numbers)
+        vn_now    = datetime.now(timezone(timedelta(hours=7)))
+        draw_time = vn_now.strftime("%H:%M %d/%m")
+        tips      = self._betting_tips(numbers)
+        size      = self._size_cat(numbers)
+        tier      = self._conf_tier(confidence)
+        signal_line = f"📡 {signal}\n" if signal else ""
+        hoa_warn    = "⚠️ <i>HOA ít gặp (~20%) — cược nhỏ thôi</i>\n" if size == 'HOA' else ""
+        tally_line  = ""
+        if vote_tally:
+            parts = []
+            for s in ['NHO', 'HOA', 'LON']:
+                n = vote_tally.get(s, 0)
+                if n:
+                    parts.append(f"{self._SIZE_LABEL[s]}×{n}")
+            if parts:
+                tally_line = f"🗳️ {' · '.join(parts)}\n"
         text = (
-            f"🎯 <b>DỰ ĐOÁN KỲ TIẾP THEO</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"📍 <b>Đang dự đoán cho: KỲ #{draw_number}</b>\n"
-            f"🕐 Quay lúc: {draw_time}\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎲 Số dự đoán: <b>{nums_str}</b>\n"
-            f"📊 Độ tin cậy: <b>{confidence:.1%}</b>\n"
-            f"🤖 Model: {model_name}\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"⏱ Bingo18 quay mỗi 6 phút"
+            f"🎯 <b>KỲ #{draw_number} — DỰ ĐOÁN</b>\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"🔢 <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}\n"
+            f"📊 Tin cậy: <b>{confidence:.1%}</b>  ({tier})  |  🤖 {model_name}\n"
+            f"{tally_line}"
+            f"{signal_line}"
+            f"{hoa_warn}"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"💰 <b>Gợi ý cược:</b>\n{tips}\n"
+            f"🕐 {draw_time}"
         )
         return self._send(text)
 
@@ -59,29 +126,40 @@ class TelegramBot:
         s = sum(numbers)
         return "NHO" if s <= 9 else ("HOA" if s <= 11 else "LON")
 
+    def _sum_cat(self, numbers: List[int]) -> str:
+        s = sum(numbers)
+        return f"{s} ({self._size_cat(numbers)})"
+
     def send_result(self, draw_number: int, actual_numbers: List[int],
                     predicted: List[int], model_name: str,
-                    match_count: int, is_win: bool) -> bool:
-        actual_str    = " - ".join(str(n) for n in sorted(actual_numbers))
-        predicted_str = " - ".join(str(n) for n in sorted(predicted))
-        icons = {0: "❌", 1: "🟡", 2: "🟠", 3: "✅"}
-        icon  = icons.get(match_count, "❌")
-        verdict_multiset = "✅ THẮNG" if is_win else ("⚠️ GẦN" if match_count == 1 else "❌ THUA")
+                    match_count: int, is_win: bool,
+                    is_win_sum: bool = False,
+                    recent_wl: List[bool] = None) -> bool:
+        actual_str    = " · ".join(str(n) for n in actual_numbers)
+        predicted_str = " · ".join(str(n) for n in predicted)
         pred_size   = self._size_cat(predicted)
         actual_size = self._size_cat(actual_numbers)
         is_win_size = pred_size == actual_size
-        verdict_size = f"✅ {actual_size}" if is_win_size else f"❌ {pred_size}→{actual_size}"
+        icons   = {0: "❌", 1: "🟡", 2: "🟠", 3: "✅"}
+        icon    = icons.get(match_count, "❌")
+        verdict = "THẮNG ✅" if is_win_size else "THUA ❌"
+        size_icon = "✅" if is_win_size else "❌"
+        sum_icon  = "✅" if is_win_sum  else "❌"
+        # Recent W/L trail: last 7 prior + current result (oldest → newest)
+        wl_line = ""
+        if recent_wl:
+            trail = recent_wl[-7:] + [is_win_size]
+            wl_line = "  ".join("✅" if w else "❌" for w in trail) + "  ← kỳ này\n"
         text = (
-            f"{icon} <b>KẾT QUẢ KỲ #{draw_number}</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎰 Kết quả thật:    <b>{actual_str}</b>\n"
-            f"🎯 Dự đoán trước:   <b>{predicted_str}</b>\n"
-            f"📊 Khớp 3 số: <b>{match_count}/3</b>  {verdict_multiset}\n"
-            f"📦 Size:            {verdict_size}\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"🤖 Model: {model_name}"
+            f"{icon} <b>KỲ #{draw_number} — {verdict}</b>\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"🎰 Thực tế:  <b>{actual_str}</b>  (tổng {self._sum_cat(actual_numbers)})\n"
+            f"🎯 Dự đoán: <b>{predicted_str}</b>  (tổng {self._sum_cat(predicted)})\n"
+            f"🔢 Khớp: <b>{match_count}/3</b>  |  Size: {size_icon}  Tổng: {sum_icon}\n"
+            f"🤖 {model_name}\n"
+            f"{wl_line}"
         )
-        return self._send(text)
+        return self._send(text.rstrip())
 
     def send_message(self, text: str) -> bool:
         return self._send(text)

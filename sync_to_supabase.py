@@ -14,7 +14,7 @@ Cách dùng:
   python sync_to_supabase.py --mode bulk    # sync toàn bộ kỳ còn thiếu
   python sync_to_supabase.py --mode watch   # chạy liên tục mỗi 60s
 """
-import argparse, logging, os, sys, time, re
+import argparse, logging, os, sys, time, re, threading
 from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
@@ -46,7 +46,7 @@ DB_CONFIG = {
     'connect_timeout': 15,
 }
 TABLE          = '"public"."draw_history"'
-FETCH_INTERVAL = 60   # giây
+FETCH_INTERVAL = 10   # giây
 
 CLOUD_RUN_URL  = os.environ.get('CLOUD_RUN_URL', '')
 TRIGGER_SECRET = os.environ.get('TRIGGER_SECRET', '')
@@ -233,8 +233,8 @@ def insert_draw(conn, draw: dict) -> bool:
     try:
         cur      = conn.cursor()
         nums_str = str(draw['numbers'])
-        cat      = size_to_category(draw.get('size', ''))
         total    = draw.get('total') or sum(draw['numbers'])
+        cat      = 'NHO' if total <= 9 else ('HOA' if total <= 11 else 'LON')
 
         cur.execute(f"""
             INSERT INTO {TABLE}
@@ -282,8 +282,9 @@ def trigger_prediction():
 # ══════════════════════════════════════════════════════════════
 
 def send_telegram(draw: dict):
-    nums = " - ".join(str(n) for n in draw['numbers'])
-    cat  = size_to_category(draw.get('size', ''))
+    nums  = " - ".join(str(n) for n in draw['numbers'])
+    total = draw.get('total') or sum(draw['numbers'])
+    cat   = 'NHO' if total <= 9 else ('HOA' if total <= 11 else 'LON')
     msg  = (
         f"🎯 Bingo18 #{draw['draw_id']}\n"
         f"📅 {draw.get('draw_date','')}\n"
@@ -495,10 +496,9 @@ def mode_watch():
                         logger.info(f"  ✅  #{draw['draw_id']} {draw['numbers']} tổng={draw.get('total')} {draw.get('size')} @ {now_utc}")
                         send_telegram(draw)
 
-                # Trigger prediction sau khi có kỳ mới
+                # Trigger prediction sau khi có kỳ mới (non-blocking)
                 if inserted > 0:
-                    time.sleep(1)
-                    trigger_prediction()
+                    threading.Thread(target=trigger_prediction, daemon=True).start()
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
 

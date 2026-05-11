@@ -19,7 +19,10 @@ GCS_BUCKET_NAME  = os.environ.get("GCS_BUCKET_NAME",  "")
 GCS_MODEL_PREFIX = os.environ.get("GCS_MODEL_PREFIX", "models/")
 
 # ── Cloud Run trigger auth ────────────────────────────────────
-TRIGGER_SECRET = os.environ.get("TRIGGER_SECRET", "")  # REQUIRED: set in env
+TRIGGER_SECRET     = os.environ.get("TRIGGER_SECRET", "")      # REQUIRED: set in env
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")   # LLM AI
+GEMINI_API_KEY     = os.environ.get("GEMINI_API_KEY",     "")   # Vision AI (image processing)
+GROQ_API_KEY       = os.environ.get("GROQ_API_KEY",       "")   # LLM AI (fast, free tier)
 
 # ── Bingo 18 ─────────────────────────────────────────────────
 BINGO_INTERVAL_MINUTES = 6
@@ -33,7 +36,7 @@ WIN_RATE_WINDOW_MIN        = 100
 WIN_RATE_WINDOW_MAX        = 300
 MARKOV_ORDERS              = [1, 2, 3]
 COLD_NUMBER_WINDOWS        = [10, 20, 30, 50]
-AUTO_RETRAIN_INTERVAL      = int(os.environ.get("AUTO_RETRAIN_INTERVAL", "100"))   # Tự động train lại sau mỗi 100 kỳ (~10 giờ)
+AUTO_RETRAIN_INTERVAL      = int(os.environ.get("AUTO_RETRAIN_INTERVAL", "20"))    # Retrain sau mỗi 20 kỳ (~2 giờ)
 
 # ── Win threshold ─────────────────────────────────────────────────────────────
 # 1 = ít nhất 1/3 khớp → baseline random = 87.5% (không phân biệt được model tốt/xấu)

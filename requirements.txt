@@ -25,7 +25,8 @@ schedule==1.2.0
 beautifulsoup4==4.12.3
 lxml==5.1.0
 ujson==5.9.0
+Pillow==10.2.0
 
 # â”€â”€ LSTM training (cháº¡y local, khĂ´ng cáº§n trong Cloud Run) â”€â”€â”€â”€â”€
 # Bá» comment dĂ²ng dÆ°á»›i khi cáº§n train lstm_model.py:
-# tensorflow==2.15.0
+# tensorflow-cpu==2.15.0  # LSTM không học được pattern random lottery

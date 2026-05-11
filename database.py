@@ -177,6 +177,8 @@ class DatabaseManager:
                         actual_numbers TEXT NOT NULL,
                         match_count   INTEGER NOT NULL,
                         is_win        BOOLEAN NOT NULL,
+                        is_win_size   BOOLEAN,
+                        is_win_sum    BOOLEAN,
                         created_at    TIMESTAMP DEFAULT NOW()
                     )
                 """)
@@ -188,6 +190,7 @@ class DatabaseManager:
                         win_rate            REAL NOT NULL,
                         total_predictions   INTEGER NOT NULL,
                         correct_predictions INTEGER NOT NULL,
+                        sum_win_rate        REAL DEFAULT 0.0,
                         updated_at          TIMESTAMP DEFAULT NOW(),
                         UNIQUE(model_name, window_size)
                     )
@@ -224,6 +227,29 @@ class DatabaseManager:
                 ]:
                     cur.execute(ddl)
 
+                # ── Migrations (idempotent) ──────────────────────────
+                for ddl in [
+                    "ALTER TABLE prediction_results ADD COLUMN IF NOT EXISTS is_win_size BOOLEAN",
+                    "ALTER TABLE prediction_results ADD COLUMN IF NOT EXISTS is_win_sum  BOOLEAN",
+                    "ALTER TABLE model_stats        ADD COLUMN IF NOT EXISTS sum_win_rate REAL DEFAULT 0.0",
+                ]:
+                    cur.execute(ddl)
+
+                # Backfill is_win_sum cho các row chưa có
+                cur.execute("""
+                    UPDATE prediction_results pr
+                    SET is_win_sum = (
+                        (SELECT SUM(elem::integer)
+                         FROM json_array_elements_text(p.predicted_numbers::json) AS elem)
+                        =
+                        (SELECT SUM(elem::integer)
+                         FROM json_array_elements_text(pr.actual_numbers::json) AS elem)
+                    )
+                    FROM predictions p
+                    WHERE p.id = pr.prediction_id
+                      AND pr.is_win_sum IS NULL
+                """)
+
             else:  # SQLite
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS draw_history (
@@ -253,6 +279,8 @@ class DatabaseManager:
                         actual_numbers TEXT NOT NULL,
                         match_count INTEGER NOT NULL,
                         is_win BOOLEAN NOT NULL,
+                        is_win_size BOOLEAN,
+                        is_win_sum  BOOLEAN,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY (prediction_id) REFERENCES predictions(id)
                     )""")
@@ -264,6 +292,7 @@ class DatabaseManager:
                         win_rate REAL NOT NULL,
                         total_predictions INTEGER NOT NULL,
                         correct_predictions INTEGER NOT NULL,
+                        sum_win_rate REAL DEFAULT 0.0,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         UNIQUE(model_name, window_size)
                     )""")
@@ -292,6 +321,34 @@ class DatabaseManager:
                     "CREATE INDEX IF NOT EXISTS idx_markov_from ON markov_transitions(from_state)",
                 ]:
                     cur.execute(ddl)
+
+                # ── SQLite migrations (idempotent) ───────────────────
+                for col_ddl in [
+                    "ALTER TABLE prediction_results ADD COLUMN is_win_size BOOLEAN",
+                    "ALTER TABLE prediction_results ADD COLUMN is_win_sum  BOOLEAN",
+                    "ALTER TABLE model_stats        ADD COLUMN sum_win_rate REAL DEFAULT 0.0",
+                ]:
+                    try:
+                        cur.execute(col_ddl)
+                    except Exception:
+                        pass  # column already exists
+
+                # Backfill is_win_sum cho SQLite (Python-side vì SQLite JSON yếu)
+                cur.execute("""
+                    SELECT pr.id, p.predicted_numbers, pr.actual_numbers
+                    FROM prediction_results pr
+                    JOIN predictions p ON p.id = pr.prediction_id
+                    WHERE pr.is_win_sum IS NULL
+                """)
+                rows = cur.fetchall()
+                for pr_id, pred_json, actual_json in rows:
+                    try:
+                        pred   = json.loads(pred_json) if isinstance(pred_json, str) else pred_json
+                        actual = json.loads(actual_json) if isinstance(actual_json, str) else actual_json
+                        cur.execute("UPDATE prediction_results SET is_win_sum=? WHERE id=?",
+                                    (sum(pred) == sum(actual), pr_id))
+                    except Exception:
+                        pass
 
             conn.commit()
         finally:
@@ -364,17 +421,28 @@ class DatabaseManager:
 
     # ── Predictions ───────────────────────────────────────────
     def insert_prediction(self, draw_number: int, model_name: str,
-                          predicted_numbers: List[int], confidence: float) -> int:
+                          predicted_numbers: List[int], confidence: float,
+                          vote_breakdown: dict = None) -> int:
         ph   = self._ph()
         conn = self.get_connection()
         try:
             cur = conn.cursor()
+            # Guard against duplicate predictions for the same draw (race condition)
+            cur.execute(f"SELECT id FROM predictions WHERE draw_number={ph} ORDER BY id DESC LIMIT 1",
+                        (draw_number,))
+            existing = cur.fetchone()
+            if existing:
+                logger.info("Prediction for draw #%d already exists (id=%d), skipping insert",
+                            draw_number, existing[0])
+                return existing[0]
+
+            vb_json = json.dumps(vote_breakdown) if vote_breakdown else None
             if USE_POSTGRES:
                 cur.execute(f"""
-                    INSERT INTO predictions (draw_number, model_name, predicted_numbers, confidence, prediction_time)
-                    VALUES ({ph},{ph},{ph},{ph},{ph}) RETURNING id
+                    INSERT INTO predictions (draw_number, model_name, predicted_numbers, confidence, prediction_time, vote_breakdown)
+                    VALUES ({ph},{ph},{ph},{ph},{ph},{ph}) RETURNING id
                 """, (draw_number, model_name, json.dumps([int(x) for x in predicted_numbers]),
-                      confidence, datetime.now()))
+                      confidence, datetime.now(), vb_json))
                 row_id = cur.fetchone()[0]
             else:
                 cur.execute(f"""
@@ -426,14 +494,16 @@ class DatabaseManager:
                 return
             predicted   = json.loads(row[0])
             match_count = len(set(predicted) & set(actual_numbers))
-            is_win = match_count >= 1
-            is_win_size = (self.get_size_category(predicted) == self.get_size_category(actual_numbers)) if len(predicted) == 3 and len(actual_numbers) == 3 else False
+            size_ok     = len(predicted) == 3 and len(actual_numbers) == 3
+            is_win_size = self.get_size_category(predicted) == self.get_size_category(actual_numbers) if size_ok else False
+            is_win      = is_win_size  # win = predicted SIZE category matches actual SIZE
+            is_win_sum  = (sum(int(x) for x in predicted) == sum(int(x) for x in actual_numbers)) if size_ok else False
             cur.execute(f"""
                 INSERT INTO prediction_results
-                    (prediction_id, draw_number, actual_numbers, match_count, is_win, is_win_size)
-                VALUES ({ph},{ph},{ph},{ph},{ph},{ph})
+                    (prediction_id, draw_number, actual_numbers, match_count, is_win, is_win_size, is_win_sum)
+                VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph})
             """, (prediction_id, draw_number,
-                  json.dumps(actual_numbers), match_count, is_win, is_win_size))
+                  json.dumps(actual_numbers), match_count, is_win, is_win_size, is_win_sum))
             conn.commit()
         finally:
             conn.close()
@@ -463,6 +533,32 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    def get_model_sum_win_rate(self, model_name: str, window: int = 100) -> float:
+        """Tỷ lệ dự đoán đúng tổng (sum(predicted) == sum(actual))."""
+        ph   = self._ph()
+        conn = self.get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute(f"""
+                SELECT COUNT(*) as total,
+                       SUM(CASE WHEN COALESCE(is_win_sum, FALSE) THEN 1 ELSE 0 END) as sum_wins
+                FROM (
+                    SELECT pr.is_win_sum
+                    FROM prediction_results pr
+                    JOIN predictions p ON pr.prediction_id = p.id
+                    WHERE p.model_name = {ph}
+                      AND pr.is_win_sum IS NOT NULL
+                    ORDER BY pr.created_at DESC
+                    LIMIT {ph}
+                ) sub
+            """, (model_name, window))
+            row = cur.fetchone()
+            if row and row[0]:
+                return (row[1] or 0) / row[0]
+            return 0.0
+        finally:
+            conn.close()
+
     def refresh_model_stats(self, model_names: List[str],
                             windows: List[int] = [50, 100, 200, 300]):
         ph   = self._ph()
@@ -473,9 +569,10 @@ class DatabaseManager:
                 for window in windows:
                     cur.execute(f"""
                         SELECT COUNT(*) as total,
-                               SUM(CASE WHEN is_win THEN 1 ELSE 0 END) as wins
+                               SUM(CASE WHEN is_win THEN 1 ELSE 0 END) as wins,
+                               SUM(CASE WHEN COALESCE(is_win_sum, FALSE) THEN 1 ELSE 0 END) as sum_wins
                         FROM (
-                            SELECT pr.is_win
+                            SELECT pr.is_win, pr.is_win_sum
                             FROM prediction_results pr
                             JOIN predictions p ON pr.prediction_id = p.id
                             WHERE p.model_name = {ph}
@@ -483,29 +580,33 @@ class DatabaseManager:
                             LIMIT {ph}
                         ) sub
                     """, (model, window))
-                    row   = cur.fetchone()
-                    total = row[0] if row else 0
-                    wins  = (row[1] or 0) if row else 0
-                    wr    = wins / total if total > 0 else 0.0
+                    row      = cur.fetchone()
+                    total    = row[0] if row else 0
+                    wins     = (row[1] or 0) if row else 0
+                    sum_wins = (row[2] or 0) if row else 0
+                    wr       = wins / total if total > 0 else 0.0
+                    swr      = sum_wins / total if total > 0 else 0.0
 
                     if USE_POSTGRES:
                         cur.execute(f"""
                             INSERT INTO model_stats
-                                (model_name, window_size, win_rate, total_predictions, correct_predictions)
-                            VALUES ({ph},{ph},{ph},{ph},{ph})
+                                (model_name, window_size, win_rate, total_predictions,
+                                 correct_predictions, sum_win_rate)
+                            VALUES ({ph},{ph},{ph},{ph},{ph},{ph})
                             ON CONFLICT (model_name, window_size) DO UPDATE SET
                                 win_rate            = EXCLUDED.win_rate,
                                 total_predictions   = EXCLUDED.total_predictions,
                                 correct_predictions = EXCLUDED.correct_predictions,
+                                sum_win_rate        = EXCLUDED.sum_win_rate,
                                 updated_at          = NOW()
-                        """, (model, window, wr, total, wins))
+                        """, (model, window, wr, total, wins, swr))
                     else:
                         cur.execute(f"""
                             INSERT OR REPLACE INTO model_stats
                                 (model_name, window_size, win_rate, total_predictions,
-                                 correct_predictions, updated_at)
-                            VALUES ({ph},{ph},{ph},{ph},{ph},CURRENT_TIMESTAMP)
-                        """, (model, window, wr, total, wins))
+                                 correct_predictions, sum_win_rate, updated_at)
+                            VALUES ({ph},{ph},{ph},{ph},{ph},{ph},CURRENT_TIMESTAMP)
+                        """, (model, window, wr, total, wins, swr))
             conn.commit()
         finally:
             conn.close()

@@ -1,0 +1,2485 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BINGO18 · NEURAL OPS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    /* Bases */
+    --bg: #05070f;
+    --bg-deeper: #020409;
+    --glass-bg: rgba(15, 23, 42, 0.45);
+    --glass-bg-hi: rgba(22, 31, 48, 0.6);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --glass-border-hi: rgba(0, 245, 255, 0.25);
+
+    /* Neon palette - INTENSE */
+    --cyan: #00f5ff;
+    --magenta: #ff00aa;
+    --purple: #c026d3;
+    --gold: #ffb800;
+    --red: #ff1744;
+    --green: #00ff88;
+
+    /* Text - high contrast */
+    --text: #ffffff;
+    --text-soft: #e4ecf7;
+    --text-dim: #8a95a8;
+    --text-faint: #4a5568;
+
+    /* Scale */
+    --fs-mega: clamp(96px, 16vw, 220px);
+    --fs-huge: clamp(56px, 8vw, 108px);
+    --fs-big: clamp(36px, 5.5vw, 64px);
+    --fs-xl: clamp(24px, 3vw, 32px);
+    --fs-lg: clamp(18px, 2.2vw, 24px);
+    --fs-md: clamp(14px, 1.4vw, 16px);
+    --fs-sm: clamp(11px, 1.1vw, 13px);
+    --fs-xs: clamp(9px, 0.9vw, 11px);
+  }
+
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: var(--fs-md);
+    line-height: 1.55;
+    min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ══ BACKGROUND LAYERS ══ */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -10%;
+    background:
+      radial-gradient(ellipse 50% 40% at 20% 20%, rgba(192, 38, 211, 0.25), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 80% 30%, rgba(0, 245, 255, 0.18), transparent 60%),
+      radial-gradient(ellipse 40% 40% at 50% 80%, rgba(255, 0, 170, 0.15), transparent 60%),
+      radial-gradient(ellipse 40% 40% at 90% 90%, rgba(255, 184, 0, 0.1), transparent 60%);
+    filter: blur(50px);
+    z-index: 0;
+    pointer-events: none;
+    animation: aurora-drift 35s ease-in-out infinite alternate;
+  }
+  @keyframes aurora-drift {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(-3%, 2%) scale(1.08); }
+  }
+
+  /* Grid overlay */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0, 245, 255, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 245, 255, 0.03) 1px, transparent 1px);
+    background-size: 60px 60px;
+    mask-image: radial-gradient(ellipse at center, black 0%, transparent 80%);
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  /* Scanline */
+  .scanline {
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(0, 245, 255, 0.015) 3px, rgba(0, 245, 255, 0.015) 4px);
+    z-index: 100;
+    pointer-events: none;
+  }
+
+  .shell {
+    max-width: 1600px;
+    margin: 0 auto;
+    padding: 16px;
+    position: relative;
+    z-index: 2;
+  }
+  @media (min-width: 768px) { .shell { padding: 28px; } }
+
+  /* ══════════════════════════════════════════════ */
+  /*  GLASS BASE                                     */
+  /* ══════════════════════════════════════════════ */
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.08), transparent 40%);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .glass-neon {
+    border-color: var(--glass-border-hi);
+    box-shadow:
+      0 0 0 1px rgba(0, 245, 255, 0.1) inset,
+      0 8px 32px rgba(0, 245, 255, 0.08),
+      0 0 40px rgba(0, 245, 255, 0.04);
+  }
+
+  /* ══════════════════════════════════════════════ */
+  /*  COMMAND BAR                                    */
+  /* ══════════════════════════════════════════════ */
+  .command-bar {
+    padding: 16px 24px;
+    margin-bottom: 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .command-bar::after {
+    content: "";
+    position: absolute;
+    top: 0; left: 24px; right: 24px;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--cyan), var(--magenta), transparent);
+    opacity: 0.6;
+  }
+
+  .brand-lockup { display: flex; align-items: center; gap: 14px; }
+
+  .brand-orb {
+    width: 48px; height: 48px;
+    border-radius: 14px;
+    background:
+      radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.3), transparent 40%),
+      linear-gradient(135deg, var(--cyan), var(--magenta) 60%, var(--purple));
+    position: relative;
+    flex-shrink: 0;
+    box-shadow:
+      0 0 20px rgba(0, 245, 255, 0.5),
+      inset 0 0 20px rgba(255, 255, 255, 0.1);
+    display: grid; place-items: center;
+  }
+  .brand-orb::before {
+    content: "B";
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 900;
+    font-size: 26px;
+    color: var(--text);
+    text-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+  }
+
+  .brand-text h1 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: clamp(18px, 2.3vw, 26px);
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    line-height: 1;
+    margin-bottom: 3px;
+    background: linear-gradient(90deg, var(--text), var(--cyan) 50%, var(--text));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    text-shadow: 0 0 30px rgba(0, 245, 255, 0.3);
+  }
+  .brand-text h1 span { background: linear-gradient(90deg, var(--magenta), var(--purple)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand-text p {
+    font-size: var(--fs-xs);
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+
+  .status-cluster {
+    display: flex; gap: 18px;
+    align-items: center;
+    font-family: 'Orbitron', sans-serif;
+  }
+  .status-item {
+    display: flex; flex-direction: column;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .status-item .k { color: var(--text-dim); }
+  .status-item .v { color: var(--text); font-weight: 700; margin-top: 2px; }
+  .status-item .v.good { color: var(--green); }
+  .status-item .v.warn { color: var(--gold); }
+  .status-item .v.bad  { color: var(--red); }
+  .status-item .v.live {
+    color: var(--green);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .status-item .v.live::before {
+    content: "";
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green), 0 0 20px var(--green);
+    animation: blip 1.4s ease infinite;
+  }
+  @keyframes blip { 50% { opacity: 0.3; } }
+
+  @media (max-width: 640px) {
+    .status-cluster { gap: 12px; }
+    .status-item .k { display: none; }
+  }
+
+  /* ══════════════════════════════════════════════ */
+  /*  HERO                                           */
+  /* ══════════════════════════════════════════════ */
+  .hero {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  @media (min-width: 1100px) {
+    .hero { grid-template-columns: 1.8fr 1fr; gap: 20px; }
+  }
+
+  /* Forecast panel */
+  .forecast {
+    padding: 0;
+  }
+  .forecast::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--magenta), var(--cyan), var(--gold));
+    box-shadow: 0 0 20px rgba(0, 245, 255, 0.4);
+  }
+
+  .forecast-header {
+    padding: 16px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .forecast-header .label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    text-shadow: 0 0 10px rgba(0, 245, 255, 0.5);
+  }
+  .forecast-header .label::before { content: "▸ "; color: var(--magenta); }
+  .forecast-header .eta {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.2em;
+    color: var(--text-dim);
+  }
+  .forecast-header .eta strong { color: var(--gold); font-weight: 700; }
+
+  .forecast-body { padding: 28px 22px 24px; }
+  @media (min-width: 768px) { .forecast-body { padding: 36px 32px 32px; } }
+
+  /* BIG BANNER */
+  .predict-banner {
+    background:
+      linear-gradient(135deg, rgba(255, 0, 170, 0.15), rgba(0, 245, 255, 0.08));
+    border: 1px solid rgba(0, 245, 255, 0.3);
+    border-left: 4px solid var(--magenta);
+    border-radius: 12px;
+    padding: 16px 22px;
+    margin-bottom: 28px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    position: relative;
+    overflow: hidden;
+  }
+  .predict-banner::after {
+    content: "";
+    position: absolute;
+    top: 0; right: 0; bottom: 0;
+    width: 3px;
+    background: var(--cyan);
+    box-shadow: 0 0 15px var(--cyan);
+  }
+  .predict-banner .bn-icon {
+    width: 42px; height: 42px;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, var(--magenta), var(--purple));
+    display: grid; place-items: center;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 22px;
+    font-weight: 900;
+    color: var(--text);
+    border-radius: 10px;
+    box-shadow: 0 0 20px rgba(255, 0, 170, 0.5);
+    animation: pulse-icon 2s ease infinite;
+  }
+  @keyframes pulse-icon {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 20px rgba(255, 0, 170, 0.5); }
+    50% { transform: scale(0.92); box-shadow: 0 0 30px rgba(255, 0, 170, 0.8); }
+  }
+  .predict-banner .bn-text { flex: 1; min-width: 0; }
+  .predict-banner .bn-label {
+    font-size: clamp(13px, 1.6vw, 16px);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: var(--text-soft);
+    line-height: 1.3;
+    margin-bottom: 3px;
+  }
+  .predict-banner .bn-label em { font-style: normal; color: var(--cyan); font-weight: 700; text-shadow: 0 0 8px rgba(0, 245, 255, 0.5); }
+  .predict-banner .bn-draw {
+    font-family: 'Orbitron', sans-serif;
+    font-size: clamp(28px, 5vw, 46px);
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    background: linear-gradient(90deg, var(--text), var(--cyan));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    text-shadow: 0 0 30px rgba(0, 245, 255, 0.3);
+  }
+  .predict-banner .bn-draw .hash-mark { color: var(--magenta); -webkit-text-fill-color: var(--magenta); font-size: 0.75em; margin-right: 2px; }
+  .predict-banner .bn-time {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.2em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    margin-top: 5px;
+  }
+  .predict-banner .bn-time strong { color: var(--gold); font-weight: 700; }
+
+  /* BIG DIGITS - GLASS BALLS */
+  .digits {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 28px;
+  }
+  @media (min-width: 480px) { .digits { gap: 18px; } }
+
+  .digit {
+    aspect-ratio: 1;
+    border-radius: 20px;
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(ellipse at 30% 30%, rgba(255, 255, 255, 0.2), transparent 50%),
+      linear-gradient(160deg, rgba(0, 245, 255, 0.15), rgba(10, 15, 30, 0.6));
+    border: 2px solid var(--cyan);
+    box-shadow:
+      0 0 30px rgba(0, 245, 255, 0.35),
+      inset 0 0 40px rgba(0, 245, 255, 0.1),
+      inset 0 2px 3px rgba(255, 255, 255, 0.2);
+    animation: digit-in 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .digit:nth-child(1) { animation-delay: 0.1s; }
+  .digit:nth-child(2) {
+    animation-delay: 0.25s;
+    border-color: var(--magenta);
+    background: radial-gradient(ellipse at 30% 30%, rgba(255, 255, 255, 0.2), transparent 50%), linear-gradient(160deg, rgba(255, 0, 170, 0.18), rgba(10, 15, 30, 0.6));
+    box-shadow: 0 0 30px rgba(255, 0, 170, 0.4), inset 0 0 40px rgba(255, 0, 170, 0.1), inset 0 2px 3px rgba(255, 255, 255, 0.2);
+  }
+  .digit:nth-child(3) {
+    animation-delay: 0.4s;
+    border-color: var(--gold);
+    background: radial-gradient(ellipse at 30% 30%, rgba(255, 255, 255, 0.2), transparent 50%), linear-gradient(160deg, rgba(255, 184, 0, 0.15), rgba(10, 15, 30, 0.6));
+    box-shadow: 0 0 30px rgba(255, 184, 0, 0.4), inset 0 0 40px rgba(255, 184, 0, 0.08), inset 0 2px 3px rgba(255, 255, 255, 0.2);
+  }
+  @keyframes digit-in {
+    0% { opacity: 0; transform: translateY(20px) scale(0.85); filter: blur(8px); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+
+  .digit::before {
+    content: "";
+    position: absolute;
+    top: 10%; left: 15%;
+    width: 25%; height: 20%;
+    background: radial-gradient(ellipse, rgba(255, 255, 255, 0.4), transparent 70%);
+    border-radius: 50%;
+    filter: blur(4px);
+    pointer-events: none;
+  }
+  .digit::after {
+    content: attr(data-slot);
+    position: absolute;
+    top: 12px; left: 16px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    color: rgba(255, 255, 255, 0.4);
+    letter-spacing: 0.2em;
+    font-weight: 700;
+    z-index: 1;
+  }
+  .digit-value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-mega);
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: -0.05em;
+    color: var(--cyan);
+    text-shadow:
+      0 0 20px rgba(0, 245, 255, 0.7),
+      0 0 40px rgba(0, 245, 255, 0.4),
+      0 0 80px rgba(0, 245, 255, 0.2);
+    z-index: 2;
+    position: relative;
+  }
+  .digit:nth-child(2) .digit-value {
+    color: var(--magenta);
+    text-shadow: 0 0 20px rgba(255, 0, 170, 0.7), 0 0 40px rgba(255, 0, 170, 0.4), 0 0 80px rgba(255, 0, 170, 0.2);
+  }
+  .digit:nth-child(3) .digit-value {
+    color: var(--gold);
+    text-shadow: 0 0 20px rgba(255, 184, 0, 0.7), 0 0 40px rgba(255, 184, 0, 0.4), 0 0 80px rgba(255, 184, 0, 0.2);
+  }
+
+  /* SPECS */
+  .specs {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  @media (min-width: 640px) { .specs { grid-template-columns: repeat(4, 1fr); } }
+  .spec {
+    padding: 14px 18px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    transition: all 0.3s;
+  }
+  .spec:hover {
+    background: rgba(0, 245, 255, 0.05);
+    border-color: rgba(0, 245, 255, 0.2);
+  }
+  .spec .k {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+  .spec .v {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-lg);
+    font-weight: 900;
+    color: var(--text);
+    line-height: 1;
+  }
+  .spec .v.cyan { color: var(--cyan); text-shadow: 0 0 8px rgba(0, 245, 255, 0.5); }
+  .spec .v.magenta { color: var(--magenta); text-shadow: 0 0 8px rgba(255, 0, 170, 0.5); }
+  .spec .v.gold { color: var(--gold); text-shadow: 0 0 8px rgba(255, 184, 0, 0.5); }
+
+  /* ══════════════════════════════════════════════ */
+  /*  CONFIDENCE MODULE                              */
+  /* ══════════════════════════════════════════════ */
+  .confidence-module {
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .confidence-module::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--cyan), var(--gold));
+    box-shadow: 0 0 15px rgba(0, 245, 255, 0.4);
+  }
+  .cm-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .cm-gauge {
+    position: relative;
+    height: 200px;
+    display: grid;
+    place-items: center;
+  }
+  @media (min-width: 768px) { .cm-gauge { height: 220px; } }
+  .cm-gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .cm-gauge .track { stroke: rgba(255, 255, 255, 0.05); }
+  .cm-gauge .fill {
+    stroke: url(#neon-grad);
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 10px rgba(0, 245, 255, 0.8));
+    transition: stroke-dashoffset 1s ease;
+  }
+  .cm-center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+  .cm-value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-huge);
+    font-weight: 900;
+    line-height: 1;
+    background: linear-gradient(135deg, var(--cyan), var(--magenta));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    letter-spacing: -0.03em;
+  }
+  .cm-value .unit { font-size: 0.45em; -webkit-text-fill-color: var(--cyan); }
+  .cm-label-inner { font-family: 'Orbitron', sans-serif; font-size: var(--fs-xs); letter-spacing: 0.3em; color: var(--text-dim); text-transform: uppercase; margin-top: 4px; }
+
+  .cm-signal {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .cm-signal-item { padding: 10px 12px; background: rgba(255, 255, 255, 0.02); border-radius: 8px; }
+  .cm-signal-item .k { font-family: 'Orbitron', sans-serif; font-size: var(--fs-xs); letter-spacing: 0.18em; color: var(--text-dim); text-transform: uppercase; margin-bottom: 4px; }
+  .cm-signal-item .v { font-family: 'Orbitron', sans-serif; font-size: var(--fs-md); font-weight: 700; color: var(--text); }
+  .cm-signal-item .v.good { color: var(--green); }
+  .cm-signal-item .v.warn { color: var(--gold); }
+  .wl-bar-wrap { padding: 10px 0 4px; }
+  .wl-bar-wrap .k { font-size: var(--fs-sm); color: var(--text-dim); }
+  #wl-bar { display: flex; gap: 4px; flex-wrap: wrap; }
+  .wl-dot { width: 18px; height: 18px; border-radius: 4px; display: inline-block; }
+  .wl-dot.win  { background: var(--green); }
+  .wl-dot.loss { background: var(--red, #e74c3c); opacity: 0.75; }
+  .wl-dot.pend { background: var(--text-dim); opacity: 0.4; }
+
+  /* ══════════════════════════════════════════════ */
+  /*  STATS ROW                                      */
+  /* ══════════════════════════════════════════════ */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  @media (min-width: 640px) { .stats-grid { grid-template-columns: repeat(4, 1fr); } }
+
+  .stat-card {
+    padding: 20px 22px;
+    transition: all 0.3s;
+  }
+  .stat-card::after {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+  .stat-card:nth-child(2)::after { background: var(--magenta); box-shadow: 0 0 10px var(--magenta); }
+  .stat-card:nth-child(3)::after { background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+  .stat-card:nth-child(4)::after { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .stat-card:hover { transform: translateY(-2px); border-color: var(--glass-border-hi); }
+
+  .stat-card .k {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 10px;
+    font-weight: 500;
+  }
+  .stat-card .v {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-big);
+    font-weight: 900;
+    line-height: 1;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  .stat-card .v .unit { font-size: 0.55em; color: var(--text-dim); }
+  .stat-card .note { font-size: var(--fs-sm); color: var(--text-dim); margin-top: 8px; font-weight: 500; }
+  .stat-card .note.good { color: var(--green); }
+  .stat-card .note.good::before { content: "▲ "; }
+
+  /* ══════════════════════════════════════════════ */
+  /*  CHARTS ROW (3 columns)                         */
+  /* ══════════════════════════════════════════════ */
+  .charts-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  @media (min-width: 900px) {
+    .charts-row { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (min-width: 1300px) {
+    .charts-row { grid-template-columns: 1.2fr 1fr 1fr; }
+  }
+
+  .chart-card {
+    padding: 22px 24px 20px;
+    position: relative;
+  }
+  .chart-card::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--magenta), var(--cyan));
+  }
+  .chart-card h3 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .chart-card h3::before { content: "◆"; color: var(--magenta); font-size: 10px; }
+  .chart-card .chart-sub {
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    letter-spacing: 0.1em;
+    margin-bottom: 18px;
+  }
+
+  /* Freq bars */
+  .freq-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    height: 180px;
+    padding: 12px 0;
+  }
+  .freq-bar {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    height: 100%;
+  }
+  .freq-bar .bar {
+    width: 100%;
+    background: linear-gradient(180deg, var(--cyan), rgba(0, 245, 255, 0.3));
+    border-radius: 6px 6px 2px 2px;
+    position: relative;
+    box-shadow: 0 0 12px rgba(0, 245, 255, 0.3);
+    transition: height 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+    min-height: 4px;
+  }
+  .freq-bar.hot .bar { background: linear-gradient(180deg, var(--red), var(--gold)); box-shadow: 0 0 12px rgba(255, 23, 68, 0.4); }
+  .freq-bar.cold .bar { background: linear-gradient(180deg, var(--cyan), var(--purple)); box-shadow: 0 0 12px rgba(192, 38, 211, 0.4); }
+  .freq-bar .bar-val {
+    position: absolute;
+    top: -22px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .freq-bar .bar-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 18px;
+    font-weight: 900;
+    color: var(--text);
+  }
+  .freq-bar.hot .bar-label { color: var(--red); text-shadow: 0 0 8px var(--red); }
+  .freq-bar.cold .bar-label { color: var(--purple); text-shadow: 0 0 8px var(--purple); }
+
+  .chart-legend {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    margin-top: 12px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+  }
+  .chart-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .chart-legend .dot.hot { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  .chart-legend .dot.cold { background: var(--purple); box-shadow: 0 0 6px var(--purple); }
+
+  /* Sparkline */
+  .sparkline-wrap {
+    height: 180px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .sparkline-big {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-big);
+    font-weight: 900;
+    line-height: 1;
+    background: linear-gradient(90deg, var(--cyan), var(--magenta));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    margin-bottom: 4px;
+  }
+  .sparkline-big .unit { font-size: 0.5em; -webkit-text-fill-color: var(--text-dim); }
+  .sparkline-change { font-family: 'Orbitron', sans-serif; font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.1em; }
+  .sparkline-change.up { color: var(--green); }
+  .sparkline-change.up::before { content: "▲ "; }
+  .sparkline-change.down { color: var(--red); }
+  .sparkline-change.down::before { content: "▼ "; }
+  .sparkline-svg { margin-top: auto; }
+  .sparkline-svg svg { width: 100%; height: 80px; display: block; }
+
+  /* Radar chart */
+  .radar-wrap {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 180px;
+  }
+  .radar-wrap svg { width: 100%; height: 100%; max-width: 240px; }
+
+  .radar-legend {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px 12px;
+    margin-top: 12px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+  }
+  .radar-legend .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; }
+
+  /* ══════════════════════════════════════════════ */
+  /*  SIZE DISTRIBUTION                              */
+  /* ══════════════════════════════════════════════ */
+  .size-dist {
+    padding: 20px 24px 16px;
+    margin-bottom: 16px;
+  }
+  .size-dist::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--gold), var(--cyan), var(--magenta));
+  }
+  .sd-header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .sd-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm); font-weight: 700;
+    letter-spacing: 0.25em; text-transform: uppercase;
+    color: var(--cyan);
+  }
+  .sd-title::before { content: "◆ "; color: var(--magenta); font-size: 10px; }
+  .sd-sub { font-size: var(--fs-xs); color: var(--text-dim); }
+  .sd-tabs { display: flex; gap: 6px; margin-left: auto; }
+  .sd-tab {
+    padding: 4px 12px; border-radius: 6px; font-size: var(--fs-xs);
+    font-family: 'Orbitron', sans-serif; letter-spacing: 0.1em;
+    cursor: pointer; border: 1px solid var(--glass-border);
+    background: transparent; color: var(--text-dim);
+    transition: all 0.2s;
+  }
+  .sd-tab:hover, .sd-tab.active {
+    border-color: var(--cyan); color: var(--cyan);
+    background: rgba(0,245,255,0.08);
+  }
+  .sd-body { display: flex; flex-direction: column; gap: 14px; }
+  .sd-row { display: grid; grid-template-columns: 60px 1fr 1fr 50px 50px; align-items: center; gap: 10px; }
+  .sd-cat {
+    font-family: 'Orbitron', sans-serif; font-size: var(--fs-xs);
+    font-weight: 700; letter-spacing: 0.15em;
+  }
+  .sd-cat.nho { color: #00ff88; }
+  .sd-cat.hoa { color: var(--gold); }
+  .sd-cat.lon { color: var(--magenta); }
+  .sd-bar-wrap { display: flex; flex-direction: column; gap: 4px; }
+  .sd-bar-track {
+    height: 10px; border-radius: 5px;
+    background: rgba(255,255,255,0.06); overflow: hidden; position: relative;
+  }
+  .sd-bar-fill {
+    height: 100%; border-radius: 5px; transition: width 0.6s ease;
+  }
+  .sd-bar-fill.actual { background: linear-gradient(90deg, var(--cyan), rgba(0,245,255,0.4)); }
+  .sd-bar-fill.pred   { background: linear-gradient(90deg, var(--magenta), rgba(255,0,170,0.4)); }
+  .sd-bar-label { font-size: 9px; color: var(--text-dim); letter-spacing: 0.08em; }
+  .sd-pct-actual { font-size: var(--fs-xs); color: var(--cyan); font-weight: 700; text-align: right; }
+  .sd-pct-pred   { font-size: var(--fs-xs); color: var(--magenta); text-align: right; }
+  /* Two-column panel: size accuracy + daily trend */
+  .two-col-panel { display: flex; gap: 0; padding: 20px 24px; margin-bottom: 16px; align-items: flex-start; }
+  .tc-left, .tc-right { flex: 1; min-width: 0; }
+  .tc-divider { width: 1px; background: var(--border); margin: 0 20px; align-self: stretch; }
+  .tc-title { font-size: var(--fs-sm); color: var(--text-dim); font-weight: 700; letter-spacing: 1px; margin-bottom: 12px; }
+  .sa-body { display: flex; flex-direction: column; gap: 8px; }
+  .sa-row { display: grid; grid-template-columns: 48px 70px 52px 52px; gap: 6px; align-items: center; }
+  .sa-cat { font-weight: 700; color: var(--cyan); font-size: var(--fs-sm); }
+  .sa-stat { font-size: var(--fs-sm); color: var(--text-dim); }
+  .sa-wr  { font-size: var(--fs-md); font-weight: 700; text-align: right; }
+  .sa-edge { font-size: var(--fs-sm); text-align: right; }
+  .sa-wr.good, .sa-edge.good { color: var(--green); }
+  .sa-wr.warn, .sa-edge.warn { color: var(--gold); }
+  .dt-body { display: flex; flex-direction: column; gap: 6px; }
+  .dt-row { display: grid; grid-template-columns: 48px 1fr 44px 56px; gap: 6px; align-items: center; }
+  .dt-date { font-size: var(--fs-sm); color: var(--text-dim); }
+  .dt-bar { height: 8px; background: rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; }
+  .dt-fill { display: block; height: 100%; background: var(--cyan); border-radius: 4px; transition: width 0.4s; }
+  .dt-wr { font-size: var(--fs-sm); font-weight: 700; text-align: right; }
+  .dt-wr.good { color: var(--green); }
+  .dt-wr.warn { color: var(--gold); }
+  .dt-n { font-size: var(--fs-xs); color: var(--text-dim); text-align: right; }
+  @media (max-width: 600px) {
+    .two-col-panel { flex-direction: column; }
+    .tc-divider { width: auto; height: 1px; margin: 14px 0; align-self: stretch; }
+  }
+  /* Voter breakdown in prediction card */
+  .vote-breakdown { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.07); }
+  .vb-title { font-size: var(--fs-xs); color: var(--text-dim); letter-spacing: 1px; margin-bottom: 8px; font-weight: 600; }
+  .vb-bars { display: flex; gap: 6px; flex-wrap: wrap; }
+  .vb-item { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 36px; }
+  .vb-name { font-size: 8px; color: var(--text-dim); text-align: center; letter-spacing: 0.05em; }
+  .vb-dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 700; letter-spacing: 0.03em; }
+  .vb-dot.nho { background: rgba(0,245,255,0.2); color: var(--cyan); border: 1px solid rgba(0,245,255,0.4); }
+  .vb-dot.hoa { background: rgba(255,184,0,0.2); color: var(--gold); border: 1px solid rgba(255,184,0,0.4); }
+  .vb-dot.lon { background: rgba(255,0,170,0.2); color: var(--magenta); border: 1px solid rgba(255,0,170,0.4); }
+  .vb-tally { font-size: var(--fs-xs); margin-top: 4px; color: var(--text-dim); }
+  .vb-tally span { font-weight: 700; }
+  .vb-tally .nho { color: var(--cyan); }
+  .vb-tally .hoa { color: var(--gold); }
+  .vb-tally .lon { color: var(--magenta); }
+
+  /* Voter-stats panel */
+  .vs-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  .vs-table th { color: var(--text-dim); font-weight: 600; padding: 4px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.07); }
+  .vs-table th.r, .vs-table td.r { text-align: right; }
+  .vs-table td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--text-soft); }
+  .vs-table tr:last-child td { border-bottom: none; }
+  .vs-wr { font-weight: 700; }
+  .vs-wr.good { color: var(--green); }
+  .vs-wr.warn { color: var(--gold); }
+  .vs-wr.bad  { color: var(--red); }
+  .vs-bar-wrap { background: rgba(255,255,255,0.06); border-radius: 3px; height: 6px; overflow: hidden; width: 60px; display: inline-block; vertical-align: middle; }
+  .vs-bar-fill { display: block; height: 100%; background: var(--cyan); border-radius: 3px; transition: width 0.4s; }
+
+  /* SIZE confusion matrix */
+  .cx-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  .cx-table th { font-size: var(--fs-xs); color: var(--text-dim); font-weight: 600;
+    padding: 4px 6px; text-align: center; }
+  .cx-table td { padding: 5px 6px; text-align: center; border: 1px solid rgba(255,255,255,0.05);
+    font-size: var(--fs-sm); font-weight: 600; border-radius: 3px; }
+  .cx-cell.hit  { background: rgba(0,255,136,0.15); color: var(--green); }
+  .cx-cell.miss { background: rgba(255,23,68,0.08);  color: var(--text-dim); }
+  .cx-total { font-size: var(--fs-xs); color: var(--text-dim); text-align: right;
+    margin-top: 6px; }
+
+  .sd-legend {
+    display: flex; gap: 16px; align-items: center;
+    margin-top: 14px; flex-wrap: wrap;
+    font-size: var(--fs-xs); color: var(--text-dim);
+  }
+  .sd-dot {
+    display: inline-block; width: 10px; height: 10px;
+    border-radius: 2px; margin-right: 5px; vertical-align: middle;
+  }
+  .sd-dot.actual { background: var(--cyan); }
+  .sd-dot.pred   { background: var(--magenta); }
+  .sd-note { margin-left: auto; font-style: italic; }
+  .sd-note.warn { color: var(--gold); }
+  .sd-note.ok   { color: var(--green); }
+
+  /* ══════════════════════════════════════════════ */
+  /*  LOG TABLE                                      */
+  /* ══════════════════════════════════════════════ */
+  .log-module {
+    padding: 0;
+    margin-bottom: 16px;
+  }
+  .log-module::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--magenta), var(--gold));
+    box-shadow: 0 0 15px rgba(255, 0, 170, 0.3);
+  }
+  .log-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .log-header h2 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: clamp(18px, 2.4vw, 24px);
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    color: var(--text);
+  }
+  .log-header h2 span {
+    background: linear-gradient(90deg, var(--magenta), var(--gold));
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+  .log-header .note {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.25em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+  }
+
+  /* Filter bar */
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    padding: 14px 24px;
+    background: rgba(0, 0, 0, 0.15);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .filter-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-right: 8px;
+  }
+  .filter-btn {
+    padding: 8px 14px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .filter-btn:hover {
+    color: var(--text);
+    border-color: rgba(0, 245, 255, 0.3);
+    background: rgba(0, 245, 255, 0.05);
+  }
+  .filter-btn.active {
+    background: linear-gradient(135deg, var(--cyan), var(--magenta));
+    border-color: transparent;
+    color: var(--text);
+    box-shadow: 0 0 12px rgba(0, 245, 255, 0.4);
+  }
+  .filter-btn .badge {
+    background: rgba(0, 0, 0, 0.3);
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-size: 10px;
+    min-width: 22px;
+    text-align: center;
+  }
+  .filter-btn.active .badge { background: rgba(255, 255, 255, 0.2); }
+
+  .log-table-wrap { display: none; overflow-x: auto; }
+  @media (min-width: 900px) { .log-table-wrap { display: block; } }
+
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left;
+    padding: 14px 20px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: rgba(0, 245, 255, 0.02);
+  }
+  td { padding: 16px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); font-size: var(--fs-md); vertical-align: middle; }
+  tbody tr { transition: background 0.2s; }
+  tbody tr:hover td { background: rgba(0, 245, 255, 0.03); }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .draw-n {
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 900;
+    color: var(--cyan);
+    font-size: var(--fs-md);
+    text-shadow: 0 0 8px rgba(0, 245, 255, 0.3);
+  }
+
+  .num-row { display: inline-flex; gap: 4px; }
+  .num-chip {
+    display: inline-grid; place-items: center;
+    width: 34px; height: 34px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-dim);
+  }
+  .num-chip.hit {
+    background: linear-gradient(135deg, var(--cyan), var(--magenta));
+    border-color: var(--cyan);
+    color: var(--text);
+    box-shadow: 0 0 12px rgba(0, 245, 255, 0.6);
+    text-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+  }
+
+  .verdict {
+    display: inline-block;
+    padding: 5px 12px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    font-weight: 900;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    border-radius: 6px;
+  }
+  .verdict.win { background: rgba(0, 255, 136, 0.12); color: var(--green); border: 1px solid var(--green); box-shadow: 0 0 10px rgba(0, 255, 136, 0.2); }
+  .verdict.loss { background: rgba(255, 23, 68, 0.12); color: var(--red); border: 1px solid var(--red); box-shadow: 0 0 10px rgba(255, 23, 68, 0.2); }
+  .verdict.pending { background: rgba(255, 184, 0, 0.12); color: var(--gold); border: 1px solid var(--gold); box-shadow: 0 0 10px rgba(255, 184, 0, 0.2); }
+
+  .size-cell strong { color: var(--text); font-family: 'Orbitron', sans-serif; font-weight: 700; }
+  .size-cell .sum { color: var(--text-dim); font-size: var(--fs-sm); }
+
+  /* Mobile cards */
+  .log-cards { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+  @media (min-width: 900px) { .log-cards { display: none; } }
+  .log-card-item {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-left: 3px solid var(--cyan);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .log-card-item.loss { border-left-color: var(--red); }
+  .log-card-item.pending { border-left-color: var(--gold); }
+  .lc-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.05);
+  }
+  .lc-draw { font-family: 'Orbitron', sans-serif; font-size: 16px; font-weight: 900; color: var(--cyan); }
+  .lc-time { font-family: 'Orbitron', sans-serif; font-size: var(--fs-xs); color: var(--text-dim); letter-spacing: 0.15em; }
+  .lc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 10px; }
+  .lc-label { font-family: 'Orbitron', sans-serif; font-size: 9px; letter-spacing: 0.2em; color: var(--text-dim); text-transform: uppercase; margin-bottom: 6px; }
+  .lc-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.05);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  .lc-bottom strong { color: var(--text); font-family: 'Orbitron', sans-serif; }
+
+  /* FOOTER */
+  footer {
+    margin-top: 20px;
+    padding: 14px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  footer .tag {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.3em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+  }
+  footer .tag strong { color: var(--cyan); font-weight: 700; }
+
+  /* ══════════════════════════════════════════════ */
+  /*  TRANSITION PANEL                               */
+  /* ══════════════════════════════════════════════ */
+  .transition-panel {
+    padding: 0;
+    margin-bottom: 16px;
+  }
+  .transition-panel::after {
+    content: "";
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--gold), var(--cyan), var(--magenta));
+    box-shadow: 0 0 15px rgba(255, 184, 0, 0.3);
+  }
+  .tp-header {
+    padding: 14px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .tp-header .label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    color: var(--gold);
+    text-transform: uppercase;
+    text-shadow: 0 0 10px rgba(255,184,0,0.4);
+  }
+  .tp-header .label::before { content: "◆ "; color: var(--magenta); }
+  .tp-draw-ref {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-sm);
+    font-weight: 900;
+    color: var(--text-dim);
+    letter-spacing: 0.1em;
+  }
+  .tp-draw-ref strong { color: var(--cyan); }
+  .tp-body {
+    padding: 20px 24px;
+    display: grid;
+    grid-template-columns: auto 32px 1fr auto;
+    gap: 20px;
+    align-items: center;
+  }
+  @media (max-width: 900px) {
+    .tp-body { grid-template-columns: 1fr; gap: 16px; }
+    .tp-arrow-col { display: none; }
+  }
+  .tp-section-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 10px;
+  }
+  .tp-prev { display: flex; flex-direction: column; gap: 8px; min-width: 140px; }
+  .tp-prev-sum {
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    letter-spacing: 0.1em;
+    margin-top: 4px;
+  }
+  .tp-prev-sum strong { font-weight: 900; font-size: var(--fs-md); color: var(--text); }
+  .tp-arrow-col {
+    font-size: 28px;
+    color: var(--text-faint);
+    text-align: center;
+    letter-spacing: -4px;
+  }
+  .tp-probs { display: flex; flex-direction: column; gap: 10px; }
+  .tp-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tp-bar-row.active .tp-bar-label { color: var(--text); }
+  .tp-bar-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    width: 38px;
+    color: var(--text-dim);
+    transition: color 0.3s;
+  }
+  .tp-bar-track {
+    flex: 1;
+    height: 10px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 5px;
+    overflow: hidden;
+    min-width: 80px;
+  }
+  .tp-bar-fill {
+    height: 100%;
+    border-radius: 5px;
+    width: 0%;
+    transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .tp-bar-fill.nho { background: linear-gradient(90deg, var(--cyan), rgba(0,245,255,0.4)); }
+  .tp-bar-fill.hoa { background: linear-gradient(90deg, var(--gold), rgba(255,184,0,0.4)); }
+  .tp-bar-fill.lon { background: linear-gradient(90deg, var(--magenta), rgba(255,0,170,0.4)); }
+  .tp-bar-fill.winner { animation: tp-pulse 2s ease infinite; }
+  @keyframes tp-pulse {
+    0%, 100% { filter: brightness(1); box-shadow: none; }
+    50% { filter: brightness(1.4); }
+  }
+  .tp-bar-pct {
+    font-family: 'Orbitron', sans-serif;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    color: var(--text-dim);
+    width: 48px;
+    text-align: right;
+    transition: color 0.3s;
+  }
+  .tp-bar-pct.winner { color: var(--text); }
+  .tp-top-sums { min-width: 130px; }
+  .tp-sum-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.05);
+    border-radius: 8px;
+    margin-bottom: 6px;
+    transition: all 0.2s;
+  }
+  .tp-sum-chip:first-child { border-color: rgba(0,245,255,0.2); background: rgba(0,245,255,0.04); }
+  .tp-sum-rank { font-family: 'Orbitron'; font-size: 9px; color: var(--text-faint); width: 10px; }
+  .tp-sum-val { font-family: 'Orbitron'; font-size: var(--fs-md); font-weight: 900; color: var(--text); width: 22px; }
+  .tp-sum-pct { font-family: 'Orbitron'; font-size: var(--fs-xs); color: var(--text-dim); }
+  .tp-note {
+    margin-top: 8px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    letter-spacing: 0.15em;
+    color: var(--text-faint);
+    text-align: right;
+  }
+
+  /* Loading + update animations */
+  .loading { color: var(--text-dim); letter-spacing: 0.15em; }
+  .loading::after { content: "..."; animation: dots 1.5s steps(4) infinite; }
+  @keyframes dots { 0%, 20% { content: ""; } 40% { content: "."; } 60% { content: ".."; } 80%, 100% { content: "..."; } }
+  .update-pulse { animation: pulse-update 0.6s ease; }
+  @keyframes pulse-update { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); filter: brightness(1.2); } }
+</style>
+<!-- PWA -->
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#00f5ff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bingo18">
+<link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+<script>if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});</script>
+</head>
+<body>
+  <div class="scanline"></div>
+
+  <svg width="0" height="0" style="position: absolute;">
+    <defs>
+      <linearGradient id="neon-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#00f5ff"/>
+        <stop offset="50%" stop-color="#ff00aa"/>
+        <stop offset="100%" stop-color="#ffb800"/>
+      </linearGradient>
+      <linearGradient id="spark-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#00f5ff" stop-opacity="0"/>
+        <stop offset="100%" stop-color="#00f5ff" stop-opacity="1"/>
+      </linearGradient>
+      <linearGradient id="spark-fill" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#00f5ff" stop-opacity="0.3"/>
+        <stop offset="100%" stop-color="#00f5ff" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="shell">
+
+    <!-- COMMAND BAR -->
+    <header class="command-bar glass glass-neon">
+      <div class="brand-lockup">
+        <div class="brand-orb"></div>
+        <div class="brand-text">
+          <h1>BINGO18 <span>// NEURAL</span></h1>
+          <p>AI Prediction Ops · Cybertron Edition</p>
+        </div>
+      </div>
+      <div class="status-cluster">
+        <div class="status-item">
+          <span class="k">Trạng thái</span>
+          <span class="v live">ĐANG CHẠY</span>
+        </div>
+        <div class="status-item">
+          <span class="k">Thời gian</span>
+          <span class="v" id="current-time">--:--</span>
+        </div>
+        <div class="status-item">
+          <span class="k">Kỳ mới nhất</span>
+          <span class="v" id="last-draw">---</span>
+        </div>
+        <div class="status-item">
+          <span class="k">Dự đoán lag</span>
+          <span class="v" id="pred-gap-display">---</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- HERO -->
+    <section class="hero">
+      <div class="forecast glass glass-neon">
+        <div class="forecast-header">
+          <div class="label">Dự đoán tiếp theo</div>
+          <div class="eta">Cập nhật <strong id="refresh-eta">30s</strong></div>
+        </div>
+        <div class="forecast-body">
+          <div class="predict-banner">
+            <div class="bn-icon">?</div>
+            <div class="bn-text">
+              <div class="bn-label">Đang dự đoán cho <em>kỳ tiếp theo</em></div>
+              <div class="bn-draw"><span class="hash-mark">#</span><span id="pred-draw">------</span></div>
+              <div class="bn-time">Cập nhật <strong id="pred-updated">--:--</strong></div>
+            </div>
+          </div>
+
+          <div class="digits">
+            <div class="digit" data-slot="01"><div class="digit-value" id="d1">?</div></div>
+            <div class="digit" data-slot="02"><div class="digit-value" id="d2">?</div></div>
+            <div class="digit" data-slot="03"><div class="digit-value" id="d3">?</div></div>
+          </div>
+
+          <div class="specs">
+            <div class="spec"><div class="k">Model</div><div class="v cyan" id="pred-model">---</div></div>
+            <div class="spec"><div class="k">Tổng dự kiến</div><div class="v magenta" id="pred-sum">-</div></div>
+            <div class="spec"><div class="k">Size</div><div class="v gold" id="pred-size">---</div></div>
+            <div class="spec"><div class="k">Markov States</div><div class="v" id="pred-markov">-</div></div>
+          </div>
+          <div class="vote-breakdown" id="vote-breakdown-panel" style="display:none">
+            <div class="vb-title">BẦU CHỌN MODEL · NHỎ / HÒA / LỚN</div>
+            <div class="vb-bars" id="vb-bars"></div>
+            <div class="vb-tally" id="vb-tally"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="confidence-module glass glass-neon">
+        <div class="cm-label">▸ Xác suất thắng thực tế <span style="font-size:9px;opacity:0.55">(baseline 37.5%)</span></div>
+        <div class="cm-gauge">
+          <svg viewBox="0 0 200 200">
+            <circle class="track" cx="100" cy="100" r="80" fill="none" stroke-width="12"/>
+            <circle class="fill" id="gauge-fill" cx="100" cy="100" r="80" fill="none" stroke-width="12" stroke-dasharray="502.6" stroke-dashoffset="502.6"/>
+            <!-- Baseline tick at 50% fill = 37.5% win rate (top of circle) -->
+            <line x1="100" y1="12" x2="100" y2="24" stroke="rgba(255,255,255,0.25)" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <div class="cm-center">
+            <div>
+              <div class="cm-value"><span id="conf-value">--</span><span class="unit">%</span></div>
+              <div class="cm-label-inner" id="conf-label">ĐANG TẢI</div>
+              <div style="font-size:9px;opacity:0.6;margin-top:2px" id="conf-source"></div>
+            </div>
+          </div>
+        </div>
+        <div class="cm-signal">
+          <div class="cm-signal-item">
+            <div class="k">Đã học 24h</div>
+            <div class="v good" id="learned-24h">---</div>
+          </div>
+          <div class="cm-signal-item">
+            <div class="k">Win 24h</div>
+            <div class="v" id="wins-24h">---</div>
+          </div>
+          <div class="cm-signal-item">
+            <div class="k">Win 50 kỳ gần</div>
+            <div class="v" id="wins-last50">---</div>
+          </div>
+          <div class="cm-signal-item">
+            <div class="k">Streak hiện tại</div>
+            <div class="v" id="current-streak">---</div>
+          </div>
+        </div>
+        <div class="wl-bar-wrap">
+          <div class="k" style="margin-bottom:6px">20 kỳ gần nhất (trái=cũ hơn)</div>
+          <div id="wl-bar">---</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRANSITION PANEL -->
+    <section class="transition-panel glass glass-neon">
+      <div class="tp-header">
+        <div class="label">VÁN VỪA RA · TỶ LỆ VÁN TIẾP</div>
+        <div class="tp-draw-ref">Kỳ <strong id="tp-draw-num">---</strong></div>
+      </div>
+      <div class="tp-body">
+        <div class="tp-prev">
+          <div class="tp-section-label">Kết quả vừa ra</div>
+          <div id="tp-nums" class="num-row"></div>
+          <div class="tp-prev-sum">
+            Tổng <strong id="tp-sum">-</strong> · <span id="tp-size">---</span>
+          </div>
+        </div>
+        <div class="tp-arrow-col">→</div>
+        <div class="tp-probs">
+          <div class="tp-section-label">Xác suất ván tiếp (từ 62,735 ván)</div>
+          <div class="tp-bar-row" id="tp-bar-nho">
+            <div class="tp-bar-label">NHỎ</div>
+            <div class="tp-bar-track"><div class="tp-bar-fill nho" id="tp-fill-nho"></div></div>
+            <div class="tp-bar-pct" id="tp-pct-nho">--%</div>
+          </div>
+          <div class="tp-bar-row" id="tp-bar-hoa">
+            <div class="tp-bar-label">HOÀ</div>
+            <div class="tp-bar-track"><div class="tp-bar-fill hoa" id="tp-fill-hoa"></div></div>
+            <div class="tp-bar-pct" id="tp-pct-hoa">--%</div>
+          </div>
+          <div class="tp-bar-row" id="tp-bar-lon">
+            <div class="tp-bar-label">LỚN</div>
+            <div class="tp-bar-track"><div class="tp-bar-fill lon" id="tp-fill-lon"></div></div>
+            <div class="tp-bar-pct" id="tp-pct-lon">--%</div>
+          </div>
+          <div class="tp-note" id="tp-note">Đang tải dữ liệu thực...</div>
+        </div>
+        <div class="tp-top-sums">
+          <div class="tp-section-label">Tổng hay ra nhất</div>
+          <div id="tp-top-sums-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATS -->
+    <section class="stats-grid">
+      <div class="stat-card glass">
+        <div class="k">Tỷ lệ thắng 24h</div>
+        <div class="v"><span id="win-rate">--</span><span class="unit">%</span></div>
+        <div class="note good" id="vs-baseline">vs mốc SIZE 33%</div>
+      </div>
+      <div class="stat-card glass">
+        <div class="k">Dự đoán hôm nay</div>
+        <div class="v" id="today-preds">---</div>
+        <div class="note" id="today-wl">Đang tải...</div>
+      </div>
+      <div class="stat-card glass">
+        <div class="k">Chuỗi thắng</div>
+        <div class="v" id="best-streak">--</div>
+        <div class="note">Kỳ liên tiếp</div>
+      </div>
+      <div class="stat-card glass">
+        <div class="k">Database</div>
+        <div class="v" id="db-size">---</div>
+        <div class="note">Kỳ đã học</div>
+      </div>
+    </section>
+
+    <!-- CHARTS ROW -->
+    <section class="charts-row">
+      <!-- Freq chart -->
+      <div class="chart-card glass">
+        <h3>Tần suất số · 100 kỳ gần nhất</h3>
+        <div class="chart-sub">Số 1-6, số nóng (ra nhiều) vs lạnh (ra ít)</div>
+        <div class="freq-bars" id="freq-bars">
+          <!-- JS populate -->
+        </div>
+        <div class="chart-legend">
+          <span><span class="dot hot"></span>Nóng</span>
+          <span><span class="dot cold"></span>Lạnh</span>
+        </div>
+      </div>
+
+      <!-- Sparkline win rate -->
+      <div class="chart-card glass">
+        <h3>Win rate · 24 kỳ gần nhất</h3>
+        <div class="chart-sub">Xu hướng thắng/thua theo thời gian</div>
+        <div class="sparkline-wrap">
+          <div>
+            <div class="sparkline-big"><span id="spark-pct">--</span><span class="unit">%</span></div>
+            <div class="sparkline-change up" id="spark-delta">+0.0%</div>
+          </div>
+          <div class="sparkline-svg">
+            <svg id="sparkline-svg" viewBox="0 0 300 80" preserveAspectRatio="none">
+              <path id="spark-fill-path" d="" fill="url(#spark-fill)" />
+              <path id="spark-line" d="" fill="none" stroke="#00f5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" filter="drop-shadow(0 0 4px rgba(0, 245, 255, 0.6))"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- Radar chart model -->
+      <div class="chart-card glass">
+        <h3>So sánh Model</h3>
+        <div class="chart-sub">Win rate · Stability · Confidence</div>
+        <div class="radar-wrap">
+          <svg id="radar-svg" viewBox="-120 -120 240 240">
+            <!-- Axes -->
+            <g id="radar-axes"></g>
+            <!-- Shapes populated by JS -->
+            <g id="radar-shapes"></g>
+            <!-- Labels -->
+            <g id="radar-labels"></g>
+          </svg>
+        </div>
+        <div class="radar-legend" id="radar-legend"></div>
+      </div>
+    </section>
+
+    <!-- SIZE DISTRIBUTION -->
+    <section class="size-dist glass glass-neon" id="size-dist-section">
+      <div class="sd-header">
+        <div class="sd-title">SIZE DISTRIBUTION · PREDICTED vs ACTUAL</div>
+        <div class="sd-sub" id="sd-sub">100 kỳ gần nhất</div>
+        <div class="sd-tabs">
+          <button class="sd-tab active" onclick="loadSizeDist(100)">100</button>
+          <button class="sd-tab" onclick="loadSizeDist(200)">200</button>
+          <button class="sd-tab" onclick="loadSizeDist(500)">500</button>
+        </div>
+      </div>
+      <div class="sd-body" id="sd-body">
+        <div class="sd-row" id="sd-nho"></div>
+        <div class="sd-row" id="sd-hoa"></div>
+        <div class="sd-row" id="sd-lon"></div>
+      </div>
+      <div class="sd-legend">
+        <span><span class="sd-dot actual"></span>Thực tế</span>
+        <span><span class="sd-dot pred"></span>Dự đoán</span>
+        <span class="sd-note" id="sd-bias-note"></span>
+      </div>
+    </section>
+
+    <!-- SIZE ACCURACY + DAILY TREND + CONFUSION -->
+    <section class="two-col-panel glass glass-neon" style="flex-wrap:wrap;gap:0;">
+      <div class="tc-left" style="min-width:160px">
+        <div class="tc-title">WIN RATE THEO SIZE DỰ ĐOÁN · 200 KỲ</div>
+        <div id="size-accuracy-body" class="sa-body">---</div>
+      </div>
+      <div class="tc-divider"></div>
+      <div class="tc-right" style="min-width:140px">
+        <div class="tc-title">TREND 7 NGÀY QUA</div>
+        <div id="daily-trend-body" class="dt-body">---</div>
+      </div>
+      <div class="tc-divider" style="display:none" id="cx-divider-mobile"></div>
+      <div style="flex:1;min-width:200px;padding-left:20px;border-left:1px solid rgba(255,255,255,0.07);margin-left:0" id="confusion-col">
+        <div class="tc-title">MA TRẬN DỰ ĐOÁN vs THỰC TẾ · 300 KỲ</div>
+        <div id="size-confusion-body">---</div>
+      </div>
+    </section>
+
+    <!-- CALIBRATION + VOTER STATS -->
+    <section class="two-col-panel glass glass-neon" style="margin-bottom:16px;">
+      <div class="tc-left">
+        <div class="tc-title">WIN RATE THỰC TẾ THEO MODEL</div>
+        <div id="calibration-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+      </div>
+      <div class="tc-divider"></div>
+      <div class="tc-right">
+        <div class="tc-title">HIỆU SUẤT VOTER · vote_breakdown</div>
+        <div id="voter-stats-body">
+          <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOG -->
+    <section class="log-module glass">
+      <div class="log-header">
+        <h2>LỊCH SỬ · <span>KỲ ĐÃ QUAY</span></h2>
+        <span class="note">Dự đoán vs Kết quả thật</span>
+      </div>
+
+      <div class="filter-bar">
+        <span class="filter-label">Lọc theo khớp:</span>
+        <button class="filter-btn active" data-filter="all">
+          Tất cả <span class="badge" id="count-all">0</span>
+        </button>
+        <button class="filter-btn" data-filter="3">
+          3/3 Khớp <span class="badge" id="count-3">0</span>
+        </button>
+        <button class="filter-btn" data-filter="2plus">
+          2+ Khớp <span class="badge" id="count-2plus">0</span>
+        </button>
+        <button class="filter-btn" data-filter="win">
+          Thắng <span class="badge" id="count-win">0</span>
+        </button>
+        <button class="filter-btn" data-filter="loss">
+          Thua <span class="badge" id="count-loss">0</span>
+        </button>
+      </div>
+
+      <div class="log-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Kỳ</th>
+              <th>Giờ</th>
+              <th>Kết quả thật</th>
+              <th>Size · Tổng</th>
+              <th>Đã dự đoán</th>
+              <th>Khớp</th>
+              <th>W/L</th>
+            </tr>
+          </thead>
+          <tbody id="log-tbody">
+            <tr><td colspan="7" style="text-align:center;padding:40px"><span class="loading">Đang tải</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="log-cards" id="log-cards">
+        <div style="text-align:center;padding:30px"><span class="loading">Đang tải</span></div>
+      </div>
+    </section>
+
+    <footer>
+      <span class="tag">▸ BINGO18 <strong>NEURAL v4.7</strong></span>
+      <span class="tag">▸ NODE <strong>GCP SE1</strong></span>
+      <span class="tag">▸ TÍN HIỆU <strong id="footer-status">ĐANG KẾT NỐI</strong></span>
+    </footer>
+  </div>
+
+<script>
+  // ═══════════════════════════════════════════════════
+  const API_BASE = window.location.origin;
+  const REFRESH_INTERVAL = 30000;
+  let countdownValue = 30;
+
+  // ═══════════════════════════════════════════════════
+  //  HELPERS
+  // ═══════════════════════════════════════════════════
+  function formatDraw(n) { return n ? n.toLocaleString('vi-VN').replace(/,/g, ',') : '------'; }
+  function fmtTime(isoStr) {
+    if (!isoStr) return '--:--';
+    try {
+      const d = new Date(isoStr.replace(' ', 'T'));
+      return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    } catch { return '--:--'; }
+  }
+  function classifySize(sum) {
+    if (sum <= 9) return 'NHỎ';
+    if (sum <= 11) return 'HÒA';
+    return 'LỚN';
+  }
+  function buildNumRow(nums, hits = []) {
+    if (!nums || nums.length === 0) return '---';
+    const hitSet = new Set(hits);
+    return nums.map(n => `<span class="num-chip ${hitSet.has(n) ? 'hit' : ''}">${n}</span>`).join('');
+  }
+  function computeHits(predicted, actual) {
+    if (!predicted || !actual) return [];
+    const actualSet = new Set(actual);
+    return predicted.filter(n => actualSet.has(n));
+  }
+  function updateElem(id, value) {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== String(value)) {
+      el.textContent = value;
+      el.classList.add('update-pulse');
+      setTimeout(() => el.classList.remove('update-pulse'), 600);
+    }
+  }
+  async function fetchJSON(path) {
+    try {
+      const r = await fetch(API_BASE + path, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) { console.warn('Fetch failed:', path, e); return null; }
+  }
+
+  // ═══════════════════════════════════════════════════
+  //  LOADERS
+  // ═══════════════════════════════════════════════════
+  async function loadNextPrediction() {
+    const data = await fetchJSON('/api/next_prediction');
+    if (!data || data.error) return;
+    const nums = data.predicted_numbers || [];
+    updateElem('d1', nums[0] ?? '?');
+    updateElem('d2', nums[1] ?? '?');
+    updateElem('d3', nums[2] ?? '?');
+    updateElem('pred-draw', formatDraw(data.draw_number));
+    updateElem('pred-updated', fmtTime(data.prediction_time));
+    updateElem('pred-model', (data.model_name || '---').toUpperCase().replace('_NUMBER', ''));
+    const sum = nums.reduce((a, b) => a + b, 0);
+    updateElem('pred-sum', sum);
+    updateElem('pred-size', classifySize(sum));
+    // Calibrated win rate: baseline = 37.5%, good = 42%+, excellent = 48%+
+    const conf = data.confidence || 0;
+    const pct  = Math.round(conf * 1000) / 10;
+    updateElem('conf-value', pct.toFixed(1));
+    const gauge = document.getElementById('gauge-fill');
+    // Scale: 25% → empty, 37.5% (baseline) → 50%, 50% → full
+    const gaugeScale = Math.max(0, Math.min((conf - 0.25) / (0.50 - 0.25), 1.0));
+    if (gauge) gauge.style.strokeDashoffset = 502.6 * (1 - gaugeScale);
+    const confLabel = conf >= 0.45 ? 'HIEU SUAT CAO'
+                    : conf >= 0.40 ? 'TREN BASELINE'
+                    : conf >= 0.375 ? 'BASELINE'
+                    : conf >= 0.30 ? 'DUOI BASELINE'
+                    : 'YEU';
+    updateElem('conf-label', confLabel);
+    // Show calibration meta
+    const cal = data.calibration || {};
+    const calLine = cal.n_samples
+      ? `Baseline 37.5% | Du lieu: ${cal.n_samples} ky`
+      : 'Calibrated win rate vs 37.5% baseline';
+    updateElem('conf-source', calLine);
+    // Voter breakdown panel
+    const vb = data.vote_breakdown;
+    const vbPanel = document.getElementById('vote-breakdown-panel');
+    const vbBars  = document.getElementById('vb-bars');
+    const vbTally = document.getElementById('vb-tally');
+    if (vb && vb.all_votes && vbPanel && vbBars) {
+      const sizeLabel = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'};
+      const tally = {NHO: 0, HOA: 0, LON: 0};
+      let barsHtml = '';
+      for (const [name, size] of Object.entries(vb.all_votes)) {
+        tally[size] = (tally[size] || 0) + 1;
+        const cls = size.toLowerCase();
+        barsHtml += `<div class="vb-item">
+          <div class="vb-dot ${cls}">${sizeLabel[size] || size}</div>
+          <div class="vb-name">${name}</div>
+        </div>`;
+      }
+      vbBars.innerHTML = barsHtml;
+      const win = vb.majority_size || '';
+      const shareStr = vb.vote_share != null ? ` · đồng thuận <b>${Math.round(vb.vote_share * 100)}%</b>` : '';
+      vbTally.innerHTML = `Kết quả: <span class="${win.toLowerCase()}">${sizeLabel[win] || win}</span>${shareStr} ` +
+        `(<span class="nho">${tally.NHO} NHỎ</span> · <span class="hoa">${tally.HOA} HÒA</span> · <span class="lon">${tally.LON} LỚN</span>)`;
+      vbPanel.style.display = '';
+    } else if (vbPanel) {
+      vbPanel.style.display = 'none';
+    }
+  }
+
+  async function loadHealth() {
+    const data = await fetchJSON('/api/health');
+    if (!data) { updateElem('footer-status', 'MẤT KẾT NỐI'); return; }
+    updateElem('last-draw', '#' + (data.last_draw || '---'));
+    updateElem('footer-status', data.status === 'ok' ? 'NOMINAL' : data.status.toUpperCase());
+    // Prediction gap indicator
+    const pg = data.components && data.components.prediction_gap;
+    const pgEl = document.getElementById('pred-gap-display');
+    if (pgEl && pg) {
+      const gap = pg.gap_draws || 0;
+      pgEl.textContent = gap === 0 ? '0 kỳ ✓' : gap + ' kỳ';
+      pgEl.className = 'v ' + (pg.status === 'ok' ? 'good' : (pg.status === 'warning' ? 'warn' : 'bad'));
+    }
+  }
+
+  async function loadLearningStatus() {
+    const data = await fetchJSON('/api/learning-status');
+    if (!data) return;
+    updateElem('learned-24h', (data.learned_last_24h || 0) + ' kỳ');
+    updateElem('wins-24h', Math.round((data.win_rate_last_24h || 0) * 100) + '%');
+    const wr50 = data.win_rate_last_50;
+    if (typeof wr50 === 'number') {
+      const pct50 = Math.round(wr50 * 100);
+      const el50 = document.getElementById('wins-last50');
+      if (el50) {
+        el50.textContent = pct50 + '%  (' + (data.wins_last_50 || 0) + '/' + (data.total_last_50 || 0) + ')';
+        el50.className = 'v ' + (pct50 >= 38 ? 'good' : (pct50 >= 32 ? '' : 'warn'));
+      }
+    }
+    updateElem('pred-markov', data.markov_states_learned || 0);
+    // W/L mini-bar from last 20 predictions
+    try {
+      const pdata = await fetchJSON('/api/predictions?limit=20');
+      const barEl = document.getElementById('wl-bar');
+      if (barEl && pdata && pdata.length) {
+        const dots = [...pdata].reverse().map(p => {
+          const cls = (p.actual_numbers && p.actual_numbers.length)
+            ? (p.is_win || p.is_win_size ? 'win' : 'loss')
+            : 'pend';
+          const tip = `#${p.draw_number} ${cls === 'pend' ? '(chờ)' : (cls === 'win' ? 'WIN' : 'THUA')}`;
+          return `<span class="wl-dot ${cls}" title="${tip}"></span>`;
+        }).join('');
+        barEl.innerHTML = dots;
+      }
+    } catch(e) {}
+    // Current streak display
+    const streak = data.current_streak;
+    const stype  = data.current_streak_type;
+    if (streak && stype) {
+      const elStreak = document.getElementById('current-streak');
+      if (elStreak) {
+        elStreak.textContent = (stype === 'win' ? '🔥 ' : '❄️ ') + streak + ' kỳ';
+        elStreak.className = 'v ' + (stype === 'win' ? 'good' : 'warn');
+      }
+    }
+  }
+
+  async function loadStatistics() {
+    const data = await fetchJSON('/api/statistics');
+    const learningData = await fetchJSON('/api/learning-status');
+
+    // Win rate priority: today_win_rate > learning-status win_rate_24h > win_rate
+    let winRate = 0;
+    if (data) {
+      if (typeof data.today_win_rate === 'number' && data.today_win_rate > 0) {
+        winRate = data.today_win_rate;
+      } else if (learningData && typeof learningData.win_rate_last_50 === 'number' && learningData.total_last_50 >= 10) {
+        winRate = learningData.win_rate_last_50;
+      } else if (learningData && typeof learningData.win_rate_last_24h === 'number') {
+        winRate = learningData.win_rate_last_24h;
+      } else if (typeof data.win_rate === 'number') {
+        winRate = data.win_rate;
+      }
+    }
+    updateElem('win-rate', (winRate * 100).toFixed(1));
+    const diff = winRate * 100 - 33;
+    const vsEl = document.getElementById('vs-baseline');
+    if (vsEl) {
+      vsEl.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(1) + '% vs mốc SIZE 33%';
+      vsEl.classList.toggle('good', diff >= 0);
+    }
+
+    // Today predictions: ưu tiên learning-status learned_last_24h
+    let todayPreds = 0;
+    if (learningData && typeof learningData.learned_last_24h === 'number') {
+      todayPreds = learningData.learned_last_24h;
+    } else if (data && data.today_draws) {
+      todayPreds = data.today_draws;
+    }
+    updateElem('today-preds', todayPreds);
+
+    // DB size
+    const dbSize = data?.total_draws || 0;
+    updateElem('db-size', dbSize >= 1000 ? (dbSize / 1000).toFixed(1) + 'K' : dbSize);
+  }
+
+  // Global state for filtering
+  let allPredictions = [];
+  let currentFilter = 'all';
+
+  async function loadPredictions() {
+    const data = await fetchJSON('/api/predictions?limit=50');
+    if (!data || !Array.isArray(data)) return;
+
+    // Enrich data với match count
+    allPredictions = data.map(item => {
+      const predicted = item.predicted_numbers || [];
+      const actual = item.actual_numbers || [];
+      const hasResult = actual && actual.length > 0;
+      const hits = hasResult ? computeHits(predicted, actual) : [];
+      return { ...item, _matchCount: hits.length, _hasResult: hasResult, _hits: hits };
+    });
+
+    // Update badges
+    const countAll = allPredictions.filter(p => p._hasResult).length;
+    const count3 = allPredictions.filter(p => p._hasResult && p._matchCount === 3).length;
+    const count2plus = allPredictions.filter(p => p._hasResult && p._matchCount >= 2).length;
+    const countWin = allPredictions.filter(p => p.is_win === true).length;
+    const countLoss = allPredictions.filter(p => p.is_win === false).length;
+    updateElem('count-all', countAll);
+    updateElem('count-3', count3);
+    updateElem('count-2plus', count2plus);
+    updateElem('count-win', countWin);
+    updateElem('count-loss', countLoss);
+
+    // Stats today
+    let todayW = 0, todayL = 0, bestStreak = 0, currentStreak = 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const winSeries = [];
+
+    data.forEach(item => {
+      if (item.prediction_time && item.prediction_time.slice(0, 10) === today) {
+        if (item.is_win === true) todayW++;
+        else if (item.is_win === false) todayL++;
+      }
+      if (item.is_win === true) {
+        currentStreak++;
+        bestStreak = Math.max(bestStreak, currentStreak);
+      } else if (item.is_win === false) {
+        currentStreak = 0;
+      }
+      if (item.is_win !== null) winSeries.push(item.is_win ? 1 : 0);
+    });
+
+    updateElem('today-wl', `${todayW} thắng · ${todayL} thua`);
+    if (bestStreak > 0) updateElem('best-streak', bestStreak);
+
+    renderSparkline(winSeries.reverse());
+    renderLog();
+    renderTransitionPanel();
+  }
+
+  function renderLog() {
+    const tbody = document.getElementById('log-tbody');
+    const cards = document.getElementById('log-cards');
+    if (!tbody || !cards) return;
+
+    // Apply filter
+    let filtered = allPredictions;
+    if (currentFilter === '3') filtered = allPredictions.filter(p => p._hasResult && p._matchCount === 3);
+    else if (currentFilter === '2plus') filtered = allPredictions.filter(p => p._hasResult && p._matchCount >= 2);
+    else if (currentFilter === 'win') filtered = allPredictions.filter(p => p.is_win === true);
+    else if (currentFilter === 'loss') filtered = allPredictions.filter(p => p.is_win === false);
+
+    // Limit display to 10
+    const display = filtered.slice(0, 10);
+
+    tbody.innerHTML = '';
+    cards.innerHTML = '';
+
+    if (display.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:40px;color:var(--text-dim)">Không có kết quả phù hợp với bộ lọc</td></tr>';
+      cards.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-dim)">Không có kết quả phù hợp với bộ lọc</div>';
+      return;
+    }
+
+    display.forEach(item => {
+      const predicted = item.predicted_numbers || [];
+      const actual = item.actual_numbers || [];
+      const hasResult = item._hasResult;
+      const hits = item._hits;
+      const matchCount = item._matchCount;
+      const sum = actual.reduce((a, b) => a + b, 0);
+      const size = hasResult ? classifySize(sum) : '---';
+      const predSum = predicted.reduce((a, b) => a + b, 0);
+      const predSize = classifySize(predSum);
+      const time = fmtTime(item.prediction_time);
+
+      let vClass, vText;
+      if (!hasResult) { vClass = 'pending'; vText = 'Đang chờ'; }
+      else if (item.is_win) { vClass = 'win'; vText = 'Thắng'; }
+      else { vClass = 'loss'; vText = 'Thua'; }
+
+      let sClass, sText;
+      if (!hasResult) { sClass = 'pending'; sText = predSize; }
+      else if (item.is_win_size) { sClass = 'win'; sText = predSize; }
+      else { sClass = 'loss'; sText = `${predSize}→${size}`; }
+
+      const resultCells = hasResult
+        ? buildNumRow(actual, actual.filter(n => predicted.includes(n)))
+        : '<span style="color:var(--text-dim)">Đang chờ...</span>';
+      const predCells = buildNumRow(predicted, hits);
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="draw-n">#${formatDraw(item.draw_number)}</td>
+        <td>${time}</td>
+        <td><span class="num-row">${resultCells}</span></td>
+        <td class="size-cell">${hasResult ? `<strong>${size}</strong> <span class="sum">· ${sum}</span>` : '<span style="color:var(--text-dim)">---</span>'}</td>
+        <td><span class="num-row">${predCells}</span></td>
+        <td>${hasResult ? `<strong>${matchCount}/3</strong>` : '-'}</td>
+        <td>
+          <span class="verdict ${vClass}">${vText}</span>
+          <span class="verdict ${sClass}" style="font-size:0.72em;padding:3px 7px;margin-left:4px">${sText}</span>
+        </td>
+      `;
+      tbody.appendChild(tr);
+
+      const card = document.createElement('div');
+      card.className = 'log-card-item ' + vClass;
+      card.innerHTML = `
+        <div class="lc-top">
+          <span class="lc-draw">#${formatDraw(item.draw_number)}</span>
+          <span class="lc-time">${time}${hasResult ? ` · ${size} · ${sum}` : ''}</span>
+        </div>
+        <div class="lc-grid">
+          <div><div class="lc-label">Kết quả thật</div><div class="num-row">${resultCells}</div></div>
+          <div><div class="lc-label">Đã dự đoán</div><div class="num-row">${predCells}</div></div>
+        </div>
+        <div class="lc-bottom">
+          <span>${hasResult ? `Khớp <strong>${matchCount}/3</strong>` : 'Chưa có kết quả'}</span>
+          <span class="verdict ${vClass}">${vText}</span>
+          <span class="verdict ${sClass}" style="font-size:0.72em;padding:3px 7px">${sText}</span>
+        </div>
+      `;
+      cards.appendChild(card);
+    });
+  }
+
+  // Wire filter buttons
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.filter-btn');
+    if (!btn) return;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFilter = btn.dataset.filter;
+    renderLog();
+  });
+
+  async function loadFrequency() {
+    const [freq, hotCold] = await Promise.all([
+      fetchJSON('/api/number_frequency?window=100'),
+      fetchJSON('/api/hot_cold_numbers?window=100'),
+    ]);
+    if (!freq) return;
+
+    const hotSet = new Set((hotCold?.hot || []).map(x => x.number));
+    const coldSet = new Set((hotCold?.cold || []).map(x => x.number));
+    const maxVal = Math.max(...Object.values(freq));
+
+    const container = document.getElementById('freq-bars');
+    container.innerHTML = '';
+    [1, 2, 3, 4, 5, 6].forEach(n => {
+      const v = freq[n] || 0;
+      const h = maxVal > 0 ? Math.max(4, Math.round((v / maxVal) * 140)) : 4;
+      const tag = hotSet.has(n) ? 'hot' : coldSet.has(n) ? 'cold' : '';
+      container.innerHTML += `
+        <div class="freq-bar ${tag}">
+          <div class="bar" style="height: ${h}px">
+            <span class="bar-val">${v}</span>
+          </div>
+          <div class="bar-label">${n}</div>
+        </div>
+      `;
+    });
+  }
+
+  function renderSparkline(series) {
+    const svg = document.getElementById('sparkline-svg');
+    if (!series || series.length < 3) return;
+
+    // Rolling win rate window=8 (more stable)
+    const windowN = Math.min(8, Math.floor(series.length / 2));
+    const rollings = [];
+    for (let i = windowN - 1; i < series.length; i++) {
+      const slice = series.slice(i - windowN + 1, i + 1);
+      const wr = slice.reduce((a, b) => a + b, 0) / slice.length;
+      rollings.push(wr);
+    }
+    if (rollings.length < 2) return;
+
+    const W = 300, H = 80;
+    // Force y-axis range 0.5 - 1.0 for visible trend
+    const minV = 0.5;
+    const maxV = 1.0;
+    const range = maxV - minV;
+    const step = W / (rollings.length - 1);
+
+    const points = rollings.map((v, i) => {
+      const x = i * step;
+      const clampedV = Math.max(minV, Math.min(maxV, v));
+      const y = H - ((clampedV - minV) / range) * (H - 10) - 5;
+      return [x, y];
+    });
+    const linePath = 'M ' + points.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L ');
+    const fillPath = linePath + ` L ${W},${H} L 0,${H} Z`;
+
+    document.getElementById('spark-line').setAttribute('d', linePath);
+    document.getElementById('spark-fill-path').setAttribute('d', fillPath);
+
+    const latest = rollings[rollings.length - 1];
+    updateElem('spark-pct', (latest * 100).toFixed(1));
+
+    // Delta: so sánh half đầu vs half cuối
+    const midIdx = Math.floor(rollings.length / 2);
+    const avgStart = rollings.slice(0, midIdx).reduce((a, b) => a + b, 0) / midIdx;
+    const avgEnd = rollings.slice(midIdx).reduce((a, b) => a + b, 0) / (rollings.length - midIdx);
+    const delta = (avgEnd - avgStart) * 100;
+
+    const deltaEl = document.getElementById('spark-delta');
+    deltaEl.textContent = (delta >= 0 ? '+' : '') + delta.toFixed(2) + '%';
+    deltaEl.className = 'sparkline-change ' + (delta >= 0 ? 'up' : 'down');
+  }
+
+  function renderRadar(models) {
+    const axes = ['Win Rate', 'Stability', 'Confidence'];
+    const R = 80;
+    const colors = ['#00f5ff', '#ff00aa', '#ffb800', '#00ff88'];
+    const svgAxes = document.getElementById('radar-axes');
+    const svgShapes = document.getElementById('radar-shapes');
+    const svgLabels = document.getElementById('radar-labels');
+    const legend = document.getElementById('radar-legend');
+    svgAxes.innerHTML = ''; svgShapes.innerHTML = ''; svgLabels.innerHTML = ''; legend.innerHTML = '';
+
+    // Draw grid
+    [0.33, 0.66, 1].forEach(scale => {
+      const pts = axes.map((_, i) => {
+        const angle = (Math.PI * 2 * i / axes.length) - Math.PI / 2;
+        return [Math.cos(angle) * R * scale, Math.sin(angle) * R * scale];
+      });
+      const poly = `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>`;
+      svgAxes.innerHTML += poly;
+    });
+
+    // Axis lines
+    axes.forEach((_, i) => {
+      const angle = (Math.PI * 2 * i / axes.length) - Math.PI / 2;
+      const x = Math.cos(angle) * R, y = Math.sin(angle) * R;
+      svgAxes.innerHTML += `<line x1="0" y1="0" x2="${x}" y2="${y}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>`;
+    });
+
+    // Axis labels
+    axes.forEach((label, i) => {
+      const angle = (Math.PI * 2 * i / axes.length) - Math.PI / 2;
+      const x = Math.cos(angle) * (R + 15);
+      const y = Math.sin(angle) * (R + 15);
+      svgLabels.innerHTML += `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" fill="#8a95a8" font-family="Orbitron" font-size="9" font-weight="700" letter-spacing="1">${label.toUpperCase()}</text>`;
+    });
+
+    // Plot models
+    models.forEach((m, mi) => {
+      const c = colors[mi % colors.length];
+      const pts = m.values.map((v, i) => {
+        const angle = (Math.PI * 2 * i / axes.length) - Math.PI / 2;
+        return [Math.cos(angle) * R * v, Math.sin(angle) * R * v];
+      });
+      const poly = `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="${c}" fill-opacity="0.15" stroke="${c}" stroke-width="2" filter="drop-shadow(0 0 4px ${c}80)"/>`;
+      svgShapes.innerHTML += poly;
+      pts.forEach(p => {
+        svgShapes.innerHTML += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${c}" filter="drop-shadow(0 0 3px ${c})"/>`;
+      });
+      legend.innerHTML += `<span><span class="swatch" style="background:${c};box-shadow:0 0 6px ${c}"></span>${m.name}</span>`;
+    });
+  }
+
+  // Radar data - Based on REAL backtest Apr 2026
+  // Normalized scoring:
+  //   Win Rate: (wr - 0.85) / 0.08  (0.85=0, 0.93=1)
+  //   Stability: 1 - (std / 0.1)    (lower std = higher)
+  //   Confidence: avg confidence
+  function loadRadarMock() {
+    renderRadar([
+      { name: 'Cold W30', values: [0.92, 0.85, 0.82] },  // 92.19% win, best stability
+      { name: 'Hybrid',   values: [0.63, 0.55, 0.75] },  // 89.84% win (after fix!)
+      { name: 'ML Ens',   values: [0.54, 0.70, 0.68] },  // 89.06% win
+      { name: 'Markov',   values: [0.34, 0.35, 0.60] },  // 87.50% win, high std
+    ]);
+  }
+
+  // ═══════════════════════════════════════════════════
+  //  TRANSITION PANEL
+  // ═══════════════════════════════════════════════════
+  // Populated by loadTransitionStats() — falls back to static if API unavailable
+  let TRANSITION_PROBS = {
+    3:  {NHO:36.7, HOA:26.2, LON:37.1},  4:  {NHO:37.2, HOA:27.3, LON:35.5},
+    5:  {NHO:34.9, HOA:28.9, LON:36.2},  6:  {NHO:34.7, HOA:28.3, LON:36.9},
+    7:  {NHO:36.3, HOA:26.3, LON:37.4},  8:  {NHO:36.9, HOA:26.6, LON:36.5},
+    9:  {NHO:37.3, HOA:26.2, LON:36.5},  10: {NHO:37.4, HOA:26.4, LON:36.1},
+    11: {NHO:37.4, HOA:26.5, LON:36.1},  12: {NHO:37.1, HOA:27.1, LON:35.8},
+    13: {NHO:36.4, HOA:26.1, LON:37.5},  14: {NHO:37.8, HOA:25.7, LON:36.5},
+    15: {NHO:37.7, HOA:25.0, LON:37.3},  16: {NHO:37.6, HOA:26.6, LON:35.8},
+    17: {NHO:35.8, HOA:27.3, LON:36.9},  18: {NHO:37.7, HOA:24.2, LON:38.1},
+  };
+  let TRANSITION_TOP_SUMS = {
+    3:  [[10,12.2],[11,11.5],[12,10.5]],  4:  [[11,14.1],[9,12.4],[12,12.3]],
+    5:  [[11,13.5],[10,13.5],[12,11.3]],  6:  [[10,13.8],[11,12.6],[12,12.4]],
+    7:  [[10,12.5],[11,12.2],[9,11.3]],   8:  [[10,12.5],[11,12.3],[9,11.7]],
+    9:  [[11,12.8],[10,11.8],[9,11.7]],   10: [[11,12.6],[10,12.1],[9,11.8]],
+    11: [[10,12.7],[12,12.0],[11,11.9]],  12: [[10,12.8],[11,12.6],[12,11.8]],
+    13: [[10,12.5],[11,12.1],[12,11.2]],  14: [[10,12.4],[9,11.9],[11,11.8]],
+    15: [[11,12.2],[9,11.9],[12,11.6]],   16: [[11,12.7],[10,12.3],[9,12.0]],
+    17: [[11,13.4],[10,12.4],[12,11.7]],  18: [[12,13.6],[10,13.2],[9,10.6]],
+  };
+  const TP_FALLBACK_PROBS    = {NHO:37.0, HOA:26.5, LON:36.5};
+  const TP_FALLBACK_TOP_SUMS = [[10,12.5],[11,12.3],[9,11.7]];
+
+  async function loadTransitionStats() {
+    const data = await fetchJSON('/api/transition-stats');
+    if (!data || data.error || !data.probs) return;
+    // Keys come back as strings — convert to numbers
+    const probs = {}, topSums = {};
+    for (const [k, v] of Object.entries(data.probs))    probs[+k]    = v;
+    for (const [k, v] of Object.entries(data.top_sums)) topSums[+k]  = v;
+    TRANSITION_PROBS    = probs;
+    TRANSITION_TOP_SUMS = topSums;
+  }
+
+  function renderTransitionPanel() {
+    const last = allPredictions.find(p => p._hasResult && p.actual_numbers && p.actual_numbers.length > 0);
+    if (!last) return;
+
+    const nums = last.actual_numbers;
+    const sum  = nums.reduce((a, b) => a + b, 0);
+    const size = classifySize(sum);
+    const sizeColor = sum <= 9 ? 'var(--cyan)' : sum <= 11 ? 'var(--gold)' : 'var(--magenta)';
+
+    updateElem('tp-draw-num', formatDraw(last.draw_number));
+    const numsEl = document.getElementById('tp-nums');
+    if (numsEl) numsEl.innerHTML = buildNumRow(nums);
+    updateElem('tp-sum', sum);
+    const sizeEl = document.getElementById('tp-size');
+    if (sizeEl) sizeEl.innerHTML = `<strong style="color:${sizeColor};font-family:Orbitron,sans-serif">${size}</strong>`;
+
+    const probs   = TRANSITION_PROBS[sum]   || TP_FALLBACK_PROBS;
+    const topSums = TRANSITION_TOP_SUMS[sum] || TP_FALLBACK_TOP_SUMS;
+    const noteEl = document.getElementById('tp-note');
+    if (noteEl) {
+      const total = Object.keys(TRANSITION_PROBS).length;
+      noteEl.textContent = total > 3
+        ? `Dữ liệu live · ${total} tổng · cập nhật mỗi 500 ván`
+        : 'Dữ liệu tĩnh (fallback)';
+    }
+
+    const winner = Object.entries(probs).reduce((a, b) => b[1] > a[1] ? b : a)[0];
+
+    ['NHO','HOA','LON'].forEach(cat => {
+      const pct    = probs[cat];
+      const isWin  = cat === winner;
+      const fillEl = document.getElementById(`tp-fill-${cat.toLowerCase()}`);
+      const pctEl  = document.getElementById(`tp-pct-${cat.toLowerCase()}`);
+      const rowEl  = document.getElementById(`tp-bar-${cat.toLowerCase()}`);
+      if (fillEl) { fillEl.style.width = pct + '%'; fillEl.classList.toggle('winner', isWin); }
+      if (pctEl)  { pctEl.textContent = pct.toFixed(1) + '%'; pctEl.classList.toggle('winner', isWin); }
+      if (rowEl)  rowEl.classList.toggle('active', isWin);
+    });
+
+    const topEl = document.getElementById('tp-top-sums-list');
+    if (topEl) {
+      topEl.innerHTML = topSums.map(([s, pct], i) => {
+        const c = s <= 9 ? 'var(--cyan)' : s <= 11 ? 'var(--gold)' : 'var(--magenta)';
+        return `<div class="tp-sum-chip">
+          <span class="tp-sum-rank">${i+1}</span>
+          <span class="tp-sum-val" style="color:${c}">${s}</span>
+          <span class="tp-sum-pct">${pct.toFixed(1)}%</span>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  // ═══════════════════════════════════════════════════
+  function updateClock() {
+    updateElem('current-time', new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }));
+  }
+  function tickCountdown() {
+    countdownValue--;
+    if (countdownValue <= 0) countdownValue = 30;
+    const eta = document.getElementById('refresh-eta');
+    if (eta) eta.textContent = countdownValue + 's';
+  }
+
+  // ── Size Distribution Chart ──────────────────────────────
+  let _sdActiveN = 100;
+  async function loadSizeDist(n) {
+    _sdActiveN = n || _sdActiveN;
+    document.querySelectorAll('.sd-tab').forEach(b => {
+      b.classList.toggle('active', parseInt(b.textContent) === _sdActiveN);
+    });
+    const data = await fetchJSON(`/api/size-distribution?n=${_sdActiveN}`);
+    if (!data || data.error) return;
+    const dist = data.distribution || {};
+    updateElem('sd-sub', `${_sdActiveN} kỳ gần nhất`);
+
+    const defs = [
+      { id: 'sd-nho', cat: 'NHO', cls: 'nho', label: 'NHỎ' },
+      { id: 'sd-hoa', cat: 'HOA', cls: 'hoa', label: 'HÒA' },
+      { id: 'sd-lon', cat: 'LON', cls: 'lon', label: 'LỚN' },
+    ];
+    defs.forEach(({ id, cat, cls, label }) => {
+      const d = dist[cat] || {};
+      const ap = d.actual_pct || 0;
+      const pp = d.pred_pct   || 0;
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = `
+        <div class="sd-cat ${cls}">${label}</div>
+        <div class="sd-bar-wrap">
+          <div class="sd-bar-label">Thực tế</div>
+          <div class="sd-bar-track"><div class="sd-bar-fill actual" style="width:${ap}%"></div></div>
+        </div>
+        <div class="sd-bar-wrap">
+          <div class="sd-bar-label">Dự đoán</div>
+          <div class="sd-bar-track"><div class="sd-bar-fill pred" style="width:${pp}%"></div></div>
+        </div>
+        <div class="sd-pct-actual">${ap}%</div>
+        <div class="sd-pct-pred">${pp}%</div>
+      `;
+    });
+
+    // Bias note
+    const hoaActual = dist.HOA?.actual_pct || 0;
+    const hoaPred   = dist.HOA?.pred_pct   || 0;
+    const biasEl    = document.getElementById('sd-bias-note');
+    if (biasEl) {
+      const diff = (hoaPred - hoaActual).toFixed(1);
+      if (hoaPred > 30) {
+        biasEl.textContent = `⚠ HOA bias: dự đoán ${hoaPred}% vs thực tế ${hoaActual}%`;
+        biasEl.className = 'sd-note warn';
+      } else if (Math.abs(hoaPred - hoaActual) < 5) {
+        biasEl.textContent = `✓ Phân bố ổn định`;
+        biasEl.className = 'sd-note ok';
+      } else {
+        biasEl.textContent = `HOA: pred ${hoaPred}% vs actual ${hoaActual}% (Δ${diff >= 0 ? '+' : ''}${diff}%)`;
+        biasEl.className = 'sd-note';
+      }
+    }
+  }
+
+  // ── Size Accuracy (win rate per predicted SIZE) ─────────────
+  async function loadSizeAccuracy() {
+    const data = await fetchJSON('/api/size-accuracy?n=200');
+    const el = document.getElementById('size-accuracy-body');
+    if (!el || !data || !data.by_size) return;
+    const labels = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'};
+    let html = '';
+    for (const cat of ['NHO', 'HOA', 'LON']) {
+      const d = data.by_size[cat];
+      if (!d) continue;
+      const wr = Math.round((d.win_rate || 0) * 100);
+      const edge = d.edge >= 0 ? '+' + Math.round(d.edge * 100) + '%' : Math.round(d.edge * 100) + '%';
+      const cls  = d.edge >= 0.03 ? 'good' : (d.edge < -0.03 ? 'warn' : '');
+      html += `<div class="sa-row">
+        <span class="sa-cat">${labels[cat]}</span>
+        <span class="sa-stat">${d.wins}/${d.total}</span>
+        <span class="sa-wr ${cls}">${wr}%</span>
+        <span class="sa-edge ${cls}">${edge}</span>
+      </div>`;
+    }
+    el.innerHTML = html || '<div style="color:var(--text-dim)">Chưa có dữ liệu</div>';
+  }
+
+  // ── SIZE confusion matrix ──────────────────────────────────
+  async function loadSizeConfusion() {
+    const data = await fetchJSON('/api/size-confusion?n=300');
+    const el = document.getElementById('size-confusion-body');
+    if (!el || !data || !data.matrix) return;
+    const labels = {NHO: 'NHỎ', HOA: 'HÒA', LON: 'LỚN'};
+    const sizes  = ['NHO', 'HOA', 'LON'];
+    let html = `<table class="cx-table"><thead><tr>
+      <th>↓Dự / Thực→</th>
+      ${sizes.map(s => `<th style="color:var(--cyan)">${labels[s]}</th>`).join('')}
+      <th>Win%</th>
+    </tr></thead><tbody>`;
+    let total = 0, correct = 0;
+    for (const ps of sizes) {
+      const row = data.matrix[ps] || {total:0, actual:{}, win_rate:0};
+      const rt  = row.total || 0;
+      total   += rt;
+      correct += (row.actual[ps] || 0);
+      const wr  = Math.round((row.win_rate || 0) * 100);
+      const wrCls = wr >= 40 ? 'good' : (wr >= 33 ? '' : 'warn');
+      html += `<tr>
+        <td style="color:var(--text-dim);text-align:left;padding-left:4px">${labels[ps]}<span style="font-size:9px;color:var(--text-faint);margin-left:4px">${rt}</span></td>
+        ${sizes.map(as => {
+          const cnt = (row.actual || {})[as] || 0;
+          const pct = rt > 0 ? Math.round(cnt / rt * 100) : 0;
+          const cls = as === ps ? 'hit' : (cnt > 0 ? 'miss' : '');
+          return `<td class="cx-cell ${cls}">${cnt}<span style="font-size:8px;opacity:0.6"> ${pct}%</span></td>`;
+        }).join('')}
+        <td><span class="vs-wr ${wrCls}">${wr}%</span></td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    html += `<div class="cx-total">Tổng: ${total} kỳ · Tổng thắng: ${correct} (${total > 0 ? Math.round(correct/total*100) : 0}%)</div>`;
+    el.innerHTML = html;
+  }
+
+  // ── Calibration stats (actual win rate per model) ─────────
+  async function loadCalibration() {
+    const data = await fetchJSON('/api/calibration');
+    const el = document.getElementById('calibration-body');
+    if (!el || !data || !data.models) return;
+    const modelLabel = {
+      'majority_vote': 'majority_vote',
+      'hybrid_model':  'hybrid',
+      'fwbr_w30':      'fwbr_w30',
+      'cold_number_window_30': 'cold_w30',
+    };
+    const order = ['majority_vote', 'hybrid_model', 'fwbr_w30', 'cold_number_window_30'];
+    let html = `<table class="vs-table"><thead><tr>
+      <th>Model</th><th class="r">Last 50</th><th class="r">All-time</th><th class="r">N</th>
+    </tr></thead><tbody>`;
+    for (const key of order) {
+      const m = data.models[key];
+      if (!m) continue;
+      const wr50 = Math.round((m.win_rate_last_50 || 0) * 100);
+      const wrAll = Math.round((m.win_rate_all_time || 0) * 100);
+      const cls50 = wr50 >= 40 ? 'good' : (wr50 >= 33 ? '' : 'warn');
+      html += `<tr>
+        <td>${modelLabel[key] || key}</td>
+        <td class="r"><span class="vs-wr ${cls50}">${wr50}%</span></td>
+        <td class="r" style="color:var(--text-dim)">${wrAll}%</td>
+        <td class="r" style="color:var(--text-dim)">${m.n_predictions || 0}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  }
+
+  // ── Voter Stats (per-model accuracy from vote_breakdown) ──
+  async function loadVoterStats() {
+    const data = await fetchJSON('/api/voter-stats?n=200');
+    const el = document.getElementById('voter-stats-body');
+    if (!el) return;
+    if (!data || !data.voters || !data.voters.length) {
+      el.innerHTML = '<span style="color:var(--text-dim);font-size:var(--fs-sm)">Chưa đủ dữ liệu (cần ≥10 vote_breakdown)</span>';
+      return;
+    }
+    let html = `<table class="vs-table">
+      <thead><tr>
+        <th>Model</th>
+        <th class="r">W/L</th>
+        <th class="r">Win %</th>
+        <th class="r">Bar</th>
+        <th class="r">Edge</th>
+      </tr></thead><tbody>`;
+    for (const v of data.voters) {
+      const wr   = Math.round((v.win_rate || 0) * 100);
+      const edge = v.edge >= 0 ? '+' + Math.round(v.edge * 100) + '%' : Math.round(v.edge * 100) + '%';
+      const cls  = v.edge >= 0.05 ? 'good' : (v.edge >= 0 ? '' : (v.edge >= -0.05 ? 'warn' : 'bad'));
+      html += `<tr>
+        <td>${v.voter}</td>
+        <td class="r" style="color:var(--text-dim)">${v.wins}/${v.total}</td>
+        <td class="r"><span class="vs-wr ${cls}">${wr}%</span></td>
+        <td class="r"><span class="vs-bar-wrap"><span class="vs-bar-fill" style="width:${wr}%"></span></span></td>
+        <td class="r"><span class="vs-wr ${cls}">${edge}</span></td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    if (data.note) html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:8px">${data.note}</div>`;
+    el.innerHTML = html;
+  }
+
+  // ── Daily Trend (last 7 days) ─────────────────────────────
+  async function loadDailyTrend() {
+    const data = await fetchJSON('/api/daily-trend?days=7');
+    const el = document.getElementById('daily-trend-body');
+    if (!el || !data || !data.trend) return;
+    if (!data.trend.length) { el.innerHTML = '<span style="color:var(--text-dim)">Chưa có dữ liệu</span>'; return; }
+    let html = '';
+    for (const day of data.trend) {
+      const wr  = Math.round((day.win_rate || 0) * 100);
+      const cls = wr >= 40 ? 'good' : (wr >= 33 ? '' : 'warn');
+      const datePart = day.date ? day.date.slice(5) : '??'; // MM-DD
+      html += `<div class="dt-row">
+        <span class="dt-date">${datePart}</span>
+        <span class="dt-bar"><span class="dt-fill" style="width:${wr}%"></span></span>
+        <span class="dt-wr ${cls}">${wr}%</span>
+        <span class="dt-n">${day.wins}/${day.total}</span>
+      </div>`;
+    }
+    el.innerHTML = html;
+  }
+
+  async function refreshAll() {
+    countdownValue = 30;
+    await Promise.allSettled([
+      loadNextPrediction(),
+      loadHealth(),
+      loadLearningStatus(),
+      loadStatistics(),
+      loadPredictions(),
+      loadFrequency(),
+      loadTransitionStats(),
+      loadSizeDist(),
+      loadSizeAccuracy(),
+      loadDailyTrend(),
+      loadVoterStats(),
+      loadCalibration(),
+      loadSizeConfusion(),
+    ]);
+    loadRadarMock(); // Static for now, can wire to /api/backtest later
+  }
+
+  refreshAll();
+  updateClock();
+  setInterval(updateClock, 1000);
+  setInterval(tickCountdown, 1000);
+  setInterval(refreshAll, REFRESH_INTERVAL);
+</script>
+</body>
+</html>

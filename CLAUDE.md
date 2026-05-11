@@ -58,8 +58,9 @@ Service URL: https://bingo18-633959711537.asia-southeast1.run.app
 - Timestamps stored as UTC TIMESTAMP (not timestamptz)
 - For VN date queries: `AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh'`
 - Bingo18 numbers are 1-6, 3 numbers per draw, CAN repeat
-- Size categories: NHO (sum<=9), HOA (10-11), LON (>=12)
-- Win threshold: >= 1 matching number = WIN (baseline P(win) = 87.5%)
+- Size categories: NHO (sum 3-9), HOA (10-11), LON (12-18)
+- Win definition: predicted SIZE == actual SIZE = WIN (baseline ~35%)
+- match_count = số số trùng (thông tin phụ, không dùng tính thắng/thua)
 
 ## Env vars
 

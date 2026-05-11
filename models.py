@@ -23,6 +23,11 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+
+def _nested_defaultdict_float():
+    """Module-level factory cho defaultdict — picklable (lambda không pickle được)."""
+    return defaultdict(float)
+
 NUMBERS = list(range(1, 7))   # [1, 2, 3, 4, 5, 6]
 DRAW_SIZE = 3                  # 3 numbers per draw (with replacement)
 
@@ -55,23 +60,27 @@ class MarkovModel:
     State = tuple of last `order` draws.
     """
 
-    def __init__(self, order: int = 2):
-        self.order = order
-        self.name  = f"markov_order_{order}"
-        # transitions[state_key][next_state] = count
-        self._transitions: Dict[str, Counter] = defaultdict(Counter)
+    def __init__(self, order: int = 2, decay_rate: float = 0.005):
+        self.order      = order
+        self.decay_rate = decay_rate
+        self.name       = f"markov_order_{order}"
+        # transitions[state_key][next_state] = weighted count
+        self._transitions: Dict[str, Dict[str, float]] = defaultdict(_nested_defaultdict_float)
         self._trained = False
 
     # ── Training ─────────────────────────────────────────────
 
     def train(self, df: pd.DataFrame):
-        self._transitions = defaultdict(Counter)
+        self._transitions = defaultdict(_nested_defaultdict_float)
         draws = [tuple(sorted(_parse_numbers(r))) for r in df.sort_values('draw_number')['numbers']]
+        n = len(draws)
 
-        for i in range(self.order, len(draws)):
+        for i in range(self.order, n):
+            age    = n - 1 - i                      # 0 = newest transition
+            weight = np.exp(-self.decay_rate * age)
             state     = json.dumps(list(draws[i - self.order : i]))
             next_draw = str(draws[i])
-            self._transitions[state][next_draw] += 1
+            self._transitions[state][next_draw] += weight
 
         self._trained = True
         logger.info("%s trained on %d draws (%d states)",
@@ -98,11 +107,11 @@ class MarkovModel:
         if self._trained and state in self._transitions:
             counter  = self._transitions[state]
             total    = sum(counter.values())
-            best     = counter.most_common(1)[0]
-            best_key, cnt = best
+            best_key = max(counter, key=lambda k: counter[k])
+            cnt      = counter[best_key]
             try:
-                nums     = list(json.loads(best_key.replace('(','[').replace(')',']')))
-                conf     = cnt / total
+                nums = list(json.loads(best_key.replace('(','[').replace(')',']')))
+                conf = cnt / total
                 return [(sorted([int(n) for n in nums]), conf)]
             except Exception:
                 pass
@@ -316,7 +325,8 @@ class MLEnsembleModel:
 
     name = "ml_ensemble"
 
-    def __init__(self):
+    def __init__(self, decay_rate: float = 0.005):
+        self.decay_rate = decay_rate
         self._models   = {}   # {num: RandomForestClassifier}
         self._trained  = False
         self._min_rows = 50
@@ -376,11 +386,17 @@ class MLEnsembleModel:
                 y[n].append(1 if n in draws[i] else 0)
 
         X = np.array(X)
+        n_samples = len(X)
+        # get_recent_draws returns DESC (newest first) → X[0] = most recent window
+        # Reverse decay so X[0] (recent) gets highest weight
+        sample_weight = np.exp(self.decay_rate * np.arange(n_samples - 1, -1, -1))
+        sample_weight /= sample_weight.sum()
+
         self._models = {}
         for n in NUMBERS:
             clf = RandomForestClassifier(n_estimators=50, max_depth=6,
                                           random_state=42, n_jobs=-1)
-            clf.fit(X, y[n])
+            clf.fit(X, y[n], sample_weight=sample_weight)
             self._models[n] = clf
 
         self._trained = True
@@ -432,24 +448,28 @@ class HybridModel:
 
     name = "hybrid_model"
 
-    def __init__(self, exploration_rate: float = 0.1, temperature: float = 0.5):
-        self.markov_model = MarkovModel(order=2)
+    def __init__(self, exploration_rate: float = 0.1, temperature: float = 0.5,
+                 decay_rate: float = 0.005, db=None):
+        self.markov_model = MarkovModel(order=2, decay_rate=decay_rate)
         self.cold_model   = ColdNumberModel(window_size=30)
-        self.ml_model     = MLEnsembleModel()
+        self.ml_model     = MLEnsembleModel(decay_rate=decay_rate)
 
-        # Weights tỉ lệ performance-above-baseline:
-        # cold=92.19%(+4.69%), ml=89.06%(+1.56%), markov=87.5%(=baseline→floor thấp)
-        # Markov ở baseline không có giá trị dự đoán → giảm weight để không kéo hybrid xuống
+        # Default weights — sẽ được override từ DB nếu có dữ liệu thực
         self.weights: Dict[str, float] = {
             "markov":  0.15,
             "cold":    0.55,
             "ml":      0.30,
         }
-        # exploration_rate: xác suất chọn random hoàn toàn (khám phá)
         self.exploration_rate = exploration_rate
-        # temperature: softmax temperature — thấp ≈ argmax, cao ≈ uniform random
         self.temperature = temperature
         self._trained = False
+
+        # Load weights từ DB ngay lúc init nếu có dữ liệu thực
+        if db is not None:
+            try:
+                self.update_weights(db)
+            except Exception:
+                pass  # giữ default weights nếu DB chưa có data
 
     # ── Train ────────────────────────────────────────────────
 
@@ -489,23 +509,35 @@ class HybridModel:
             logger.info("HybridModel loaded from %s  weights=%s", path, self.weights)
             return True
         except Exception as e:
-            logger.warning("HybridModel load error: %s", e)
+            logger.warning("HybridModel load error: %s — deleting corrupted pkl", e)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
             return False
 
     # ── Weight update from DB ────────────────────────────────
 
     def update_weights(self, db):
-        """Re-balance weights based on recent win rates from model_stats."""
+        """Re-balance weights: size_win_rate + 0.3 × sum_win_rate."""
         try:
-            wr = {
-                'markov': db.get_model_win_rate(self.markov_model.name, 100),
-                'cold':   db.get_model_win_rate(self.cold_model.name,   100),
-                'ml':     db.get_model_win_rate(self.ml_model.name,     100),
+            def combined(name):
+                size_wr = db.get_model_win_rate(name, 50)
+                try:
+                    sum_wr = db.get_model_sum_win_rate(name, 50)
+                except Exception:
+                    sum_wr = 0.0
+                return size_wr + 0.3 * sum_wr
+
+            scores = {
+                'markov': combined(self.markov_model.name),
+                'cold':   combined(self.cold_model.name),
+                'ml':     combined(self.ml_model.name),
             }
-            total = sum(wr.values())
+            total = sum(scores.values())
             if total > 0:
-                self.weights = {k: v / total for k, v in wr.items()}
-            logger.info("Hybrid weights updated: %s", self.weights)
+                self.weights = {k: v / total for k, v in scores.items()}
+            logger.info("Hybrid weights updated (size+sum): %s", self.weights)
         except Exception as e:
             logger.warning("update_weights error: %s", e)
 
@@ -593,21 +625,29 @@ class MultisetMarkovModel:
     """
     name = "multiset_markov"
 
-    def __init__(self):
-        self.transitions: Dict[tuple, Counter] = {}
-        self._freq: Counter = Counter()
+    def __init__(self, decay_rate: float = 0.005):
+        self.decay_rate  = decay_rate
+        self.transitions: Dict[tuple, Dict[tuple, float]] = {}
+        self._freq: Dict[tuple, float] = defaultdict(float)
 
     def fit(self, history: List[List[int]]):
         self.transitions = {}
-        self._freq = Counter()
+        self._freq = defaultdict(float)
         multisets = [tuple(sorted(_parse_numbers(d) if not isinstance(d, list) else d))
                      for d in history]
-        for ms in multisets:
-            self._freq[ms] += 1
-        for i in range(len(multisets) - 1):
+        n = len(multisets)
+        for i, ms in enumerate(multisets):
+            age = n - 1 - i
+            self._freq[ms] += np.exp(-self.decay_rate * age)
+
+        for i in range(n - 1):
+            age  = n - 2 - i                        # 0 = most recent transition
+            w    = np.exp(-self.decay_rate * age)
             prev = multisets[i]
             nxt  = multisets[i + 1]
-            self.transitions.setdefault(prev, Counter())[nxt] += 1
+            if prev not in self.transitions:
+                self.transitions[prev] = defaultdict(float)
+            self.transitions[prev][nxt] += w
 
     def predict(self, recent_draws, next_draw: int = None) -> List[Tuple[List[int], float]]:
         if not recent_draws:
@@ -615,10 +655,10 @@ class MultisetMarkovModel:
         last_raw = recent_draws[-1]
         last = tuple(sorted(_parse_numbers(last_raw) if not isinstance(last_raw, list) else last_raw))
         if last in self.transitions and self.transitions[last]:
-            best = self.transitions[last].most_common(1)[0][0]
+            best = max(self.transitions[last], key=lambda k: self.transitions[last][k])
             conf = self.get_confidence(recent_draws)
         elif self._freq:
-            best = self._freq.most_common(1)[0][0]
+            best = max(self._freq, key=lambda k: self._freq[k])
             conf = 0.28
         else:
             return [([1, 2, 3], 0.2)]
@@ -633,27 +673,175 @@ class MultisetMarkovModel:
         if not cands:
             return 0.28
         total = sum(cands.values())
-        return min(cands.most_common(1)[0][1] / total, 0.95) if total else 0.28
+        best_val = max(cands.values())
+        return min(best_val / total, 0.95) if total else 0.28
 
 
 # ═══════════════════════════════════════════════════════════════
-# 6. ModelSelector
+# 6. SizePredictor
+# ═══════════════════════════════════════════════════════════════
+
+class SizePredictor:
+    """
+    Predicts the next draw's size category (NHO/HOA/LON) from recent sum/size history.
+    Used as a post-processing step to bias number selection toward the predicted size.
+
+    Base rates from combinatorics (3 dice 1-6):
+        NHO (sum 3-9)  = 81/216 = 37.5%
+        HOA (sum 10-11) = 54/216 = 25.0%
+        LON (sum 12-18) = 81/216 = 37.5%
+    """
+
+    CATEGORIES = ['NHO', 'HOA', 'LON']
+    name = "size_predictor"
+
+    _SIZE_NHO_MAX  = 9
+    _SIZE_HOA_MAX  = 11
+
+    def __init__(self, decay_rate: float = 0.005):
+        self.decay_rate = decay_rate
+        self._clf       = None
+        self._trained   = False
+
+    @staticmethod
+    def _cat(s: int) -> str:
+        if s <= 9:
+            return 'NHO'
+        if s <= 11:
+            return 'HOA'
+        return 'LON'
+
+    def _features(self, sums: List[int], sizes: List[str]) -> np.ndarray:
+        n = len(sizes)
+        feats: List[float] = []
+
+        # Last 5 size one-hot  (15 features)
+        for i in range(1, 6):
+            idx = n - i
+            for cat in self.CATEGORIES:
+                feats.append(1.0 if 0 <= idx < n and sizes[idx] == cat else 0.0)
+
+        # Size freq in windows 10 / 20 / 50  (9 features)
+        for w in [10, 20, 50]:
+            window = sizes[-w:] if n >= w else sizes
+            wlen   = max(len(window), 1)
+            for cat in self.CATEGORIES:
+                feats.append(window.count(cat) / wlen)
+
+        # Streak of same size at tail  (1 feature)
+        streak = 0
+        if n > 0:
+            last_cat = sizes[-1]
+            for i in range(n - 1, -1, -1):
+                if sizes[i] == last_cat:
+                    streak += 1
+                else:
+                    break
+        feats.append(float(streak))
+
+        # Sum mean + std for windows 10 / 20  (4 features)
+        for w in [10, 20]:
+            ws = sums[-w:] if len(sums) >= w else sums
+            feats.append(float(np.mean(ws)) if ws else 10.5)
+            feats.append(float(np.std(ws))  if len(ws) > 1 else 3.0)
+
+        # Draws since each size last seen  (3 features)
+        for cat in self.CATEGORIES:
+            gap = float(n)
+            for i in range(n - 1, -1, -1):
+                if sizes[i] == cat:
+                    gap = float(n - 1 - i)
+                    break
+            feats.append(gap)
+
+        # Last 2 sums  (2 features)
+        feats.append(float(sums[-1]) if sums else 10.5)
+        feats.append(float(sums[-2]) if len(sums) >= 2 else 10.5)
+
+        # Sum trend: last sum minus mean of last 10  (1 feature)
+        ws10   = sums[-10:] if len(sums) >= 10 else sums
+        mean10 = float(np.mean(ws10)) if ws10 else 10.5
+        feats.append((float(sums[-1]) if sums else 10.5) - mean10)
+
+        return np.array(feats, dtype=np.float32)  # 35 features
+
+    def train(self, df: pd.DataFrame):
+        try:
+            from sklearn.linear_model import LogisticRegression
+        except ImportError:
+            logger.warning("scikit-learn not available – SizePredictor disabled")
+            return
+
+        df_s = df.sort_values('draw_number')
+        if len(df_s) < 30:
+            return
+
+        if 'sum_value' in df_s.columns:
+            sums = [int(x) for x in df_s['sum_value'].tolist()]
+        else:
+            nums_list = [_parse_numbers(r) for r in df_s['numbers']]
+            sums = [sum(n) for n in nums_list]
+        # Always derive size from sum_value — size_category column has stale/incorrect data
+        sizes = [self._cat(s) for s in sums]
+
+        X, y = [], []
+        for i in range(20, len(sums)):
+            X.append(self._features(sums[:i], sizes[:i]))
+            y.append(sizes[i])
+
+        if len(X) < 10:
+            return
+
+        X  = np.array(X)
+        n  = len(X)
+        sw = np.exp(self.decay_rate * np.arange(n))
+        sw /= sw.sum()
+
+        clf = LogisticRegression(max_iter=300, random_state=42)
+        clf.fit(X, y, sample_weight=sw)
+        self._clf     = clf
+        self._trained = True
+        logger.info("SizePredictor trained on %d samples, classes=%s", n, list(clf.classes_))
+
+    def predict_proba(self, sums: List[int], sizes: List[str]) -> Dict[str, float]:
+        """Return probability dict for each size category."""
+        if not self._trained or self._clf is None:
+            return {'NHO': 0.375, 'HOA': 0.25, 'LON': 0.375}
+        feat  = self._features(sums, sizes).reshape(1, -1)
+        probs = self._clf.predict_proba(feat)[0]
+        return {c: float(p) for c, p in zip(self._clf.classes_, probs)}
+
+    def predict(self, sums: List[int], sizes: List[str]) -> Tuple[str, float]:
+        """Return (predicted_category, confidence)."""
+        proba = self.predict_proba(sums, sizes)
+        best  = max(proba, key=lambda k: proba[k])
+        return best, proba[best]
+
+
+# ═══════════════════════════════════════════════════════════════
+# 7. ModelSelector
 # ═══════════════════════════════════════════════════════════════
 
 class ModelSelector:
     """
     Picks the best-performing model based on DB win-rate stats.
 
-    - RANDOM_BASELINE = 87.5% (xác suất thắng khi đoán ngẫu nhiên trong Bingo18)
-    - OUTPERFORM_MARGIN = 0.3%: threshold thực tế = 87.8% (đủ nhạy, tránh luôn fallback)
+    Scoring: combined = size_win_rate + SUM_BONUS_WEIGHT × sum_win_rate
+    - SIZE baseline = 37.5% (P(NHO) = P(LON) = 37.5%, P(HOA) = 25%)
+    - SUM  baseline = 6.25% (1/16 sums in range 3-18)
+    - Threshold = 40% size win rate (phải vượt bias luôn chọn NHO/LON)
     - MIN_SAMPLES = 50: cần đủ data để tin win rate
-    - EXPLORE_EPSILON = 0.10: 10% chance thử model chưa đủ data (LSTM, ensemble mới)
+    - EXPLORE_EPSILON = 0.10: 10% chance thử model chưa đủ data
     """
 
-    RANDOM_BASELINE   = 0.875
-    OUTPERFORM_MARGIN = 0.003   # threshold = 87.8% (giảm từ 1.5% → 0.3%)
+    RANDOM_BASELINE   = 0.375   # P(size đúng) khi đoán NHO/LON ngẫu nhiên
+    SUM_BASELINE      = 0.0625  # P(tổng đúng) khi đoán ngẫu nhiên (1/16)
+    OUTPERFORM_MARGIN = 0.025   # threshold = 40.0% (phải vượt single-size bias)
+    SUM_BONUS_WEIGHT  = 0.30    # trọng số bonus cho sum accuracy
     MIN_SAMPLES       = 50
     EXPLORE_EPSILON   = 0.10    # epsilon-greedy cho model chưa có đủ data
+    # Weighted average windows: ưu tiên recent performance hơn
+    WINDOW_WEIGHTS    = {30: 0.5, 60: 0.3, 100: 0.2}
 
     def __init__(self, db):
         self.db      = db
@@ -669,18 +857,20 @@ class ModelSelector:
 
     def select_best_model(self, windows: List[int] = None) -> str:
         if windows is None:
-            windows = [100, 200, 300]
+            windows = [30, 60, 100]
 
-        threshold = self.RANDOM_BASELINE + self.OUTPERFORM_MARGIN  # 0.878
+        threshold = self.RANDOM_BASELINE + self.OUTPERFORM_MARGIN  # 0.400
 
         scored: List[Tuple[str, float, int]] = []   # (name, avg_wr, total_samples)
         unexplored: List[Tuple[str, int]] = []       # models chưa đủ MIN_SAMPLES
 
         for name in self._models:
-            total_wr  = 0.0
-            total_n   = 0
-            count     = 0
+            weighted_size_wr = 0.0
+            weighted_sum_wr  = 0.0
+            weight_sum       = 0.0
+            total_n          = 0
             for w in windows:
+                w_coeff = self.WINDOW_WEIGHTS.get(w, 1.0 / len(windows))
                 try:
                     conn = self.db.get_connection()
                     try:
@@ -688,9 +878,10 @@ class ModelSelector:
                         ph  = self.db._ph()
                         cur.execute(f"""
                             SELECT COUNT(*) as total,
-                                   SUM(CASE WHEN is_win THEN 1 ELSE 0 END) as wins
+                                   SUM(CASE WHEN is_win THEN 1 ELSE 0 END) as wins,
+                                   SUM(CASE WHEN COALESCE(is_win_sum, FALSE) THEN 1 ELSE 0 END) as sum_wins
                             FROM (
-                                SELECT pr.is_win
+                                SELECT pr.is_win, pr.is_win_sum
                                 FROM prediction_results pr
                                 JOIN predictions p ON pr.prediction_id = p.id
                                 WHERE p.model_name = {ph}
@@ -700,25 +891,30 @@ class ModelSelector:
                         """, (name, w))
                         row = cur.fetchone()
                         if row and row[0]:
-                            wr = (row[1] or 0) / row[0]
-                            total_wr += wr
-                            total_n   = max(total_n, row[0])
-                            count    += 1
+                            size_wr = (row[1] or 0) / row[0]
+                            sum_wr  = (row[2] or 0) / row[0]
+                            weighted_size_wr += size_wr * w_coeff
+                            weighted_sum_wr  += sum_wr  * w_coeff
+                            weight_sum       += w_coeff
+                            total_n           = max(total_n, row[0])
                     finally:
                         conn.close()
                 except Exception as e:
                     logger.debug("ModelSelector stats error %s w=%d: %s", name, w, e)
 
-            avg_wr = total_wr / count if count > 0 else 0.0
-            scored.append((name, avg_wr, total_n))
+            avg_size_wr = weighted_size_wr / weight_sum if weight_sum > 0 else 0.0
+            avg_sum_wr  = weighted_sum_wr  / weight_sum if weight_sum > 0 else 0.0
+            # Combined score: size accuracy là chính, sum accuracy là bonus
+            combined = avg_size_wr + self.SUM_BONUS_WEIGHT * avg_sum_wr
+            scored.append((name, combined, avg_size_wr, total_n))
 
             if total_n < self.MIN_SAMPLES:
                 unexplored.append((name, total_n))
 
             logger.debug(
-                "ModelSelector: %-30s wr=%.3f (n=%d) vs threshold=%.3f → %s",
-                name, avg_wr, total_n, threshold,
-                "✅ ABOVE" if avg_wr >= threshold and total_n >= self.MIN_SAMPLES else "❌ below"
+                "ModelSelector: %-30s size_wr=%.3f combined=%.3f (n=%d) vs threshold=%.3f → %s",
+                name, avg_size_wr, combined, total_n, threshold,
+                "✅ ABOVE" if avg_size_wr >= threshold and total_n >= self.MIN_SAMPLES else "❌ below"
             )
 
         # Epsilon-greedy: 10% chance khám phá model chưa có đủ data
@@ -730,29 +926,29 @@ class ModelSelector:
             )
             return explore_name
 
-        # Lọc: model vượt threshold VÀ có đủ samples
+        # Lọc: size_wr vượt threshold VÀ có đủ samples; rank theo combined score
         qualified = [
-            (name, wr, n) for name, wr, n in scored
-            if wr >= threshold and n >= self.MIN_SAMPLES
+            (name, comb, size_wr, n) for name, comb, size_wr, n in scored
+            if size_wr >= threshold and n >= self.MIN_SAMPLES
         ]
 
         if qualified:
-            best_name, best_wr, best_n = max(qualified, key=lambda x: x[1])
+            best_name, best_comb, best_size_wr, best_n = max(qualified, key=lambda x: x[1])
             logger.info(
-                "ModelSelector: selected '%s' (wr=%.3f, n=%d, +%.1f%% vs baseline)",
-                best_name, best_wr, best_n,
-                (best_wr - self.RANDOM_BASELINE) * 100
+                "ModelSelector: selected '%s' (size_wr=%.3f combined=%.3f n=%d, +%.1f%% vs baseline)",
+                best_name, best_size_wr, best_comb, best_n,
+                (best_size_wr - self.RANDOM_BASELINE) * 100
             )
             return best_name
 
         # Không model nào vượt threshold → chọn model tốt nhất có đủ samples
-        qualified_any = [(name, wr, n) for name, wr, n in scored if n >= self.MIN_SAMPLES]
+        qualified_any = [(name, comb, size_wr, n) for name, comb, size_wr, n in scored if n >= self.MIN_SAMPLES]
         if qualified_any:
-            best_name, best_wr, best_n = max(qualified_any, key=lambda x: x[1])
+            best_name, best_comb, best_size_wr, best_n = max(qualified_any, key=lambda x: x[1])
             logger.warning(
                 "ModelSelector: no model beats threshold %.1f%% "
-                "(best=%.1f%% '%s'). Using best available.",
-                threshold * 100, best_wr * 100, best_name
+                "(best size_wr=%.1f%% combined=%.3f '%s'). Using best available.",
+                threshold * 100, best_size_wr * 100, best_comb, best_name
             )
             return best_name
 
