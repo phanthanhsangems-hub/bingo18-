@@ -108,16 +108,19 @@ class TelegramBot:
             if parts:
                 tally_line = f"🗳️ {' · '.join(parts)}\n"
         text = (
-            f"🎯 <b>KỲ #{draw_number} — DỰ ĐOÁN</b>\n"
+            f"🎯 <b>DỰ ĐOÁN KỲ TIẾP THEO</b>\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"🔢 <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}\n"
+            f"📍 <b>Đang dự đoán cho: KỲ #{draw_number}</b>\n"
+            f"🕐 Quay lúc: {draw_time} ICT\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"🎲 Số dự đoán: <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}\n"
             f"📊 Tin cậy: <b>{confidence:.1%}</b>  ({tier})  |  🤖 {model_name}\n"
             f"{tally_line}"
             f"{signal_line}"
             f"{hoa_warn}"
             f"━━━━━━━━━━━━━━━━\n"
             f"💰 <b>Gợi ý cược:</b>\n{tips}\n"
-            f"🕐 {draw_time}"
+            f"⏱ Bingo18 quay mỗi 6 phút"
         )
         return self._send(text)
 
@@ -151,11 +154,11 @@ class TelegramBot:
             trail = recent_wl[-7:] + [is_win_size]
             wl_line = "  ".join("✅" if w else "❌" for w in trail) + "  ← kỳ này\n"
         text = (
-            f"{icon} <b>KỲ #{draw_number} — {verdict}</b>\n"
+            f"🟡 <b>KẾT QUẢ KỲ #{draw_number}</b>\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"🎰 Thực tế:  <b>{actual_str}</b>  (tổng {self._sum_cat(actual_numbers)})\n"
-            f"🎯 Dự đoán: <b>{predicted_str}</b>  (tổng {self._sum_cat(predicted)})\n"
-            f"🔢 Khớp: <b>{match_count}/3</b>  |  Size: {size_icon}  Tổng: {sum_icon}\n"
+            f"🎰 Kết quả thật:  <b>{actual_str}</b>  (tổng {self._sum_cat(actual_numbers)})\n"
+            f"🎯 Dự đoán trước: <b>{predicted_str}</b>  (tổng {self._sum_cat(predicted)})\n"
+            f"📊 Khớp: <b>{match_count}/3</b>  |  Size: {size_icon}  Tổng: {sum_icon}  →  {verdict}\n"
             f"🤖 {model_name}\n"
             f"{wl_line}"
         )
