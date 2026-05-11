@@ -8,8 +8,10 @@ data/backups/
 
 # Models
 model_store/
+models/
 *.h5
 *.pkl
+*.keras
 
 # Python
 __pycache__/
@@ -19,6 +21,7 @@ __pycache__/
 
 # Logs
 logs/
+*.log
 
 # IDE
 .vscode/

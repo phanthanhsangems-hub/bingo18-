@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analytics — Bingo18</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg:       #05070f;
+    --card:     #0d1117;
+    --border:   #1e2633;
+    --cyan:     #00f5ff;
+    --magenta:  #ff00aa;
+    --green:    #00ff88;
+    --amber:    #ffaa00;
+    --text:     #e0e8f0;
+    --muted:    #6b7a8d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+
+  header {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    display: flex; align-items: center; gap: 16px;
+  }
+  header a { color: var(--muted); text-decoration: none; font-size: 13px; }
+  header a:hover { color: var(--cyan); }
+  header h1 { font-size: 18px; font-weight: 700; color: var(--cyan); flex: 1; }
+
+  .tabs {
+    display: flex; gap: 2px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    overflow-x: auto;
+  }
+  .tab {
+    padding: 12px 20px; cursor: pointer; border: none; background: none;
+    color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap;
+    border-bottom: 2px solid transparent; transition: .2s;
+  }
+  .tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+  .tab:hover:not(.active) { color: var(--text); }
+
+  .panel { display: none; padding: 24px 20px; max-width: 1100px; margin: 0 auto; }
+  .panel.active { display: block; }
+
+  .controls {
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .controls label { font-size: 13px; color: var(--muted); }
+  .controls select, .controls input {
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 10px; border-radius: 6px; font-size: 13px;
+  }
+  .btn {
+    padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 13px; cursor: pointer;
+    transition: .15s;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .btn-primary { background: var(--cyan); color: #000; border-color: var(--cyan); font-weight: 600; }
+  .btn-primary:hover { opacity: .85; color: #000; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px;
+  }
+  .card h3 { font-size: 14px; color: var(--muted); margin-bottom: 16px; text-transform: uppercase; letter-spacing: .05em; }
+
+  .chart-wrap { position: relative; height: 260px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 8px 10px; border-bottom: 1px solid #111827; }
+  tr:hover td { background: rgba(255,255,255,.03); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .badge-nho { background: rgba(0,245,255,.15); color: var(--cyan); }
+  .badge-hoa { background: rgba(255,170,0,.15); color: var(--amber); }
+  .badge-lon { background: rgba(255,0,170,.15); color: var(--magenta); }
+
+  .stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; flex: 1; min-width: 140px; }
+  .stat .val { font-size: 22px; font-weight: 700; color: var(--cyan); }
+  .stat .lbl { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+  .export-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+  .export-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .export-card h4 { font-size: 14px; font-weight: 600; }
+  .export-card p { font-size: 12px; color: var(--muted); }
+
+  .loader { text-align: center; color: var(--muted); padding: 40px; font-size: 14px; }
+  .err { color: #ff6b6b; font-size: 13px; padding: 10px; background: rgba(255,107,107,.1); border-radius: 6px; }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="/">← Dashboard</a>
+  <h1>Analytics — Bingo18</h1>
+  <a href="/analytics" style="color:var(--cyan)">Refresh</a>
+</header>
+
+<div class="tabs">
+  <button class="tab active" onclick="switchTab('freq')">Frequency</button>
+  <button class="tab" onclick="switchTab('patterns')">Patterns</button>
+  <button class="tab" onclick="switchTab('accuracy')">Accuracy</button>
+  <button class="tab" onclick="switchTab('export')">Export</button>
+</div>
+
+<!-- ═══ FREQUENCY ═══ -->
+<div id="tab-freq" class="panel active">
+  <div class="controls">
+    <label>Window</label>
+    <select id="freq-window" onchange="loadFreq()">
+      <option value="100">100 draws</option>
+      <option value="300">300 draws</option>
+      <option value="500" selected>500 draws</option>
+      <option value="1000">1000 draws</option>
+    </select>
+  </div>
+  <div class="stat-row" id="freq-stats"></div>
+  <div class="grid2">
+    <div class="card">
+      <h3>Overall Frequency</h3>
+      <div class="chart-wrap"><canvas id="freqOverallChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>By Position</h3>
+      <div class="chart-wrap"><canvas id="freqPosChart"></canvas></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:20px">
+    <h3>Frequency Table</h3>
+    <div id="freq-table"></div>
+  </div>
+</div>
+
+<!-- ═══ PATTERNS ═══ -->
+<div id="tab-patterns" class="panel">
+  <div class="controls">
+    <label>Window</label>
+    <select id="pat-window" onchange="loadPatterns()">
+      <option value="200">200 draws</option>
+      <option value="500" selected>500 draws</option>
+      <option value="1000">1000 draws</option>
+    </select>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h3>Size Distribution</h3>
+      <div class="chart-wrap"><canvas id="sizeChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Sum Distribution</h3>
+      <div class="chart-wrap"><canvas id="sumChart"></canvas></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:20px">
+    <h3>Top Pair Co-occurrences</h3>
+    <div id="pair-table"></div>
+  </div>
+</div>
+
+<!-- ═══ ACCURACY ═══ -->
+<div id="tab-accuracy" class="panel">
+  <div class="controls">
+    <label>Days</label>
+    <select id="acc-days" onchange="loadAccuracy()">
+      <option value="7">7 days</option>
+      <option value="14">14 days</option>
+      <option value="30" selected>30 days</option>
+      <option value="90">90 days</option>
+    </select>
+  </div>
+  <div class="stat-row" id="acc-stats"></div>
+  <div class="grid2">
+    <div class="card">
+      <h3>Win Rate Over Time</h3>
+      <div class="chart-wrap"><canvas id="accTimeChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Win Rate by Model</h3>
+      <div class="chart-wrap"><canvas id="accModelChart"></canvas></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:20px">
+    <h3>Model Performance Table</h3>
+    <div id="model-table"></div>
+  </div>
+</div>
+
+<!-- ═══ EXPORT ═══ -->
+<div id="tab-export" class="panel">
+  <div class="export-grid">
+    <div class="export-card">
+      <h4>Draw History (JSON)</h4>
+      <p>Last 1000 draws with numbers, time, size category</p>
+      <button class="btn btn-primary" onclick="dl('/api/analytics/export?type=draws&format=json&limit=1000','bingo18_draws.json','application/json')">Download JSON</button>
+    </div>
+    <div class="export-card">
+      <h4>Draw History (CSV)</h4>
+      <p>Spreadsheet-friendly format</p>
+      <button class="btn btn-primary" onclick="window.location='/api/analytics/export?type=draws&format=csv&limit=5000'">Download CSV</button>
+    </div>
+    <div class="export-card">
+      <h4>Predictions (JSON)</h4>
+      <p>Last 1000 predictions with results</p>
+      <button class="btn btn-primary" onclick="dl('/api/analytics/export?type=predictions&format=json&limit=1000','bingo18_predictions.json','application/json')">Download JSON</button>
+    </div>
+    <div class="export-card">
+      <h4>Predictions (CSV)</h4>
+      <p>All predictions with win/loss outcome</p>
+      <button class="btn btn-primary" onclick="window.location='/api/analytics/export?type=predictions&format=csv&limit=5000'">Download CSV</button>
+    </div>
+    <div class="export-card">
+      <h4>Frequency Heatmap (JSON)</h4>
+      <p>Number frequency by position (500-draw window)</p>
+      <button class="btn btn-primary" onclick="dl('/api/analytics/frequency-heatmap?window=500','bingo18_frequency.json','application/json')">Download JSON</button>
+    </div>
+    <div class="export-card">
+      <h4>Model Accuracy (JSON)</h4>
+      <p>Per-model win rates (90-day window)</p>
+      <button class="btn btn-primary" onclick="dl('/api/analytics/accuracy-by-time?days=90','bingo18_accuracy.json','application/json')">Download JSON</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const CYAN    = 'rgba(0,245,255,0.8)';
+const MAGENTA = 'rgba(255,0,170,0.8)';
+const GREEN   = 'rgba(0,255,136,0.8)';
+const AMBER   = 'rgba(255,170,0,0.8)';
+const NUMS    = [1,2,3,4,5,6];
+const POS_COLORS = [CYAN, MAGENTA, GREEN];
+
+const charts = {};
+function mkChart(id, type, data, opts={}) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id).getContext('2d'), {
+    type, data,
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#6b7a8d', font: { size: 11 } } } },
+      scales: type !== 'pie' && type !== 'doughnut' ? {
+        x: { ticks: { color: '#6b7a8d' }, grid: { color: '#1e2633' } },
+        y: { ticks: { color: '#6b7a8d' }, grid: { color: '#1e2633' } }
+      } : {},
+      ...opts
+    }
+  });
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', ['freq','patterns','accuracy','export'][i] === name));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (name === 'freq')     loadFreq();
+  if (name === 'patterns') loadPatterns();
+  if (name === 'accuracy') loadAccuracy();
+}
+
+// ── FREQUENCY ──
+async function loadFreq() {
+  const w = document.getElementById('freq-window').value;
+  const res = await fetch(`/api/analytics/frequency-heatmap?window=${w}`);
+  const d = await res.json();
+  if (d.error) { document.getElementById('freq-stats').innerHTML = `<div class="err">${d.error}</div>`; return; }
+
+  document.getElementById('freq-stats').innerHTML = `
+    <div class="stat"><div class="val">${d.total_draws.toLocaleString()}</div><div class="lbl">Draws Analyzed</div></div>
+    <div class="stat"><div class="val">${d.window}</div><div class="lbl">Window Size</div></div>
+    <div class="stat"><div class="val">${d.overall.reduce((a,x)=>Math.max(a,x.count),0)}</div><div class="lbl">Hottest Number Count</div></div>
+  `;
+
+  mkChart('freqOverallChart', 'bar', {
+    labels: d.overall.map(x => `#${x.number}`),
+    datasets: [{
+      label: 'Frequency', data: d.overall.map(x => x.count),
+      backgroundColor: NUMS.map(n => n <= 3 ? CYAN : MAGENTA),
+      borderRadius: 4,
+    }]
+  });
+
+  mkChart('freqPosChart', 'bar', {
+    labels: NUMS.map(n => `#${n}`),
+    datasets: d.by_position.map((pos, i) => ({
+      label: `Position ${pos.position}`,
+      data: pos.numbers.map(x => x.count),
+      backgroundColor: POS_COLORS[i],
+      borderRadius: 3,
+    }))
+  }, { plugins: { legend: { display: true } } });
+
+  const baseline = Math.round(d.total_draws * 3 / 6);
+  document.getElementById('freq-table').innerHTML = `
+    <table>
+      <tr><th>Number</th>${d.by_position.map(p=>`<th>Pos ${p.position}</th>`).join('')}<th>Total</th><th>% Overall</th><th>vs Baseline</th></tr>
+      ${d.overall.map((x,i) => {
+        const delta = x.count - baseline;
+        const dir = delta > 0 ? '+' : '';
+        const col = delta > baseline*0.1 ? 'color:var(--green)' : delta < -baseline*0.1 ? 'color:var(--magenta)' : '';
+        return `<tr>
+          <td><strong>#${x.number}</strong></td>
+          ${d.by_position.map(p => `<td>${p.numbers[i].count} <small style="color:var(--muted)">(${p.numbers[i].pct}%)</small></td>`).join('')}
+          <td><strong>${x.count}</strong></td>
+          <td>${x.pct}%</td>
+          <td style="${col}">${dir}${delta}</td>
+        </tr>`;
+      }).join('')}
+    </table>`;
+}
+
+// ── PATTERNS ──
+async function loadPatterns() {
+  const w = document.getElementById('pat-window').value;
+  const res = await fetch(`/api/analytics/patterns?window=${w}`);
+  const d = await res.json();
+  if (d.error) return;
+
+  mkChart('sizeChart', 'doughnut', {
+    labels: d.size_distribution.map(x => x.category),
+    datasets: [{ data: d.size_distribution.map(x => x.count),
+      backgroundColor: [CYAN, AMBER, MAGENTA], borderWidth: 0 }]
+  });
+
+  mkChart('sumChart', 'bar', {
+    labels: d.sum_distribution.map(x => x.sum),
+    datasets: [{ label: 'Count', data: d.sum_distribution.map(x => x.count),
+      backgroundColor: CYAN, borderRadius: 2 }]
+  }, { plugins: { legend: { display: false } } });
+
+  document.getElementById('pair-table').innerHTML = `
+    <table>
+      <tr><th>#</th><th>Pair</th><th>Count</th><th>%</th></tr>
+      ${d.top_pairs.map((p,i) => `
+        <tr>
+          <td style="color:var(--muted)">${i+1}</td>
+          <td><strong>#${p.pair[0]}</strong> + <strong>#${p.pair[1]}</strong></td>
+          <td>${p.count}</td>
+          <td>${p.pct}%</td>
+        </tr>`).join('')}
+    </table>`;
+}
+
+// ── ACCURACY ──
+async function loadAccuracy() {
+  const days = document.getElementById('acc-days').value;
+  const res = await fetch(`/api/analytics/accuracy-by-time?days=${days}`);
+  const d = await res.json();
+  if (d.error) { document.getElementById('acc-stats').innerHTML = `<div class="err">${d.error}</div>`; return; }
+
+  const timeline = d.timeline || [];
+  const byModel  = d.by_model  || [];
+  const ov_total = timeline.reduce((a,x)=>a+x.total,0);
+  const ov_wins  = timeline.reduce((a,x)=>a+x.wins,0);
+  const ov_rate  = ov_total ? (ov_wins/ov_total*100).toFixed(1) : '–';
+
+  document.getElementById('acc-stats').innerHTML = `
+    <div class="stat"><div class="val">${ov_rate}%</div><div class="lbl">Win Rate (multiset)</div></div>
+    <div class="stat"><div class="val">${ov_total.toLocaleString()}</div><div class="lbl">Predictions Evaluated</div></div>
+    <div class="stat"><div class="val">87.5%</div><div class="lbl">Random Baseline</div></div>
+  `;
+
+  mkChart('accTimeChart', 'line', {
+    labels: timeline.map(x => x.date),
+    datasets: [
+      { label: 'Win Rate %', data: timeline.map(x => x.win_rate),
+        borderColor: CYAN, backgroundColor: 'rgba(0,245,255,.1)',
+        fill: true, tension: .3, pointRadius: 3 },
+      { label: 'Size Win Rate %', data: timeline.map(x => x.win_rate_size),
+        borderColor: MAGENTA, backgroundColor: 'rgba(255,0,170,.05)',
+        fill: false, tension: .3, pointRadius: 3 },
+      { label: 'Baseline 87.5%', data: timeline.map(() => 87.5),
+        borderColor: AMBER, borderDash: [4,4], pointRadius: 0 },
+    ]
+  }, { plugins: { legend: { display: true } } });
+
+  mkChart('accModelChart', 'bar', {
+    labels: byModel.map(x => x.model_name),
+    datasets: [
+      { label: 'Win Rate %',      data: byModel.map(x => x.win_rate),      backgroundColor: CYAN,    borderRadius: 4 },
+      { label: 'Size Win Rate %', data: byModel.map(x => x.win_rate_size),  backgroundColor: MAGENTA, borderRadius: 4 },
+    ]
+  }, { plugins: { legend: { display: true } } });
+
+  document.getElementById('model-table').innerHTML = `
+    <table>
+      <tr><th>Model</th><th>Total</th><th>Wins (multiset)</th><th>Win Rate</th><th>Size Wins</th><th>Size Rate</th></tr>
+      ${byModel.map(m => {
+        const ok = m.win_rate >= 87.5;
+        return `<tr>
+          <td><strong>${m.model_name}</strong></td>
+          <td>${m.total.toLocaleString()}</td>
+          <td>${m.wins.toLocaleString()}</td>
+          <td style="color:${ok?'var(--green)':'var(--magenta)'}">${m.win_rate}%</td>
+          <td>${m.wins_size.toLocaleString()}</td>
+          <td style="color:${m.win_rate_size>=30?'var(--green)':'var(--amber)'}">${m.win_rate_size}%</td>
+        </tr>`;
+      }).join('')}
+    </table>`;
+}
+
+// ── EXPORT HELPER ──
+async function dl(url, filename, mime) {
+  const r = await fetch(url);
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+}
+
+// ── INIT ──
+loadFreq();
+</script>
+</body>
+</html>

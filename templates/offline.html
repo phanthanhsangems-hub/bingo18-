@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Offline · Bingo18</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#05070f;color:#fff;font-family:system-ui,sans-serif;
+       display:flex;align-items:center;justify-content:center;
+       min-height:100vh;padding:20px;text-align:center}
+  .card{background:rgba(15,23,42,.8);border:1px solid rgba(0,245,255,.2);
+        border-radius:20px;padding:40px 32px;max-width:340px;width:100%}
+  h1{font-size:2rem;margin-bottom:8px;color:#00f5ff}
+  .sub{color:#aaa;margin-bottom:8px;font-size:.95rem}
+  .cached{background:rgba(0,245,255,.08);border-radius:12px;padding:16px;
+           margin:20px 0;border:1px solid rgba(0,245,255,.15)}
+  .cached-label{font-size:.75rem;color:#00f5ff;text-transform:uppercase;
+                letter-spacing:.1em;margin-bottom:8px}
+  .cached-nums{font-size:1.6rem;font-weight:700;letter-spacing:.15em;
+               color:#fff;font-family:monospace}
+  button{background:#00f5ff;color:#05070f;border:none;padding:12px 28px;
+         border-radius:10px;cursor:pointer;font-size:1rem;font-weight:700;
+         margin-top:8px;width:100%}
+  button:active{opacity:.8}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>📡 Offline</h1>
+  <p class="sub">Không có kết nối mạng</p>
+
+  <div class="cached" id="cached-pred" style="display:none">
+    <div class="cached-label">Dự đoán gần nhất (cached)</div>
+    <div class="cached-nums" id="cached-nums">—</div>
+    <div style="font-size:.8rem;color:#888;margin-top:6px" id="cached-draw"></div>
+  </div>
+
+  <button onclick="location.reload()">Thử lại</button>
+</div>
+
+<script>
+caches.open('bingo18-v1').then(c =>
+  c.match('/api/next_prediction').then(r => {
+    if (!r) return;
+    r.json().then(d => {
+      const nums = d.predicted_numbers || [];
+      if (!nums.length) return;
+      document.getElementById('cached-nums').textContent = nums.join('  ·  ');
+      document.getElementById('cached-draw').textContent = 'Kỳ #' + (d.draw_number || '');
+      document.getElementById('cached-pred').style.display = 'block';
+    });
+  })
+);
+</script>
+</body>
+</html>
