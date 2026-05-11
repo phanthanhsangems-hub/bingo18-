@@ -219,14 +219,17 @@ def get_last_draw_id(conn) -> int:
 
 
 def size_to_category(size_text: str) -> str:
+    """Unused — prefer computing from sum. Kept for reference only."""
     if not size_text:
-        return 'HOA'
+        raise ValueError("size_to_category: empty text — compute from sum instead")
     s = size_text.strip().lower()
     if 'l' in s and 'n' not in s[:2]:
         return 'LON'
     if 'nh' in s or 'nho' in s:
         return 'NHO'
-    return 'HOA'
+    if 'ho' in s:
+        return 'HOA'
+    raise ValueError(f"size_to_category: unrecognised text '{size_text}' — compute from sum instead")
 
 
 def insert_draw(conn, draw: dict) -> bool:
