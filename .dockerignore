@@ -1,4 +1,5 @@
 models/
+!models/lstm_full_bingo18.keras
 model_store/
 data/
 logs/

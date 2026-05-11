@@ -17,7 +17,7 @@ import config
 from database import DatabaseManager
 from models import HybridModel, MarkovModel, ColdNumberModel, FWBRModel, MLEnsembleModel, ModelSelector, SizePredictor, ComboColdModel
 from ensemble_model import VotingEnsemble
-from lstm_model import BingoPredictor
+from lstm_model import BingoPredictor, FullLSTMPredictor
 from telegram_bot import TelegramBot
 from calibration import get_calibrator, invalidate_calibrator
 
@@ -86,7 +86,8 @@ def _get_models(db):
         fwbr     = FWBRModel(window_size=30, recency_weight=0.5)
         fwbr60   = FWBRModel(window_size=60, recency_weight=0.5)
         ensemble = VotingEnsemble()
-        lstm     = BingoPredictor()
+        lstm      = BingoPredictor()
+        lstm_full = FullLSTMPredictor()
         os.makedirs(config.MODELS_PATH, exist_ok=True)
 
         loaded = hybrid.load(MODEL_SAVE_PATH)
@@ -100,10 +101,11 @@ def _get_models(db):
 
         ensemble.update_weights_from_db(db)
         lstm.load()
+        lstm_full.load()
 
         selector = ModelSelector(db)
         for m in [hybrid.markov_model, hybrid.cold_model,
-                  fwbr, fwbr60, hybrid.ml_model, hybrid, lstm, ensemble]:
+                  fwbr, fwbr60, hybrid.ml_model, hybrid, lstm, lstm_full, ensemble]:
             selector.add_model(m)
 
         size_pred = SizePredictor(decay_rate=0.005)
@@ -552,6 +554,10 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     lstm_voter = selector.get_model('lstm')
     if lstm_voter and getattr(lstm_voter, 'model', None) is not None:
         candidates.append(('lstm', lstm_voter, False))
+
+    lstm_full_voter = selector.get_model('lstm_full')
+    if lstm_full_voter and getattr(lstm_full_voter, 'model', None) is not None:
+        candidates.append(('lstm_full', lstm_full_voter, False))
 
     votes = []
     for name, model, use_df in candidates:

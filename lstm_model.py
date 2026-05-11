@@ -257,6 +257,80 @@ class BingoPredictor:
         return [(sorted(top3), 0.35)]
 
 
+# ── FullLSTMPredictor (56-class softmax, models/lstm_full_bingo18.keras) ─────
+
+from itertools import combinations_with_replacement as _cwr
+
+_FULL_SEQ_LEN  = 20
+_FULL_MODEL_PATH = os.path.join("models", "lstm_full_bingo18.keras")
+_MULTISETS     = list(_cwr(range(1, 7), 3))   # 56 sorted multiset combos
+
+
+class FullLSTMPredictor:
+    """
+    Wraps models/lstm_full_bingo18.keras (56-class softmax over Bingo18 multisets).
+    Size win rate 36.7% in backtest; acts as an additional LON-aware voter.
+    """
+    name = "lstm_full"
+
+    def __init__(self, model_path: str = _FULL_MODEL_PATH):
+        self.model_path = model_path
+        self.model      = None
+        self.seq_len    = _FULL_SEQ_LEN
+
+    def load(self) -> bool:
+        if not os.path.exists(self.model_path):
+            logger.info("FullLSTM model not found at %s - skipping", self.model_path)
+            return False
+        try:
+            tf = _get_tf()
+            self.model = tf.keras.models.load_model(self.model_path)
+            logger.info("FullLSTM loaded from %s", self.model_path)
+            return True
+        except Exception as e:
+            logger.warning("FullLSTM load error: %s", e)
+            return False
+
+    @staticmethod
+    def _encode(nums) -> np.ndarray:
+        v = np.zeros(6, dtype=np.float32)
+        for n in nums:
+            if 1 <= n <= 6:
+                v[n - 1] += 1.0
+        return v / 3.0
+
+    def predict(self, df_or_draws, next_draw: int = None):
+        import pandas as pd
+        if isinstance(df_or_draws, pd.DataFrame):
+            recent = [row["numbers"] for _, row in df_or_draws.head(self.seq_len + 10).iterrows()]
+        else:
+            recent = list(df_or_draws)[: self.seq_len + 10]
+
+        if self.model is None or len(recent) < self.seq_len:
+            return self._fallback(recent)
+
+        try:
+            seq   = np.array([self._encode(d) for d in recent[-self.seq_len:]])[np.newaxis]
+            probs = self.model.predict(seq, verbose=0)[0]   # (56,)
+            cls   = int(np.argmax(probs))
+            combo = sorted(list(_MULTISETS[cls]))
+            conf  = float(probs[cls])
+            return [(combo, conf)]
+        except Exception as e:
+            logger.error("FullLSTM predict error: %s", e)
+            return self._fallback(recent)
+
+    def _fallback(self, recent):
+        from collections import Counter
+        freq = Counter()
+        for draw in recent:
+            freq.update(draw)
+        top3 = [n for n, _ in freq.most_common(3)]
+        if len(top3) < 3:
+            top3 = [1, 3, 5]
+        return [(sorted(top3), 0.35)]
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def main():
