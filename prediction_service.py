@@ -450,7 +450,7 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
             _tc = _transition_cache
             t_probs = ((_tc['probs'].get(prev_sum) if _tc else None)
                        or _TRANSITION_PROBS.get(prev_sum, _TRANSITION_FALLBACK))
-            if t_probs.get('HOA', 0) < 0.35:
+            if t_probs.get('HOA', 0) < 0.20:
                 logger.debug("HOA swap blocked: SizePredictor=%.2f but transition HOA=%.1f%%",
                              pred_conf, t_probs.get('HOA', 0) * 100)
                 return numbers

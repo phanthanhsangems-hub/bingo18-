@@ -2290,21 +2290,37 @@
       `;
     });
 
-    // Bias note
-    const hoaActual = dist.HOA?.actual_pct || 0;
+    // Bias note — check NHO/LON balance (P24 fix indicator) and HOA
+    const nhoPred   = dist.NHO?.pred_pct   || 0;
+    const nhoActual = dist.NHO?.actual_pct || 0;
+    const lonPred   = dist.LON?.pred_pct   || 0;
+    const lonActual = dist.LON?.actual_pct || 0;
     const hoaPred   = dist.HOA?.pred_pct   || 0;
+    const hoaActual = dist.HOA?.actual_pct || 0;
     const biasEl    = document.getElementById('sd-bias-note');
     if (biasEl) {
-      const diff = (hoaPred - hoaActual).toFixed(1);
-      if (hoaPred > 30) {
+      if (nhoPred > 70) {
+        biasEl.textContent = `⚠ NHỎ bias: pred ${nhoPred}% vs actual ${nhoActual}% — LỚN chỉ ${lonPred}%`;
+        biasEl.className = 'sd-note warn';
+      } else if (lonPred < 10 && lonActual > 25) {
+        biasEl.textContent = `⚠ LỚN thiếu: pred ${lonPred}% vs actual ${lonActual}%`;
+        biasEl.className = 'sd-note warn';
+      } else if (hoaPred > 30) {
         biasEl.textContent = `⚠ HOA bias: dự đoán ${hoaPred}% vs thực tế ${hoaActual}%`;
         biasEl.className = 'sd-note warn';
-      } else if (Math.abs(hoaPred - hoaActual) < 5) {
-        biasEl.textContent = `✓ Phân bố ổn định`;
-        biasEl.className = 'sd-note ok';
       } else {
-        biasEl.textContent = `HOA: pred ${hoaPred}% vs actual ${hoaActual}% (Δ${diff >= 0 ? '+' : ''}${diff}%)`;
-        biasEl.className = 'sd-note';
+        const maxDelta = Math.max(
+          Math.abs(nhoPred - nhoActual),
+          Math.abs(hoaPred - hoaActual),
+          Math.abs(lonPred - lonActual)
+        );
+        if (maxDelta < 8) {
+          biasEl.textContent = `✓ Phân bố cân bằng · NHỎ ${nhoPred}% HÒA ${hoaPred}% LỚN ${lonPred}%`;
+          biasEl.className = 'sd-note ok';
+        } else {
+          biasEl.textContent = `Pred: NHỎ ${nhoPred}% HÒA ${hoaPred}% LỚN ${lonPred}% | Actual: ${nhoActual}% ${hoaActual}% ${lonActual}%`;
+          biasEl.className = 'sd-note';
+        }
       }
     }
   }
