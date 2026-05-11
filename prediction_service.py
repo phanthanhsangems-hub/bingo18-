@@ -262,12 +262,19 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
                 continue
 
         baseline = 0.375
+        _EARLY_PUNISH_MIN  = 10     # downweight early if clearly below baseline
+        _EARLY_PUNISH_GAP  = 0.08   # must be >8% below baseline to trigger early
         multipliers = {}
         for name, a in acc.items():
-            t = a['total']
+            t  = a['total']
+            wr = a['correct'] / t
             if t >= _VOTER_WEIGHT_MIN_SAMPLES:
-                wr   = a['correct'] / t
+                # Full two-way weighting once enough data
                 mult = max(0.4, min(wr / baseline, 2.5))
+                multipliers[name] = round(mult, 3)
+            elif t >= _EARLY_PUNISH_MIN and wr < baseline - _EARLY_PUNISH_GAP:
+                # Early punishment only: confirmed-bad voter gets downweighted before n=20
+                mult = max(0.4, wr / baseline)
                 multipliers[name] = round(mult, 3)
 
         _voter_weight_cache = multipliers
