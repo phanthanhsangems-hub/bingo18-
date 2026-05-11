@@ -2328,7 +2328,10 @@
         biasEl.textContent = `⚠ LỚN thiếu: pred ${lonPred}% vs actual ${lonActual}%`;
         biasEl.className = 'sd-note warn';
       } else if (hoaPred > 30) {
-        biasEl.textContent = `⚠ HOA bias: dự đoán ${hoaPred}% vs thực tế ${hoaActual}%`;
+        biasEl.textContent = `⚠ HOA dư: dự đoán ${hoaPred}% vs thực tế ${hoaActual}% (+${(hoaPred - hoaActual).toFixed(1)}%)`;
+        biasEl.className = 'sd-note warn';
+      } else if (hoaActual - hoaPred > 8) {
+        biasEl.textContent = `⚠ HOA thiếu: thực tế ${hoaActual}% vs dự đoán ${hoaPred}% (-${(hoaActual - hoaPred).toFixed(1)}%)`;
         biasEl.className = 'sd-note warn';
       } else {
         const maxDelta = Math.max(

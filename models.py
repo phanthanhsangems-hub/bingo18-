@@ -387,10 +387,26 @@ class MLEnsembleModel:
 
         X = np.array(X)
         n_samples = len(X)
-        # get_recent_draws returns DESC (newest first) → X[0] = most recent window
-        # Reverse decay so X[0] (recent) gets highest weight
+        # Recency decay: recent draws get higher weight
         sample_weight = np.exp(self.decay_rate * np.arange(n_samples - 1, -1, -1))
+
+        # SIZE-balance: weight draws toward theoretical priors (NHO 37.5%, HOA 25%, LON 37.5%)
+        # using target_freq / actual_freq. This makes gentle corrections that reduce NHO bias
+        # without overcorrecting toward HOA/LON.
+        _TARGET_SIZE = {'NHO': 0.355, 'HOA': 0.245, 'LON': 0.400}
+        def _size_cat(d): s = sum(d); return 'NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')
+        target_draws = draws[30:]
+        size_counts = Counter(_size_cat(d) for d in target_draws)
+        n_total = max(sum(size_counts.values()), 1)
+        size_bal = {
+            cat: _TARGET_SIZE[cat] / max(size_counts[cat] / n_total, 1e-6)
+            for cat in ('NHO', 'HOA', 'LON')
+        }
+        size_weight = np.array([size_bal[_size_cat(d)] for d in target_draws], dtype=np.float32)
+        sample_weight = sample_weight * size_weight
         sample_weight /= sample_weight.sum()
+        logger.info("%s size_counts=%s  size_bal=%s", self.name, dict(size_counts),
+                    {k: round(v, 3) for k, v in size_bal.items()})
 
         self._models = {}
         for n in NUMBERS:
@@ -797,7 +813,7 @@ class SizePredictor:
         sw = np.exp(self.decay_rate * np.arange(n))
         sw /= sw.sum()
 
-        clf = LogisticRegression(max_iter=300, random_state=42)
+        clf = LogisticRegression(max_iter=300, random_state=42, class_weight='balanced')
         clf.fit(X, y, sample_weight=sw)
         self._clf     = clf
         self._trained = True
