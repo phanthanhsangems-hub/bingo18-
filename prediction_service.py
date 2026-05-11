@@ -205,8 +205,8 @@ def _cold_score(combo: tuple, combo_freq: Counter, num_freq: Counter,
 # ── Dynamic voter weight cache ───────────────────────────────
 _voter_weight_cache: dict = {}
 _voter_weight_ts: int = 0
-_VOTER_WEIGHT_MIN_SAMPLES = 30   # per-voter minimum before applying multiplier
-_VOTER_WEIGHT_REFRESH_EVERY = 50  # draws between refreshes
+_VOTER_WEIGHT_MIN_SAMPLES = 20   # per-voter minimum before applying multiplier
+_VOTER_WEIGHT_REFRESH_EVERY = 15  # draws between refreshes (low while building data)
 
 def _get_voter_multipliers(db, current_draw: int) -> dict:
     """

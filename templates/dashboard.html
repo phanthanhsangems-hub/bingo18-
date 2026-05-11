@@ -849,6 +849,20 @@
   .dt-wr.good { color: var(--green); }
   .dt-wr.warn { color: var(--gold); }
   .dt-n { font-size: var(--fs-xs); color: var(--text-dim); text-align: right; }
+  /* Rolling win rate bars */
+  .rwrr-wrap { margin-top: 10px; }
+  .rwrr-bars { display: flex; gap: 6px; align-items: flex-end; height: 64px; }
+  .rwrr-cell { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; }
+  .rwrr-bar-bg { width: 100%; flex: 1; background: rgba(255,255,255,0.05); border-radius: 3px 3px 0 0; display: flex; align-items: flex-end; overflow: hidden; height: 44px; }
+  .rwrr-bar { width: 100%; background: var(--cyan); transition: height 0.4s; }
+  .rwrr-bar.good { background: var(--green); }
+  .rwrr-bar.warn { background: var(--red); }
+  .rwrr-pct { font-size: 10px; font-weight: 700; margin-top: 3px; color: var(--text); }
+  .rwrr-pct.good { color: var(--green); }
+  .rwrr-pct.warn { color: var(--red); }
+  .rwrr-n { font-size: 9px; color: var(--text-dim); }
+  .rwrr-baseline { border-top: 1px dashed rgba(255,184,0,0.4); margin-top: 2px; }
+  .rwrr-trend { margin-top: 6px; font-size: var(--fs-xs); color: var(--text-dim); }
   @media (max-width: 600px) {
     .two-col-panel { flex-direction: column; }
     .tc-divider { width: auto; height: 1px; margin: 14px 0; align-self: stretch; }
@@ -1590,6 +1604,14 @@
         <div id="voter-stats-body">
           <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
         </div>
+      </div>
+    </section>
+
+    <!-- ROLLING WIN RATE -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div class="tc-title">ROLLING WIN RATE · 7 WINDOWS × 30 KỲ</div>
+      <div id="rolling-wr-body" class="rwrr-wrap">
+        <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
       </div>
     </section>
 
@@ -2471,6 +2493,39 @@
     el.innerHTML = html;
   }
 
+  async function loadRollingWinRate() {
+    const data = await fetchJSON('/api/rolling-win-rate?window=30&windows=7');
+    const el = document.getElementById('rolling-wr-body');
+    if (!el || !data || !data.windows) return;
+    if (!data.windows.length) {
+      el.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu (cần ≥15 kỳ đã đánh giá)</span>';
+      return;
+    }
+    const wins_list = data.windows;
+    let bars = '';
+    for (const w of wins_list) {
+      const wr  = Math.round(w.win_rate * 100);
+      const cls = wr >= 40 ? 'good' : (wr >= 35 ? '' : 'warn');
+      const barH = Math.max(4, Math.min(44, Math.round((wr / 60) * 44)));
+      bars += `<div class="rwrr-cell">
+        <div class="rwrr-bar-bg"><div class="rwrr-bar ${cls}" style="height:${barH}px"></div></div>
+        <div class="rwrr-pct ${cls}">${wr}%</div>
+        <div class="rwrr-n">${w.wins}/${w.total}</div>
+      </div>`;
+    }
+    let trendLine = '';
+    if (wins_list.length >= 4) {
+      const mid      = Math.floor(wins_list.length / 2);
+      const avgFirst = wins_list.slice(0, mid).reduce((a, b) => a + b.win_rate, 0) / mid;
+      const avgLast  = wins_list.slice(mid).reduce((a, b) => a + b.win_rate, 0) / (wins_list.length - mid);
+      const delta    = (avgLast - avgFirst) * 100;
+      const arrow    = delta >= 1 ? '↑' : (delta <= -1 ? '↓' : '→');
+      const cls      = delta >= 1 ? 'good' : (delta <= -1 ? 'warn' : '');
+      trendLine = `<div class="rwrr-trend">Xu hướng: <span class="rwrr-pct ${cls}">${arrow} ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%</span> · baseline 37.5% · mỗi cột = 30 kỳ</div>`;
+    }
+    el.innerHTML = `<div class="rwrr-bars">${bars}</div><div class="rwrr-baseline"></div>${trendLine}`;
+  }
+
   async function refreshAll() {
     countdownValue = 30;
     await Promise.allSettled([
@@ -2487,6 +2542,7 @@
       loadVoterStats(),
       loadCalibration(),
       loadSizeConfusion(),
+      loadRollingWinRate(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }

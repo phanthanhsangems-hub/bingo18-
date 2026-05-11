@@ -1078,6 +1078,55 @@ def daily_trend():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/rolling-win-rate')
+@limiter.limit("30 per minute")
+def rolling_win_rate():
+    """Win rate theo cửa sổ trượt theo số kỳ (rolling draw windows)."""
+    try:
+        window      = max(10, min(int(request.args.get('window', 30)), 100))
+        num_windows = max(3,  min(int(request.args.get('windows', 7)), 20))
+        limit_n     = window * num_windows
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT draw_number, is_win
+                FROM prediction_results
+                ORDER BY draw_number DESC
+                LIMIT %s
+            """, (limit_n,))
+        else:
+            cur.execute("""
+                SELECT draw_number, is_win
+                FROM prediction_results
+                ORDER BY draw_number DESC
+                LIMIT ?
+            """, (limit_n,))
+        rows = cur.fetchall()
+        conn.close()
+
+        windows_out = []
+        for i in range(0, len(rows), window):
+            batch = rows[i:i + window]
+            if len(batch) < window // 2:
+                continue
+            wins  = sum(1 for _, w in batch if w)
+            total = len(batch)
+            windows_out.append({
+                'window_idx': i // window + 1,
+                'from_draw':  int(batch[-1][0]),
+                'to_draw':    int(batch[0][0]),
+                'total':      total,
+                'wins':       wins,
+                'win_rate':   round(wins / total, 4) if total else 0.0,
+            })
+        windows_out.reverse()  # oldest window first for trend chart
+        return jsonify({'window_size': window, 'num_windows': num_windows,
+                        'windows': windows_out, 'baseline': 0.375})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def _check_size_bias():
     """Gửi Telegram alert nếu HOA predicted > threshold. Gọi từ health check."""
     global _last_bias_alert_ts
