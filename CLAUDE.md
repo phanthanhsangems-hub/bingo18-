@@ -27,7 +27,7 @@ Hệ thống ML dự đoán kết quả xổ số Bingo18 với real-time learni
 - `lstm_model.py` - LSTM model (not trained yet)
 - `ai_predictor.py` - OpenRouter/Groq/Gemini LLM integration
 - `database.py` - PostgreSQL + SQLite abstraction
-- `sync_to_supabase.py` - Local watcher (contains hardcoded creds — P1 fix needed)
+- `sync_to_supabase.py` - Local watcher (reads DB_HOST/DB_USER/DB_PASSWORD from .env)
 - `sync_predictions.py` - Backfill predictions for missing draws
 - `admin_interface.py` - Admin endpoints
 
@@ -47,8 +47,10 @@ curl http://localhost:8080/api/health
 
 ## Deployment
 
+Two-step (avoids ContainerImageImportFailed with --source):
 ```
-gcloud run deploy bingo18 --source . --region asia-southeast1
+gcloud builds submit --tag asia-southeast1-docker.pkg.dev/bingo18-predictor/bingo18-images/bingo18:TAG --project bingo18-predictor
+gcloud run deploy bingo18 --image asia-southeast1-docker.pkg.dev/bingo18-predictor/bingo18-images/bingo18:TAG --region asia-southeast1 --project bingo18-predictor
 ```
 
 Service URL: https://bingo18-633959711537.asia-southeast1.run.app
