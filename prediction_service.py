@@ -1006,6 +1006,7 @@ def process_actual_result(draw_number: int, actual_numbers: List[int]) -> dict:
         logger.info("Draw #%d result processed: match=%d win=%s", draw_number, match_count, is_win)
 
     db.refresh_model_stats(ALL_MODEL_NAMES)
+    invalidate_calibrator()  # new result saved → stale calibration
     try:
         hybrid, _, __, ensemble, _sz = _get_models(db)
         hybrid.update_weights(db)
