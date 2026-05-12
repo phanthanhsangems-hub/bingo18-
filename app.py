@@ -2823,6 +2823,11 @@ def create_app():
         level=getattr(logging, config.LOG_LEVEL.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
 
+    try:
+        import admin_interface  # noqa — registers /admin and /api/admin/* routes
+    except Exception as e:
+        logging.getLogger(__name__).warning("admin_interface load failed: %s", e)
+
     def _warm_transition_cache():
         try:
             from prediction_service import _ensure_transition_cache

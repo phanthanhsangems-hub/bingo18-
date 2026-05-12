@@ -226,10 +226,7 @@ def submit_result():
         if result_id == -1:
             return jsonify({'error': 'Draw number already exists'}), 400
 
-        # Update cold numbers
-        db.update_cold_numbers(draw_number)
-
-        # Xử lý kết quả qua prediction_service (stateless, hoạt động trên Cloud Run)
+        # process_actual_result handles update_cold_numbers + markov online + telegram
         from prediction_service import process_actual_result
         result_info = process_actual_result(draw_number, numbers)
 

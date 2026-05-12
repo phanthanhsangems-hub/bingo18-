@@ -583,7 +583,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # LON base-rate prior voter: LON actual freq=37.7% ≈ NHO=37.5% — equal base rates.
     # Without this, 4 always-NHO models give NHO ~68% vote share, making LON predictions
     # impossible. This anchors the prior to actual game frequencies. conf = LON base rate.
-    votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.45})
+    votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.40})
 
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
     _mults = voter_multipliers or {}

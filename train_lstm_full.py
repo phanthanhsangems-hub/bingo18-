@@ -198,6 +198,19 @@ def train(draws: List[List[int]]):
     X, y = build_sequences(train_draws)
     print(f"  X shape: {X.shape}   y shape: {y.shape}", flush=True)
 
+    # Balanced class weights: rare multisets get upweighted so model can't collapse
+    # to the single most-frequent combo.  Formula: n_samples / (n_classes * freq[c])
+    n_classes = 56
+    freq = Counter(int(c) for c in y)
+    n_samples = len(y)
+    class_weight = {
+        c: n_samples / (n_classes * max(freq.get(c, 1), 1))
+        for c in range(n_classes)
+    }
+    print(f"  Class weights: min={min(class_weight.values()):.3f}  "
+          f"max={max(class_weight.values()):.3f}  "
+          f"classes_with_data={len(freq)}/56", flush=True)
+
     model = build_model(has_gpu=has_gpu)
 
     os.makedirs("models", exist_ok=True)
@@ -229,6 +242,7 @@ def train(draws: List[List[int]]):
         epochs=EPOCHS,
         batch_size=BATCH,
         validation_split=0.15,
+        class_weight=class_weight,
         callbacks=cbs,
         verbose=1,
     )
