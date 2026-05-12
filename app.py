@@ -1502,115 +1502,145 @@ def daily_summary():
         conn = db.get_connection()
         cur  = conn.cursor()
 
-        # Lấy tổng kết
-        if _USE_PG:
-            cur.execute("""
-                SELECT COUNT(*) AS total,
-                       SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END) AS wins,
-                       SUM(pr.match_count) AS total_matches,
-                       SUM(CASE WHEN COALESCE(pr.is_win_sum, FALSE) THEN 1 ELSE 0 END) AS sum_wins
-                FROM prediction_results pr
-                JOIN predictions p ON p.id = pr.prediction_id
-                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-            """)
-        else:
-            cur.execute("""
-                SELECT COUNT(*), SUM(CASE WHEN is_win THEN 1 ELSE 0 END), SUM(match_count),
-                       SUM(CASE WHEN COALESCE(is_win_sum, 0) THEN 1 ELSE 0 END)
-                FROM prediction_results
-                WHERE date(created_at, '+7 hours') = date('now', '+7 hours')
-            """)
+        _TODAY_FILTER = (
+            "(pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date "
+            "= (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date"
+        ) if _USE_PG else "date(created_at, '+7 hours') = date('now', '+7 hours')"
+        _YEST_FILTER = (
+            "(pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date "
+            "= (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - INTERVAL '1 day'"
+        ) if _USE_PG else "date(created_at, '+7 hours') = date('now', '+7 hours', '-1 day')"
+
+        # ── Tổng kết hôm nay (dùng is_win_size cho SIZE win) ──────
+        cur.execute(f"""
+            SELECT COUNT(*),
+                   SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN COALESCE(pr.is_win_sum, FALSE) THEN 1 ELSE 0 END)
+            FROM prediction_results pr
+            JOIN predictions p ON p.id = pr.prediction_id
+            WHERE {_TODAY_FILTER}
+        """)
         row = cur.fetchone()
-        total = row[0] or 0
-        wins  = row[1] or 0
-        total_matches = row[2] or 0
-        sum_wins = row[3] or 0
-        win_rate = (wins / total) if total > 0 else 0
-        sum_win_rate = (sum_wins / total) if total > 0 else 0
+        total    = row[0] or 0
+        wins     = row[1] or 0
+        sum_wins = row[2] or 0
+        win_rate     = wins / total if total > 0 else 0
+        sum_win_rate = sum_wins / total if total > 0 else 0
         losses   = total - wins
 
-        # Phân tích theo từng model hôm nay
-        if _USE_PG:
-            cur.execute("""
-                SELECT p.model_name, COUNT(*), SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END)
-                FROM prediction_results pr
-                JOIN predictions p ON p.id = pr.prediction_id
-                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                GROUP BY p.model_name
-                ORDER BY COUNT(*) DESC
-            """)
-        else:
-            cur.execute("""
-                SELECT p.model_name, COUNT(*), SUM(CASE WHEN pr.is_win THEN 1 ELSE 0 END)
-                FROM prediction_results pr
-                JOIN predictions p ON p.id = pr.prediction_id
-                WHERE date(pr.created_at, '+7 hours') = date('now', '+7 hours')
-                GROUP BY p.model_name
-                ORDER BY COUNT(*) DESC
-            """)
-        model_stats = [(r[0], r[1], r[2] or 0) for r in cur.fetchall()]
+        if total == 0:
+            conn.close()
+            return jsonify({"status": "empty",
+                            "message": f"Hôm nay ({date_str}) chưa có prediction nào.",
+                            "total_predictions": 0})
 
-        # Best streak hôm nay
+        # ── Hôm qua (so sánh) ─────────────────────────────────────
+        cur.execute(f"""
+            SELECT COUNT(*),
+                   SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END)
+            FROM prediction_results pr
+            JOIN predictions p ON p.id = pr.prediction_id
+            WHERE {_YEST_FILTER}
+        """)
+        yrow = cur.fetchone()
+        ytotal = yrow[0] or 0
+        ywins  = yrow[1] or 0
+        ywr    = ywins / ytotal if ytotal > 0 else None
+
+        # ── SIZE breakdown hôm nay ────────────────────────────────
+        _size_expr = (
+            "CASE WHEN SUM(v::int) OVER () <= 9 THEN 'NHO' "
+            "WHEN SUM(v::int) OVER () <= 11 THEN 'HOA' ELSE 'LON' END"
+        )
         if _USE_PG:
             cur.execute("""
-                SELECT pr.is_win
+                SELECT
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    COUNT(*),
+                    SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END)
                 FROM prediction_results pr
-                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                ORDER BY pr.draw_number ASC
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                GROUP BY pred_size ORDER BY COUNT(*) DESC
             """)
+            size_rows = {r[0]: (r[1], r[2] or 0) for r in cur.fetchall()}
         else:
-            cur.execute("""
-                SELECT is_win FROM prediction_results
-                WHERE date(created_at, '+7 hours') = date('now', '+7 hours')
-                ORDER BY draw_number ASC
-            """)
+            size_rows = {}
+
+        # ── Rolling win rate (last 100) ───────────────────────────
+        cur.execute("""
+            SELECT COALESCE(pr.is_win_size, pr.is_win, FALSE)
+            FROM prediction_results pr
+            WHERE pr.actual_numbers IS NOT NULL
+            ORDER BY pr.draw_number DESC LIMIT 100
+        """)
+        last100 = [r[0] for r in cur.fetchall()]
+        wr100 = sum(1 for w in last100 if w) / len(last100) if last100 else None
+
+        # ── W/L trail + streak hôm nay ───────────────────────────
+        cur.execute(f"""
+            SELECT COALESCE(pr.is_win_size, pr.is_win, FALSE)
+            FROM prediction_results pr
+            WHERE {_TODAY_FILTER}
+            ORDER BY pr.draw_number ASC
+        """)
         wl_seq = [r[0] for r in cur.fetchall()]
-
-        max_streak = cur_streak = 0
-        max_losing = cur_losing = 0
-        for w in wl_seq:
-            if w:
-                cur_streak += 1
-                max_streak = max(max_streak, cur_streak)
-                cur_losing = 0
-            else:
-                cur_losing += 1
-                max_losing = max(max_losing, cur_losing)
-                cur_streak = 0
-
         conn.close()
 
-        # Build Telegram message
-        # SIZE win baseline ~35%; ≥45% excellent, ≥38% good, else at/below baseline
-        status_icon = "🔥" if win_rate >= 0.45 else ("✅" if win_rate >= 0.38 else "⚠️")
-        model_lines = "\n".join([
-            f"   • <b>{m.replace('_',' ')}</b>: {w}/{t} ({(w/t*100 if t else 0):.1f}%)"
-            for m, t, w in model_stats[:5]
-        ])
+        max_win = cur_win = max_loss = cur_loss = 0
+        for w in wl_seq:
+            if w:
+                cur_win += 1; max_win = max(max_win, cur_win); cur_loss = 0
+            else:
+                cur_loss += 1; max_loss = max(max_loss, cur_loss); cur_win = 0
+
+        # W/L trail string (last 20, newest right)
+        trail = "".join("✅" if w else "❌" for w in wl_seq[-20:])
+
+        # ── Build message ─────────────────────────────────────────
+        BASELINE = 0.375
+        status_icon = "🔥" if win_rate >= 0.44 else ("✅" if win_rate >= BASELINE else "⚠️")
+        diff_today = (win_rate - BASELINE) * 100
+        diff_str   = f"({'+'if diff_today>=0 else ''}{diff_today:.1f}% vs 37.5%)"
+
+        # Yesterday comparison
+        yest_line = ""
+        if ywr is not None:
+            yd = (win_rate - ywr) * 100
+            yest_line = f"📅 Hôm qua: {ywr*100:.1f}%  →  {('↑' if yd>=0 else '↓')}{abs(yd):.1f}%\n"
+
+        # SIZE breakdown
+        _SL = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}
+        size_line = ""
+        if size_rows:
+            parts = []
+            for sz in ['LON', 'NHO', 'HOA']:
+                if sz in size_rows:
+                    t, w = size_rows[sz]
+                    parts.append(f"{_SL[sz]} {w}/{t}({w/t*100:.0f}%)" if t else f"{_SL[sz]} 0")
+            size_line = "📐 SIZE: " + "  ".join(parts) + "\n"
+
+        # Rolling context
+        wr100_line = f"📈 Rolling 100 kỳ: <b>{wr100*100:.1f}%</b>  {('✅' if wr100 >= BASELINE else '⚠️')}\n" if wr100 else ""
 
         msg = (
-            f"{status_icon} <b>TỔNG KẾT NGÀY {now_vn.strftime('%d/%m/%Y')}</b>\n"
+            f"{status_icon} <b>TỔNG KẾT {now_vn.strftime('%d/%m/%Y')}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
-            f"📊 <b>Tổng kỳ dự đoán:</b> {total}\n"
-            f"✅ Thắng SIZE: <b>{wins}</b>  ({win_rate*100:.1f}%)\n"
-            f"🎯 Đúng tổng: <b>{sum_wins}</b>  ({sum_win_rate*100:.1f}%)\n"
-            f"❌ Thua: <b>{losses}</b>\n"
-            f"🔢 Số khớp: {total_matches}/3 × {total}\n"
+            f"📊 Tổng: <b>{total} kỳ</b>  |  Thắng SIZE: <b>{wins}</b>  Thua: <b>{losses}</b>\n"
+            f"🎯 Win rate: <b>{win_rate*100:.1f}%</b>  {diff_str}\n"
+            f"{yest_line}"
+            f"🎲 Đúng tổng: {sum_wins}/{total} ({sum_win_rate*100:.1f}%)\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
-            f"🔥 Win streak dài nhất: <b>{max_streak} kỳ</b>\n"
-            f"❄️ Loss streak dài nhất: <b>{max_losing} kỳ</b>\n"
+            f"{size_line}"
+            f"{wr100_line}"
+            f"🔥 Win streak max: <b>{max_win}</b>  ❄️ Loss streak max: <b>{max_loss}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
-            f"🤖 <b>Theo model:</b>\n{model_lines or '   (không có)'}\n"
-            f"━━━━━━━━━━━━━━━━━━━\n"
-            f"🕐 Báo cáo lúc {now_vn.strftime('%H:%M')} giờ VN"
+            f"20 kỳ cuối: {trail}\n"
+            f"🕐 {now_vn.strftime('%H:%M')} VN"
         )
-
-        if total == 0:
-            return jsonify({
-                "status": "empty",
-                "message": f"Hôm nay ({date_str}) chưa có prediction nào.",
-                "total_predictions": 0,
-            })
 
         # Gửi Telegram
         tg = TelegramBot()
@@ -1625,8 +1655,10 @@ def daily_summary():
             "win_rate":          round(win_rate, 4),
             "sum_wins":          sum_wins,
             "sum_win_rate":      round(sum_win_rate, 4),
-            "max_win_streak":    max_streak,
-            "max_loss_streak":   max_losing,
+            "max_win_streak":    max_win,
+            "max_loss_streak":   max_loss,
+            "wr_last_100":       round(wr100, 4) if wr100 else None,
+            "yesterday_wr":      round(ywr, 4) if ywr else None,
             "telegram_sent":     sent,
             "message":           msg if not sent else "Đã gửi Telegram",
         })

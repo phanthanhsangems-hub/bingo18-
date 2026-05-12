@@ -758,29 +758,57 @@ def run_prediction_cycle() -> dict:
         except Exception:
             pass
 
-        # Streak milestone alert (5, 10, 20, 30, …)
+        # Streak + win rate alerts
         try:
             conn_s = db.get_connection()
             cur_s  = conn_s.cursor()
             cur_s.execute(
-                "SELECT is_win FROM prediction_results ORDER BY draw_number DESC LIMIT 30"
+                "SELECT COALESCE(is_win_size, is_win, FALSE) FROM prediction_results "
+                "ORDER BY draw_number DESC LIMIT 50"
             )
             streak_seq = [r[0] for r in cur_s.fetchall()]
             conn_s.close()
-            streak = 0
+
+            win_streak = loss_streak = 0
             for w in streak_seq:
                 if w:
-                    streak += 1
+                    if loss_streak == 0:
+                        win_streak += 1
                 else:
-                    break
-            if streak in (5, 10, 20, 30, 50):
+                    if win_streak == 0:
+                        loss_streak += 1
+
+            # Win milestone
+            if win_streak in (5, 10, 20, 30, 50):
                 telegram.send_message(
-                    f"🏆 <b>WIN STREAK {streak} KỲ LIÊN TIẾP!</b>\n"
+                    f"🏆 <b>WIN STREAK {win_streak} KỲ!</b>\n"
                     f"━━━━━━━━━━━━━━━━\n"
-                    f"Hệ thống đang dự đoán ĐÚNG SIZE <b>{streak} kỳ</b> liên tiếp!\n"
-                    f"Win rate 50 kỳ gần nhất đang rất tốt. 🎯"
+                    f"Đang đoán đúng SIZE <b>{win_streak} kỳ liên tiếp</b> 🎯"
                 )
-                logger.info("Streak milestone: %d wins in a row", streak)
+                logger.info("Win streak milestone: %d", win_streak)
+
+            # Loss streak alert (5, 8, 10)
+            if loss_streak in (5, 8, 10):
+                wr20 = sum(1 for w in streak_seq[:20] if w) / min(20, len(streak_seq))
+                telegram.send_message(
+                    f"❄️ <b>CẢNH BÁO: THUA {loss_streak} KỲ LIÊN TIẾP</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"Win rate 20 kỳ gần nhất: <b>{wr20*100:.0f}%</b>\n"
+                    f"Hệ thống đang trong chuỗi thua. Theo dõi thêm."
+                )
+                logger.warning("Loss streak alert: %d in a row", loss_streak)
+
+            # Low win rate alert (last 20 < 20%)
+            if len(streak_seq) >= 20:
+                wr20 = sum(1 for w in streak_seq[:20] if w) / 20
+                if wr20 < 0.20 and loss_streak >= 3:
+                    telegram.send_message(
+                        f"🚨 <b>WIN RATE THẤP BẤT THƯỜNG</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"20 kỳ gần nhất: <b>{wr20*100:.0f}%</b> (baseline 37.5%)\n"
+                        f"Đang thua {loss_streak} kỳ liên tiếp."
+                    )
+                    logger.warning("Low WR alert: %.0f%% last 20", wr20 * 100)
         except Exception as e:
             logger.debug("Streak alert error: %s", e)
 
