@@ -930,7 +930,10 @@ def run_prediction_cycle() -> dict:
     except Exception:
         pass
 
-    _tg_vote_tally = (_vote_info or {}).get('size_tally')
+    # Pass weighted vote share (%) rather than raw count — weights determine the winner
+    _sw = (_vote_info or {}).get('size_weights', {})
+    _sw_total = sum(_sw.values()) or 1
+    _tg_vote_tally = {k: round(v / _sw_total * 100) for k, v in _sw.items()} if _sw else (_vote_info or {}).get('size_tally')
     pred_id = db.insert_prediction(next_draw, best_name, numbers, confidence, _vote_info)
     telegram.send_prediction(next_draw, best_name, numbers, win_prob,
                              signal=_tg_signal, vote_tally=_tg_vote_tally)

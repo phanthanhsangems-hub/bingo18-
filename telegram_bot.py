@@ -101,10 +101,11 @@ class TelegramBot:
         tally_line  = ""
         if vote_tally:
             parts = []
+            # Values are weight-percentages (0-100) when passed from majority_vote
             for s in ['NHO', 'HOA', 'LON']:
-                n = vote_tally.get(s, 0)
-                if n:
-                    parts.append(f"{self._SIZE_LABEL[s]}×{n}")
+                v = vote_tally.get(s, 0)
+                if v:
+                    parts.append(f"{self._SIZE_LABEL[s]} {v}%")
             if parts:
                 tally_line = f"🗳️ {' · '.join(parts)}\n"
         text = (
