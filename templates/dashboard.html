@@ -1481,7 +1481,7 @@
       <div class="stat-card glass">
         <div class="k">Tỷ lệ thắng 24h</div>
         <div class="v"><span id="win-rate">--</span><span class="unit">%</span></div>
-        <div class="note good" id="vs-baseline">vs mốc SIZE 33%</div>
+        <div class="note good" id="vs-baseline">vs mốc 37.5%</div>
       </div>
       <div class="stat-card glass">
         <div class="k">Dự đoán hôm nay</div>
@@ -1489,9 +1489,9 @@
         <div class="note" id="today-wl">Đang tải...</div>
       </div>
       <div class="stat-card glass">
-        <div class="k">Chuỗi thắng</div>
-        <div class="v" id="best-streak">--</div>
-        <div class="note">Kỳ liên tiếp</div>
+        <div class="k">Win rate 50 kỳ</div>
+        <div class="v" id="wins-last50">--</div>
+        <div class="note" id="wr50-note">so với baseline 37.5%</div>
       </div>
       <div class="stat-card glass">
         <div class="k">Database</div>
@@ -1609,7 +1609,14 @@
 
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
-      <div class="tc-title">ROLLING WIN RATE · 7 WINDOWS × 30 KỲ</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">ROLLING WIN RATE · <span id="rwrr-label">7 × 30 KỲ</span></div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab active" onclick="loadRollingWinRate(30)">30</button>
+          <button class="sd-tab" onclick="loadRollingWinRate(50)">50</button>
+          <button class="sd-tab" onclick="loadRollingWinRate(100)">100</button>
+        </div>
+      </div>
       <div id="rolling-wr-body" class="rwrr-wrap">
         <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
       </div>
@@ -1810,7 +1817,13 @@
       const el50 = document.getElementById('wins-last50');
       if (el50) {
         el50.textContent = pct50 + '%  (' + (data.wins_last_50 || 0) + '/' + (data.total_last_50 || 0) + ')';
-        el50.className = 'v ' + (pct50 >= 38 ? 'good' : (pct50 >= 32 ? '' : 'warn'));
+        el50.className = 'v ' + (pct50 >= 37.5 ? 'good' : (pct50 >= 33 ? '' : 'warn'));
+      }
+      const wr50note = document.getElementById('wr50-note');
+      if (wr50note) {
+        const d50 = (pct50 - 37.5).toFixed(1);
+        wr50note.textContent = (d50 >= 0 ? '+' : '') + d50 + '% vs baseline 37.5%';
+        wr50note.className = 'note ' + (pct50 >= 37.5 ? 'good' : 'warn');
       }
     }
     updateElem('pred-markov', data.markov_states_learned || 0);
@@ -1859,10 +1872,10 @@
       }
     }
     updateElem('win-rate', (winRate * 100).toFixed(1));
-    const diff = winRate * 100 - 33;
+    const diff = winRate * 100 - 37.5;
     const vsEl = document.getElementById('vs-baseline');
     if (vsEl) {
-      vsEl.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(1) + '% vs mốc SIZE 33%';
+      vsEl.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(1) + '% vs mốc 37.5%';
       vsEl.classList.toggle('good', diff >= 0);
     }
 
@@ -1929,7 +1942,6 @@
     });
 
     updateElem('today-wl', `${todayW} thắng · ${todayL} thua`);
-    if (bestStreak > 0) updateElem('best-streak', bestStreak);
 
     renderSparkline(winSeries.reverse());
     renderLog();
@@ -2484,7 +2496,7 @@
     let html = '';
     for (const day of data.trend) {
       const wr  = Math.round((day.win_rate || 0) * 100);
-      const cls = wr >= 40 ? 'good' : (wr >= 33 ? '' : 'warn');
+      const cls = wr >= 40 ? 'good' : (wr >= 37.5 ? '' : 'warn');
       const datePart = day.date ? day.date.slice(5) : '??'; // MM-DD
       html += `<div class="dt-row">
         <span class="dt-date">${datePart}</span>
@@ -2496,24 +2508,47 @@
     el.innerHTML = html;
   }
 
-  async function loadRollingWinRate() {
-    const data = await fetchJSON('/api/rolling-win-rate?window=30&windows=7');
+  let _rwrrWindow = 30;
+  async function loadRollingWinRate(win) {
+    if (win) _rwrrWindow = win;
+    document.querySelectorAll('.rwrr-tab-btn').forEach(b =>
+      b.classList.toggle('active', parseInt(b.textContent) === _rwrrWindow));
+    // also sync the sd-tab buttons in the rolling section
+    document.querySelectorAll('#rolling-wr-body').forEach(() => {});
+    const parentTabs = document.querySelectorAll('button.sd-tab[onclick*="loadRollingWinRate"]');
+    parentTabs.forEach(b => b.classList.toggle('active', b.textContent.trim() === String(_rwrrWindow)));
+
+    const data = await fetchJSON(`/api/rolling-win-rate?window=${_rwrrWindow}&windows=7`);
     const el = document.getElementById('rolling-wr-body');
     if (!el || !data || !data.windows) return;
     if (!data.windows.length) {
       el.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu (cần ≥15 kỳ đã đánh giá)</span>';
       return;
     }
+    const label = document.getElementById('rwrr-label');
+    if (label) label.textContent = `7 × ${_rwrrWindow} KỲ`;
+
+    const BASELINE = 37.5;
     const wins_list = data.windows;
+    // Bar height: scale so BASELINE maps to 60% of bar height, max=90%
+    const MAX_PCT = 55;  // wr% at which bar fills fully
+    const baseH = Math.round((BASELINE / MAX_PCT) * 44);
     let bars = '';
     for (const w of wins_list) {
       const wr  = Math.round(w.win_rate * 100);
-      const cls = wr >= 40 ? 'good' : (wr >= 35 ? '' : 'warn');
-      const barH = Math.max(4, Math.min(44, Math.round((wr / 60) * 44)));
-      bars += `<div class="rwrr-cell">
-        <div class="rwrr-bar-bg"><div class="rwrr-bar ${cls}" style="height:${barH}px"></div></div>
+      const cls = wr >= BASELINE + 2 ? 'good' : (wr >= BASELINE - 2 ? '' : 'warn');
+      const barH = Math.max(3, Math.min(44, Math.round((wr / MAX_PCT) * 44)));
+      const fromN = w.from_draw || '';
+      const toN   = w.to_draw   || '';
+      const rangeLabel = fromN ? `#${String(fromN).slice(-4)}` : '';
+      bars += `<div class="rwrr-cell" title="#${fromN}–${toN}  ${wr}% (${w.wins}/${w.total})">
+        <div class="rwrr-bar-bg" style="position:relative">
+          <div class="rwrr-bar ${cls}" style="height:${barH}px"></div>
+          <div style="position:absolute;bottom:${baseH}px;left:0;right:0;border-top:1px dashed rgba(255,184,0,0.5);pointer-events:none"></div>
+        </div>
         <div class="rwrr-pct ${cls}">${wr}%</div>
         <div class="rwrr-n">${w.wins}/${w.total}</div>
+        <div class="rwrr-n" style="font-size:8px;opacity:0.6">${rangeLabel}</div>
       </div>`;
     }
     let trendLine = '';
@@ -2524,9 +2559,12 @@
       const delta    = (avgLast - avgFirst) * 100;
       const arrow    = delta >= 1 ? '↑' : (delta <= -1 ? '↓' : '→');
       const cls      = delta >= 1 ? 'good' : (delta <= -1 ? 'warn' : '');
-      trendLine = `<div class="rwrr-trend">Xu hướng: <span class="rwrr-pct ${cls}">${arrow} ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%</span> · baseline 37.5% · mỗi cột = 30 kỳ</div>`;
+      const latestWr = Math.round(wins_list[wins_list.length - 1].win_rate * 100);
+      trendLine = `<div class="rwrr-trend">Xu hướng: <span class="rwrr-pct ${cls}">${arrow} ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%</span>`
+        + ` · Mới nhất: <b>${latestWr}%</b> · Baseline: <span style="color:rgba(255,184,0,0.8)">─ ${BASELINE}%</span>`
+        + ` · mỗi cột = ${_rwrrWindow} kỳ</div>`;
     }
-    el.innerHTML = `<div class="rwrr-bars">${bars}</div><div class="rwrr-baseline"></div>${trendLine}`;
+    el.innerHTML = `<div class="rwrr-bars">${bars}</div>${trendLine}`;
   }
 
   async function refreshAll() {
