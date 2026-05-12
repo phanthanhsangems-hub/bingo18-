@@ -23,7 +23,6 @@ Register-ScheduledTask `
     -Action   $Action `
     -Trigger  $Trigger `
     -Settings $Settings `
-    -RunLevel Highest `
     -Force | Out-Null
 
 Write-Host "Task '$TaskName' da duoc dang ky." -ForegroundColor Green
