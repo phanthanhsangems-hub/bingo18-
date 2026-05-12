@@ -314,7 +314,6 @@ def _get_active_model_from_config(db):
 # ── Size predictor adjustment ────────────────────────────────
 _SIZE_ADJUST_THRESHOLD = 0.38         # only swap if predictor beats this confidence
 _SIZE_ADJUST_THRESHOLD_HOA = 0.72     # HOA swap needs very high confidence (12.5% recent win rate vs 22% actual)
-_HOA_VOTE_SHARE_MIN = 0.50            # HOA must own >50% of total vote weight to win majority_vote
 _TRANSITION_ADJUST_THRESHOLD = 0.38  # only act when transition signal above NHO/LON baseline (~37%)
 _TRANSITION_REFRESH_INTERVAL = 100   # recompute from DB every N new draws (~25 min of game time)
 
@@ -539,17 +538,13 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     recent_draws = [row["numbers"] for _, row in df.head(50).iterrows()]
 
     # (name, model, dùng df hay recent_draws)
+    # P40: removed cold(29%), ensemble(28.4%), fwbr_w30(25.8%), fwbr_w60(32.3%) —
+    # all NHO-biased with negative edge, adding noise not signal.
     candidates = [
         ('markov',    hybrid.markov_model, False),
-        ('cold',      hybrid.cold_model,   False),
-        ('fwbr_w30',  fwbr,                False),
         ('ml',        hybrid.ml_model,     True),
         ('hybrid',    hybrid,              True),
-        ('ensemble',  ensemble,            True),
     ]
-    m60 = selector.get_model('fwbr_w60')
-    if m60:
-        candidates.append(('fwbr_w60', m60, False))
 
     lstm_voter = selector.get_model('lstm')
     if lstm_voter and getattr(lstm_voter, 'model', None) is not None:
@@ -580,19 +575,12 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # only ~1.4% above base rate (game is essentially memoryless). Adding it introduced
     # NHO bias with zero predictive value. Transition logic kept in _apply_size_prediction.
 
-    # LON base-rate prior voter: LON actual freq=37.7% ≈ NHO=37.5% — equal base rates.
-    # Without this, 4 always-NHO models give NHO ~68% vote share, making LON predictions
-    # impossible. This anchors the prior to actual game frequencies. conf = LON base rate.
+    # LON base-rate prior voter: anchors LON at actual freq ~43%. conf = LON base rate.
+    # P40: prior_hoa removed — HOA predictions have only 14-26% win rate (terrible).
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.40})
 
-    # HOA base-rate prior voter: HOA actual freq=25%. Without this anchor, HOA has no
-    # guaranteed floor in vote weight, leading to systematic under-prediction (~16% vs 25%).
-    votes.append({'name': 'prior_hoa', 'nums': [2, 4, 5], 'size': 'HOA', 'conf': 0.25})
-
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
-    # Prior voters are fixed anchors — exclude from adaptive multipliers so they
-    # aren't penalised for always voting one SIZE (HOA=25% < 37.5% baseline).
-    _FIXED_VOTERS = {'prior_lon', 'prior_hoa'}
+    _FIXED_VOTERS = {'prior_lon'}
     _mults = voter_multipliers or {}
     size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
     for v in votes:
@@ -601,8 +589,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
     majority_size = max(size_weights, key=size_weights.get)
 
-    # HOA suppression: HOA win rate is 15.5% (far below 25% baseline).
-    # Require HOA to hold >50% of total vote weight before accepting it.
+    # HOA suppression: HOA win rate is ~15% (far below 25% baseline).
+    # P40: threshold raised to 60% — with only 3 ML voters + prior_lon, HOA needs
+    # very strong consensus (all 3 ML models agree) to win.
     total_weight = sum(size_weights.values()) or 1.0
 
     # Anomaly guard: single voter >50% of weight = confidence scale bug
@@ -612,20 +601,20 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
                            "(expected <50%% with ≥3 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
-    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < _HOA_VOTE_SHARE_MIN:
+    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < 0.60:
         # Fall back to better of NHO/LON — LON gets tiebreak (historical +10% edge)
         majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
         logger.info("HOA suppressed (share=%.1f%%) → fallback to %s",
                     size_weights['HOA'] / total_weight * 100, majority_size)
 
-    # LON preference: NHO=37.5% and LON=37.7% have equal base rates. Prefer LON unless
-    # NHO holds a strong vote majority (≥65%). With prior_lon added, 4 NHO voters
-    # produce NHO_share ≈ 60% → LON wins. 5+ NHO voters → NHO_share ≥ 65% → NHO wins.
+    # LON preference: LON actual freq=43% > NHO=30%. Prefer LON unless NHO holds
+    # ≥55% of vote weight (P40: lowered from 65% since we now have only 3 ML voters;
+    # NHO wins when all 3 ML models agree on NHO — a meaningful signal).
     elif majority_size == 'NHO':
         nho_share = size_weights['NHO'] / total_weight
-        if size_weights['LON'] > 0 and nho_share < 0.65:
+        if size_weights['LON'] > 0 and nho_share < 0.55:
             majority_size = 'LON'
-            logger.debug("LON preference: NHO_share=%.0f%% < 65%% → LON", nho_share * 100)
+            logger.debug("LON preference: NHO_share=%.0f%% < 55%% → LON", nho_share * 100)
 
     majority_count = size_tally[majority_size]
     majority_votes = [v for v in votes if v['size'] == majority_size]
