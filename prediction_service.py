@@ -590,10 +590,13 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     votes.append({'name': 'prior_hoa', 'nums': [2, 4, 5], 'size': 'HOA', 'conf': 0.25})
 
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
+    # Prior voters are fixed anchors — exclude from adaptive multipliers so they
+    # aren't penalised for always voting one SIZE (HOA=25% < 37.5% baseline).
+    _FIXED_VOTERS = {'prior_lon', 'prior_hoa'}
     _mults = voter_multipliers or {}
     size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
     for v in votes:
-        mult = _mults.get(v['name'], 1.0)
+        mult = 1.0 if v['name'] in _FIXED_VOTERS else _mults.get(v['name'], 1.0)
         size_weights[v['size']] += v['conf'] * mult
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
     majority_size = max(size_weights, key=size_weights.get)
