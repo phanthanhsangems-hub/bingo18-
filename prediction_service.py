@@ -585,6 +585,10 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # impossible. This anchors the prior to actual game frequencies. conf = LON base rate.
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.40})
 
+    # HOA base-rate prior voter: HOA actual freq=25%. Without this anchor, HOA has no
+    # guaranteed floor in vote weight, leading to systematic under-prediction (~16% vs 25%).
+    votes.append({'name': 'prior_hoa', 'nums': [2, 4, 5], 'size': 'HOA', 'conf': 0.25})
+
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
     _mults = voter_multipliers or {}
     size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
