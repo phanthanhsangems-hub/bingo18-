@@ -2247,21 +2247,25 @@ def _tg_main_keyboard():
         "inline_keyboard": [
             [
                 {"text": "🎯 Dự đoán", "callback_data": "/predict"},
-                {"text": "📊 Thống kê", "callback_data": "/stats"},
+                {"text": "📈 Win rate", "callback_data": "/winrate"},
             ],
             [
                 {"text": "📋 10 kỳ gần nhất", "callback_data": "/history 10"},
                 {"text": "🔍 Trạng thái", "callback_data": "/status"},
+            ],
+            [
+                {"text": "📊 Thống kê", "callback_data": "/stats"},
             ],
         ]
     }
 
 
 def _tg_cmd_predict(conn, reply):
+    import ast as _ast, json as _json
     cur = conn.cursor()
     cur.execute("""
         SELECT p.draw_number, p.predicted_numbers, p.model_name, p.confidence,
-               p.created_at, pr.is_win, pr.actual_numbers
+               p.created_at, pr.is_win, pr.actual_numbers, p.vote_breakdown
         FROM predictions p
         LEFT JOIN prediction_results pr ON p.draw_number = pr.draw_number
         ORDER BY p.draw_number DESC LIMIT 1
@@ -2270,26 +2274,43 @@ def _tg_cmd_predict(conn, reply):
     if not row:
         reply("⚠️ Chưa có dự đoán nào trong DB.")
         return
-    draw_num, pred_nums, model, conf, created_at, is_win, actual = row
-    import ast as _ast
+    draw_num, pred_nums, model, conf, created_at, is_win, actual, vb_raw = row
     if isinstance(pred_nums, str):
         pred_nums = _ast.literal_eval(pred_nums)
-    nums_str = " - ".join(str(n) for n in pred_nums)
+    nums_str = " · ".join(str(n) for n in pred_nums)
+    pred_sum = sum(pred_nums)
+    size = "NHỎ" if pred_sum <= 9 else ("HÒA" if pred_sum <= 11 else "LỚN")
+    size_emoji = {"NHỎ": "🔵", "HÒA": "🟡", "LỚN": "🔴"}.get(size, "⚪")
     conf_str = f"{conf:.1%}" if conf else "N/A"
+    # Vote breakdown
+    vote_line = ""
+    try:
+        vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+        sw = vb.get('size_weights', {})
+        sw_total = sum(sw.values()) or 1
+        parts = [f"{'NHỎ' if k=='NHO' else ('HÒA' if k=='HOA' else 'LỚN')} {round(v/sw_total*100)}%"
+                 for k, v in sw.items() if v > 0]
+        if parts:
+            vote_line = f"🗳 {' · '.join(parts)}\n"
+    except Exception:
+        pass
+    # Result
     if is_win is None:
         verdict = "⏳ Chưa có kết quả"
-    elif is_win:
-        actual_str = " - ".join(str(n) for n in (actual if isinstance(actual, list) else _ast.literal_eval(actual or "[]")))
-        verdict = f"✅ THẮNG | Thực tế: <b>{actual_str}</b>"
     else:
-        actual_str = " - ".join(str(n) for n in (actual if isinstance(actual, list) else _ast.literal_eval(actual or "[]")))
-        verdict = f"❌ THUA | Thực tế: <b>{actual_str}</b>"
+        actual_list = actual if isinstance(actual, list) else _ast.literal_eval(actual or "[]")
+        actual_str = " · ".join(str(n) for n in actual_list)
+        actual_size = "NHỎ" if sum(actual_list) <= 9 else ("HÒA" if sum(actual_list) <= 11 else "LỚN")
+        verdict = (f"✅ THẮNG  Thực tế: <b>{actual_str}</b> ({actual_size})"
+                   if is_win else
+                   f"❌ THUA  Thực tế: <b>{actual_str}</b> ({actual_size})")
     reply(
         f"🎯 <b>DỰ ĐOÁN KỲ #{draw_num}</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"🔢 Số dự đoán: <b>{nums_str}</b>\n"
+        f"🔢 Số: <b>{nums_str}</b>  Tổng: {pred_sum}\n"
+        f"{size_emoji} SIZE: <b>{size}</b>\n"
         f"📊 Tin cậy: <b>{conf_str}</b>\n"
-        f"🤖 Model: {model}\n"
+        f"{vote_line}"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"{verdict}"
     )
@@ -2392,11 +2413,13 @@ def _tg_cmd_stats(conn, reply):
 def _tg_cmd_history(conn, reply, n: int = 10):
     import ast as _ast
     from zoneinfo import ZoneInfo
+    _SIZE_EMO = {"NHO": "🔵", "HOA": "🟡", "LON": "🔴"}
+    def _size(nums): s = sum(nums); return "NHO" if s <= 9 else ("HOA" if s <= 11 else "LON")
     n = max(1, min(n, 20))
     cur = conn.cursor()
     cur.execute("""
         SELECT dh.draw_number, dh.draw_time, dh.numbers,
-               p.predicted_numbers, pr.is_win
+               p.predicted_numbers, pr.is_win_size
         FROM draw_history dh
         LEFT JOIN predictions p ON dh.draw_number = p.draw_number
         LEFT JOIN prediction_results pr ON dh.draw_number = pr.draw_number
@@ -2406,19 +2429,76 @@ def _tg_cmd_history(conn, reply, n: int = 10):
     if not rows:
         reply("⚠️ Không có dữ liệu.")
         return
-    lines = [f"📋 <b>{n} KỲ GẦN NHẤT</b>"]
-    for draw_num, draw_time, numbers, pred, is_win in rows:
+    lines = [f"📋 <b>{n} KỲ GẦN NHẤT</b>  (✅❌ = SIZE win/loss)"]
+    for draw_num, draw_time, numbers, pred, is_win_size in rows:
         if isinstance(numbers, str):
             numbers = _ast.literal_eval(numbers)
+        actual_emo = _SIZE_EMO.get(_size(numbers), "⚪")
         nums_str = "-".join(str(x) for x in numbers)
         if draw_time:
-            if hasattr(draw_time,'tzinfo') and draw_time.tzinfo is None:
+            if hasattr(draw_time, 'tzinfo') and draw_time.tzinfo is None:
                 draw_time = draw_time.replace(tzinfo=timezone.utc)
             t = draw_time.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
         else:
             t = "--:--"
-        win_icon = "✅" if is_win else ("❌" if is_win is False else "⏳")
-        lines.append(f"{win_icon} <b>#{draw_num}</b> {t} | <code>{nums_str}</code>")
+        if pred is not None:
+            try:
+                pred_list = pred if isinstance(pred, list) else _ast.literal_eval(pred)
+                pred_emo = _SIZE_EMO.get(_size(pred_list), "⚪")
+            except Exception:
+                pred_emo = "⚪"
+            win_icon = "✅" if is_win_size else ("❌" if is_win_size is False else "⏳")
+            lines.append(f"{win_icon} <b>#{draw_num}</b> {t}  {pred_emo}→{actual_emo}  <code>{nums_str}</code>")
+        else:
+            lines.append(f"➖ <b>#{draw_num}</b> {t}  {actual_emo}  <code>{nums_str}</code>")
+    reply("\n".join(lines))
+
+
+def _tg_cmd_winrate(conn, reply):
+    """Rolling win rate theo 3 window 50-draw gần nhất + streak."""
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT p.draw_number, pr.is_win_size
+        FROM predictions p
+        JOIN prediction_results pr ON p.draw_number = pr.draw_number
+        WHERE pr.actual_numbers IS NOT NULL
+          AND pr.is_win_size IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT 200
+    """)
+    rows = cur.fetchall()
+    if not rows:
+        reply("⚠️ Chưa đủ dữ liệu.")
+        return
+
+    results = [(dn, w) for dn, w in rows]  # newest first
+
+    # Streak
+    streak_type = "thắng" if results[0][1] else "thua"
+    streak = 0
+    for _, w in results:
+        if bool(w) == (streak_type == "thắng"):
+            streak += 1
+        else:
+            break
+    streak_icon = "🔥" if streak_type == "thắng" else "❄️"
+
+    # Windows of 50
+    window = 50
+    baseline = 0.375
+    lines = [f"📈 <b>ROLLING WIN RATE (SIZE)</b>", f"Baseline: {baseline:.1%}", ""]
+    for i in range(min(3, len(results) // window)):
+        chunk = results[i * window:(i + 1) * window]
+        wins = sum(1 for _, w in chunk if w)
+        wr = wins / len(chunk)
+        lo, hi = chunk[-1][0], chunk[0][0]
+        bar = "▓" * round(wr * 20) + "░" * (20 - round(wr * 20))
+        flag = "✅" if wr >= baseline else "❌"
+        lines.append(f"{flag} #{lo}–{hi}\n   {bar} {wr:.1%} ({wins}/{len(chunk)})")
+
+    # Last 20 trail
+    trail = "".join("✅" if w else "❌" for _, w in results[:20])
+    lines += ["", f"<b>20 kỳ gần nhất:</b>", trail,
+              "", f"{streak_icon} Streak hiện tại: <b>{streak} {streak_type}</b>"]
     reply("\n".join(lines))
 
 
@@ -2608,21 +2688,24 @@ def telegram_webhook():
                 "🤖 <b>BINGO18 BOT</b>\n"
                 "━━━━━━━━━━━━━━━━━━\n"
                 "Chọn lệnh hoặc gõ:\n"
-                "/predict — Dự đoán kỳ tiếp theo\n"
-                "/stats   — Thống kê win rate\n"
-                "/history — 10 kỳ gần nhất\n"
-                "/status  — Trạng thái hệ thống\n"
+                "/predict  — Dự đoán kỳ tiếp theo\n"
+                "/winrate  — Rolling win rate + streak\n"
+                "/history  — 10 kỳ gần nhất\n"
+                "/stats    — Thống kê tổng hợp\n"
+                "/status   — Trạng thái hệ thống\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/stats", "/status", "/history"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
                 if cmd == "/predict":
                     _tg_cmd_predict(conn2, reply)
+                elif cmd == "/winrate":
+                    _tg_cmd_winrate(conn2, reply)
                 elif cmd == "/stats":
                     _tg_cmd_stats(conn2, reply)
                 elif cmd == "/status":
