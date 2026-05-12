@@ -314,7 +314,7 @@ def _get_active_model_from_config(db):
 # ── Size predictor adjustment ────────────────────────────────
 _SIZE_ADJUST_THRESHOLD = 0.38         # only swap if predictor beats this confidence
 _SIZE_ADJUST_THRESHOLD_HOA = 0.72     # HOA swap needs very high confidence (12.5% recent win rate vs 22% actual)
-_HOA_VOTE_SHARE_MIN = 0.65            # HOA must own >65% of total vote weight to win majority_vote
+_HOA_VOTE_SHARE_MIN = 0.50            # HOA must own >50% of total vote weight to win majority_vote
 _TRANSITION_ADJUST_THRESHOLD = 0.38  # only act when transition signal above NHO/LON baseline (~37%)
 _TRANSITION_REFRESH_INTERVAL = 100   # recompute from DB every N new draws (~25 min of game time)
 
