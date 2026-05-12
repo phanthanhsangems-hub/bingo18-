@@ -1581,7 +1581,8 @@ def daily_summary():
         conn.close()
 
         # Build Telegram message
-        status_icon = "🔥" if win_rate >= 0.90 else ("✅" if win_rate >= 0.85 else "⚠️")
+        # SIZE win baseline ~35%; ≥45% excellent, ≥38% good, else at/below baseline
+        status_icon = "🔥" if win_rate >= 0.45 else ("✅" if win_rate >= 0.38 else "⚠️")
         model_lines = "\n".join([
             f"   • <b>{m.replace('_',' ')}</b>: {w}/{t} ({(w/t*100 if t else 0):.1f}%)"
             for m, t, w in model_stats[:5]
