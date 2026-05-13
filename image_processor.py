@@ -209,9 +209,67 @@ def _extract_gemini(b64: str, mime: str) -> dict:
     return _parse_vision_text(raw)
 
 
+def _majority_merge(results: list[dict]) -> dict:
+    """P56: Merge multiple vision extractions by majority vote per field.
+    Numeric fields: most common non-zero value wins; ties → max.
+    Integer fields (draw_number, result_n*): most common non-null wins.
+    """
+    if len(results) == 1:
+        return results[0]
+
+    bet_keys = [
+        "nho_bet", "hoa_bet", "lon_bet",
+        "tong_3", "tong_4", "tong_5", "tong_6", "tong_7", "tong_8", "tong_9",
+        "tong_10", "tong_11", "tong_12", "tong_13", "tong_14", "tong_15",
+        "tong_16", "tong_17", "tong_18",
+        "bo_ba_111", "bo_ba_222", "bo_ba_333", "bo_ba_444", "bo_ba_555", "bo_ba_666",
+        "bo_2_11", "bo_2_22", "bo_2_33", "bo_2_44", "bo_2_55", "bo_2_66",
+        "bo_ba_bat_ki",
+    ]
+    int_keys = ["draw_number", "result_n1", "result_n2", "result_n3"]
+
+    merged = {}
+
+    for key in bet_keys:
+        vals = [r.get(key, 0) or 0 for r in results]
+        nonzero = [v for v in vals if v > 0]
+        if not nonzero:
+            merged[key] = 0
+        else:
+            counts = {}
+            for v in nonzero:
+                counts[v] = counts.get(v, 0) + 1
+            merged[key] = max(counts, key=lambda v: (counts[v], v))
+
+    for key in int_keys:
+        vals = [r.get(key) for r in results]
+        valid = [v for v in vals if v is not None]
+        if not valid:
+            merged[key] = None
+        else:
+            counts = {}
+            for v in valid:
+                counts[v] = counts.get(v, 0) + 1
+            merged[key] = max(counts, key=lambda v: (counts[v], v))
+
+    # Recompute actual_result/actual_numbers from merged result numbers
+    nums = [merged.get(k) for k in ("result_n1", "result_n2", "result_n3")]
+    if all(n is not None and 1 <= n <= 6 for n in nums):
+        tong = sum(nums)
+        merged["actual_result"]  = tong if 3 <= tong <= 18 else None
+        merged["actual_numbers"] = nums
+    else:
+        merged["actual_result"]  = None
+        merged["actual_numbers"] = None
+
+    merged["_consensus_n"] = len(results)
+    return merged
+
+
 def extract_from_image(image_bytes: bytes) -> dict:
-    """Groq + Gemini + OpenRouter chạy song song — kết quả nào về trước thắng (max 20s).
-    Groq được retry 1 lần nếu gặp SSLError/ConnectionError."""
+    """P56: All 3 providers run in parallel with majority vote on results.
+    Waits up to 25s for all to complete, then merges with _majority_merge.
+    Falls back to first-success if only 1 provider responds."""
     compressed, mime = _compress_image(image_bytes)
     b64 = base64.b64encode(compressed).decode()
 
@@ -226,23 +284,31 @@ def extract_from_image(image_bytes: bytes) -> dict:
             return _extract_groq(b64, mime)
 
     providers = {
-        "Groq":        lambda: _groq_with_retry(b64, mime),
-        "Gemini":      lambda: _extract_gemini(b64, mime),
-        "OpenRouter":  lambda: _extract_openrouter(b64, mime),
+        "Groq":       lambda: _groq_with_retry(b64, mime),
+        "Gemini":     lambda: _extract_gemini(b64, mime),
+        "OpenRouter": lambda: _extract_openrouter(b64, mime),
     }
     ex = _cf.ThreadPoolExecutor(max_workers=3)
     try:
         futures = {ex.submit(fn): name for name, fn in providers.items()}
-        last_err = None
+        successes = []
+        last_err  = None
+        # Collect all results within 25s window
         for fut in _cf.as_completed(futures, timeout=25):
             try:
                 result = fut.result()
                 logger.info("Vision success via %s", futures[fut])
-                return result
+                successes.append(result)
             except Exception as e:
                 logger.warning("%s failed: %s", futures[fut], e)
                 last_err = e
-        raise last_err or RuntimeError("All vision APIs failed")
+
+        if not successes:
+            raise last_err or RuntimeError("All vision APIs failed")
+
+        merged = _majority_merge(successes)
+        logger.info("Vision merge: %d/%d providers succeeded", len(successes), len(providers))
+        return merged
     finally:
         ex.shutdown(wait=False)
 
@@ -381,8 +447,10 @@ def format_result(data: dict, probs: dict = None, window: int = 0) -> str:
     nums     = data.get("actual_numbers")
     draw_num = data.get("draw_number", "?")
 
+    consensus_n = data.get("_consensus_n", 1)
+    consensus_str = f" · {consensus_n}/3 model" if consensus_n > 1 else ""
     lines = [
-        f"📊 <b>PHÂN TÍCH KỲ #{draw_num}</b>",
+        f"📊 <b>PHÂN TÍCH KỲ #{draw_num}</b>{consensus_str}",
         f"💰 Tổng thu: <b>{_vnd(tong_thu)}</b>",
     ]
 
