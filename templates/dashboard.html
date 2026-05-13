@@ -1808,8 +1808,13 @@
         const multStr = d.mult != null ? (mult >= 1 ? '+' : '') + ((mult - 1) * 100).toFixed(0) + '%' : '';
         const isWinner = d.winner;
         const barW = d.eff_w_pct ? Math.min(d.eff_w_pct * 2, 40) : 0;
+        // Streak display: 0 = nothing, >0 = red streak count
+        const streak = d.streak || 0;
+        const streakHtml = streak > 0
+          ? `<span style="color:var(--red);font-weight:700;font-size:9px">▼${streak}</span>`
+          : '';
         rows += `<tr class="${isWinner ? 'winner' : ''}">
-          <td>${name}</td>
+          <td>${name}${streakHtml}</td>
           <td><span class="vb-badge ${cls}">${sizeLabel[size] || size}</span></td>
           <td class="r">${conf}</td>
           <td class="r">${wpct}<span class="vb-w-bar ${cls}" style="width:${barW}px"></span></td>

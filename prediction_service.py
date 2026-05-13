@@ -209,6 +209,7 @@ _voter_weight_cache: dict = {}
 _voter_weight_ts: int = 0
 _VOTER_WEIGHT_MIN_SAMPLES = 20   # per-voter minimum before applying multiplier
 _VOTER_WEIGHT_REFRESH_EVERY = 15  # draws between refreshes (low while building data)
+_voter_decay_cache: dict = {}    # {voter_name: {'streak': int, 'decay': float}}
 
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
@@ -374,6 +375,40 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
                 mult = max(0.4, wr / baseline)
                 multipliers[name] = round(mult, 3)
 
+        # ── Streak-based decay (rows already ordered DESC = most recent first) ──
+        streak: dict  = {}       # current loss streak per voter
+        streak_done: set = set() # voters whose streak window is closed (hit a win)
+        for vb_raw2, actual_size2 in rows:
+            try:
+                vb2 = json.loads(vb_raw2) if isinstance(vb_raw2, str) else vb_raw2
+                av2 = (vb2 or {}).get('all_votes') or {}
+                for vname, vsize in av2.items():
+                    if vname in streak_done:
+                        continue
+                    if vsize == actual_size2:
+                        streak_done.add(vname)   # win found → streak stops here
+                    else:
+                        streak[vname] = streak.get(vname, 0) + 1
+            except Exception:
+                continue
+
+        def _streak_decay(s: int) -> float:
+            if s <= 0: return 1.00
+            if s <= 2: return 0.90
+            if s <= 4: return 0.80
+            if s <= 6: return 0.65
+            return 0.55
+
+        global _voter_decay_cache
+        _voter_decay_cache = {
+            name: {'streak': s, 'decay': _streak_decay(s)}
+            for name, s in streak.items()
+        }
+        if any(d['streak'] > 0 for d in _voter_decay_cache.values()):
+            logger.info("VoterDecay streaks: %s",
+                        {k: f"{v['streak']}L→{v['decay']:.2f}x"
+                         for k, v in _voter_decay_cache.items() if v['streak'] > 0})
+
         _voter_weight_cache = multipliers
         _voter_weight_ts    = current_draw
         if multipliers:
@@ -383,6 +418,13 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
     except Exception as e:
         logger.warning("VoterWeights load error: %s", e)
         return {}
+
+
+def _get_voter_decay() -> dict:
+    """Returns cached decay factors {voter_name: {'streak': int, 'decay': float}}.
+    Always call _get_voter_multipliers first (it populates the cache).
+    """
+    return _voter_decay_cache
 
 
 # ── system_config reader ─────────────────────────────────────
@@ -679,13 +721,21 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': _prior_lon_conf})
     votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
 
-    # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
+    # Bầu SIZE: confidence × accuracy-multiplier × streak-decay
     _FIXED_VOTERS = {'prior_lon', 'prior_nho'}
-    _mults = voter_multipliers or {}
+    _mults  = voter_multipliers or {}
+    _decay  = _get_voter_decay()   # populated by _get_voter_multipliers call above
+    _eff_mults: dict = {}          # final effective multiplier per voter (for detail logging)
     size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
     for v in votes:
-        mult = 1.0 if v['name'] in _FIXED_VOTERS else _mults.get(v['name'], 1.0)
-        size_weights[v['size']] += v['conf'] * mult
+        if v['name'] in _FIXED_VOTERS:
+            eff = 1.0
+        else:
+            wr_mult    = _mults.get(v['name'], 1.0)
+            decay_mult = _decay.get(v['name'], {}).get('decay', 1.0)
+            eff = wr_mult * decay_mult
+        _eff_mults[v['name']] = eff
+        size_weights[v['size']] += v['conf'] * eff
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
     majority_size = max(size_weights, key=size_weights.get)
 
@@ -693,7 +743,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
 
     # Anomaly guard: single voter >40% of weight = confidence scale bug
     for _v in votes:
-        _vw = _v['conf'] * (1.0 if _v['name'] in _FIXED_VOTERS else _mults.get(_v['name'], 1.0))
+        _vw = _v['conf'] * _eff_mults.get(_v['name'], 1.0)
         if _vw / total_weight > 0.40:
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
                            "(expected <40%% with ≥4 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
@@ -748,17 +798,19 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
 
     vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
 
-    # Build per-voter detail for dashboard display
+    # Build per-voter detail for dashboard display (P46/P47)
     _detail = {}
     for v in votes:
-        _mult = 1.0 if v['name'] in _FIXED_VOTERS else _mults.get(v['name'], 1.0)
-        _eff  = v['conf'] * _mult
+        _eff = v['conf'] * _eff_mults.get(v['name'], 1.0)
+        _dk  = _decay.get(v['name'], {})
         _detail[v['name']] = {
             'size':       v['size'],
             'conf':       round(v['conf'], 3),
-            'mult':       round(_mult, 3),
+            'mult':       round(_eff_mults.get(v['name'], 1.0), 3),
             'eff_w_pct':  round(_eff / total_weight * 100, 1),
             'winner':     v['size'] == majority_size,
+            'streak':     _dk.get('streak', 0),
+            'decay':      round(_dk.get('decay', 1.0), 2),
         }
 
     vote_summary = {
