@@ -772,11 +772,13 @@ def run_prediction_cycle() -> dict:
             win_streak = loss_streak = 0
             for w in streak_seq:
                 if w:
-                    if loss_streak == 0:
-                        win_streak += 1
+                    if loss_streak > 0:
+                        break
+                    win_streak += 1
                 else:
-                    if win_streak == 0:
-                        loss_streak += 1
+                    if win_streak > 0:
+                        break
+                    loss_streak += 1
 
             # Win milestone
             if win_streak in (5, 10, 20, 30, 50):
