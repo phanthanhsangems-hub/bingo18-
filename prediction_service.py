@@ -219,6 +219,13 @@ _adaptive_thresh_ts: int = 0
 _ADAPTIVE_THRESH_WINDOW = 50     # actual draws to look back
 _ADAPTIVE_THRESH_REFRESH = 15    # same cadence as voter weights
 
+# P64: adaptive TUNE_K — track pred_lon_excess across refresh cycles
+_lon_excess_history: list = []   # rolling list of (draw_number, excess) per refresh
+_TUNE_K_BASE   = 0.40
+_TUNE_K_STEP   = 0.15   # per consecutive-excess cycle
+_TUNE_K_MAX    = 1.00
+_EXCESS_THRESH = 0.05   # min excess to count as "persistently over"
+
 # ── Time-of-day SIZE prior cache ─────────────────────────────
 _tod_prior_cache: dict = {}      # {hour: {NHO, HOA, LON}} from full draw_history
 _tod_prior_ts: int = 0
@@ -400,16 +407,28 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
 
         conn.close()
 
-        # P63: Auto-tune nho_share_min using pred_lon_excess feedback loop.
-        # Base from freq (P58), then shift by how much we over/under-predict LON.
-        # Over-predict LON → raise threshold (harder to override NHO→LON).
-        # Under-predict LON → lower threshold (easier to override).
+        # P63 + P64: Auto-tune nho_share_min with adaptive TUNE_K.
+        # K escalates when pred_lon_excess stays positive across refresh cycles.
+        global _lon_excess_history
+        _lon_excess_history.append((current_draw, pred_lon_excess))
+        if len(_lon_excess_history) > 10:
+            _lon_excess_history = _lon_excess_history[-10:]
+
+        # Count consecutive cycles (most recent first) where excess > threshold
+        consecutive = 0
+        for _, ex in reversed(_lon_excess_history[:-1]):   # exclude current
+            if ex > _EXCESS_THRESH:
+                consecutive += 1
+            else:
+                break
+        tune_k = round(min(_TUNE_K_MAX, _TUNE_K_BASE + consecutive * _TUNE_K_STEP), 3)
+
         nho_share_min_base = max(0.28, min(0.42, 0.32 - (nho_f - lon_f) * 0.5))
-        _TUNE_K = 0.40   # 10% LON excess → +0.04 nho_share_min
-        nho_share_min = round(max(0.22, min(0.48, nho_share_min_base + pred_lon_excess * _TUNE_K)), 3)
+        nho_share_min = round(max(0.22, min(0.48, nho_share_min_base + pred_lon_excess * tune_k)), 3)
         logger.info(
-            "P63 AutoTune nho_share_min: base=%.3f excess=%.2f%% → %.3f",
-            nho_share_min_base, pred_lon_excess * 100, nho_share_min,
+            "P63/P64 AutoTune nho_share_min: base=%.3f excess=%.2f%% "
+            "consecutive=%d tune_k=%.2f → %.3f",
+            nho_share_min_base, pred_lon_excess * 100, consecutive, tune_k, nho_share_min,
         )
 
         result = {
@@ -420,6 +439,8 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             'tod_hour':         vn_hour,
             'pred_lon_excess':  round(pred_lon_excess, 3),
             'pred_nho_excess':  round(pred_nho_excess, 3),
+            'tune_k':           tune_k,
+            'consecutive_excess': consecutive,
         }
         _adaptive_thresh_cache = result
         _adaptive_thresh_ts    = current_draw

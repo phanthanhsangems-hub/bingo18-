@@ -1884,9 +1884,14 @@
         const nhoExStr = nhoEx != null
           ? ` <span style="color:${nhoEx < -0.05 ? 'var(--gold)' : 'var(--green)'}">${nhoEx > 0 ? '+' : ''}${(nhoEx * 100).toFixed(0)}%</span>`
           : '';
+        const tuneK = at.tune_k != null ? at.tune_k : null;
+        const consec = at.consecutive_excess != null ? at.consecutive_excess : null;
+        const tuneStr = tuneK != null
+          ? ` <span style="color:${tuneK >= 0.7 ? 'var(--red)' : tuneK >= 0.55 ? 'var(--gold)' : 'var(--text-dim)'}">K=${tuneK}${consec > 0 ? ' ×' + consec : ''}</span>`
+          : '';
         vbAdaptEl.innerHTML =
           `<span>${todStr}hoa_sup <b>${at.hoa_suppress != null ? (at.hoa_suppress * 100).toFixed(0) + '%' : '—'}</b></span>` +
-          `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b></span>` +
+          `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b>${tuneStr}</span>` +
           `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b>${nhoExStr}</span>` +
           `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>`;
       } else if (vbAdaptEl) {
