@@ -349,12 +349,16 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         # HOA suppress threshold: lower when HOA is running above baseline (25%)
         hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
 
-        # NHO share min: lower when NHO outpaces LON recently
-        nho_share_min = round(max(0.35, min(0.55, 0.45 - (nho_f - lon_f) * 0.5)), 3)
+        # P57: NHO share min — reduced floor (0.35→0.25) to stop systematically overriding
+        # NHO→LON when ML votes HOA and NHO barely wins (share 35-41% zone).
+        # With 3 voters, NHO's max share when ML votes HOA ≈ 34-41% — old threshold
+        # of 0.45 was overriding NHO to LON in ~30% of draws systematically.
+        nho_share_min = round(max(0.25, min(0.40, 0.30 - (nho_f - lon_f) * 0.5)), 3)
 
         # Prior confidences scale with blended frequency vs long-run baseline (37.5%)
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
-        prior_lon_conf = round(max(0.28, min(0.55, 0.40 * lon_f / 0.375)), 3)
+        # P57: lower prior_lon base 0.40→0.35 to better balance with prior_nho (0.44)
+        prior_lon_conf = round(max(0.25, min(0.50, 0.35 * lon_f / 0.375)), 3)
 
         # P51: Prediction distribution correction
         # If majority_vote has been predicting LON/NHO at wrong rates vs actual,
@@ -382,21 +386,25 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             prow = cur.fetchone()
             if prow and prow[2] and prow[2] >= 20:
                 p_nho_f, p_lon_f, p_n = float(prow[0] or 0), float(prow[1] or 0), int(prow[2])
-                pred_lon_excess = p_lon_f - lon_f   # >0 = overpredicting LON
-                pred_nho_excess = p_nho_f - nho_f   # <0 = underpredicting NHO
+                # P57: compare vs long-run baseline (not recent actual) so a short LON
+                # spell doesn't neutralize the correction (old bug: pred_lon_excess=0).
+                _LON_BASE = 0.375
+                _NHO_BASE = 0.375
+                pred_lon_excess = p_lon_f - _LON_BASE   # >0 = overpredicting LON vs baseline
+                pred_nho_excess = p_nho_f - _NHO_BASE   # <0 = underpredicting NHO vs baseline
                 _DEAD = 0.05  # dead zone: ignore deviations < 5%
                 _K    = 1.2   # correction strength
                 if pred_lon_excess > _DEAD:
                     lon_corr = max(0.55, 1.0 - (pred_lon_excess - _DEAD) * _K)
-                    prior_lon_conf = round(max(0.22, prior_lon_conf * lon_corr), 3)
+                    prior_lon_conf = round(max(0.20, prior_lon_conf * lon_corr), 3)
                 if pred_nho_excess < -_DEAD:
                     nho_boost = min(1.45, 1.0 + (-pred_nho_excess - _DEAD) * _K)
                     prior_nho_conf = round(min(0.65, prior_nho_conf * nho_boost), 3)
                 logger.info(
-                    "P51 DistCorr (n=%d): pred_LON=%.0f%% actual_LON=%.0f%% excess=%.0f%% → "
-                    "prior_lon=%.3f | pred_NHO=%.0f%% actual_NHO=%.0f%% → prior_nho=%.3f",
-                    p_n, p_lon_f * 100, lon_f * 100, pred_lon_excess * 100, prior_lon_conf,
-                    p_nho_f * 100, nho_f * 100, prior_nho_conf,
+                    "P51 DistCorr (n=%d): pred_LON=%.0f%% baseline=37.5%% excess=%.0f%% → "
+                    "prior_lon=%.3f | pred_NHO=%.0f%% baseline=37.5%% excess=%.0f%% → prior_nho=%.3f",
+                    p_n, p_lon_f * 100, pred_lon_excess * 100, prior_lon_conf,
+                    p_nho_f * 100, pred_nho_excess * 100, prior_nho_conf,
                 )
         except Exception as _pe:
             logger.debug("P51 DistCorr query failed: %s", _pe)
