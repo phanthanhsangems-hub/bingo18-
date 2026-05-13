@@ -987,6 +987,84 @@ def confidence_histogram():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/hoa-trend')
+@limiter.limit("20 per minute")
+def hoa_trend():
+    """P68: Predicted vs actual HOA/NHO/LON% per batch, to monitor HOA correction trend."""
+    try:
+        n     = min(int(request.args.get('n', 500)), 2000)
+        batch = max(10, min(int(request.args.get('batch', 50)), 200))
+        conn  = db.get_connection()
+        cur   = conn.cursor()
+        ph    = db._ph()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT p.draw_number,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(pr.actual_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(pr.actual_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        if not rows:
+            return jsonify({'batches': [], 'n': 0})
+
+        # Reverse to chronological order (oldest first)
+        rows = list(reversed(rows))
+        total = len(rows)
+
+        batches = []
+        for i in range(0, total, batch):
+            chunk = rows[i:i + batch]
+            cnt   = len(chunk)
+            draw_from = chunk[0][0]
+            draw_to   = chunk[-1][0]
+            pred_counts  = {'NHO': 0, 'HOA': 0, 'LON': 0}
+            actual_counts = {'NHO': 0, 'HOA': 0, 'LON': 0}
+            for draw_num, pred_sz, actual_sz in chunk:
+                if pred_sz   in pred_counts:   pred_counts[pred_sz]   += 1
+                if actual_sz in actual_counts: actual_counts[actual_sz] += 1
+            batches.append({
+                'draw_from':       draw_from,
+                'draw_to':         draw_to,
+                'count':           cnt,
+                'pred_nho_pct':    round(pred_counts['NHO']   / cnt * 100, 1),
+                'pred_hoa_pct':    round(pred_counts['HOA']   / cnt * 100, 1),
+                'pred_lon_pct':    round(pred_counts['LON']   / cnt * 100, 1),
+                'actual_nho_pct':  round(actual_counts['NHO'] / cnt * 100, 1),
+                'actual_hoa_pct':  round(actual_counts['HOA'] / cnt * 100, 1),
+                'actual_lon_pct':  round(actual_counts['LON'] / cnt * 100, 1),
+            })
+
+        return jsonify({'batches': batches, 'n': total, 'batch_size': batch})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():
