@@ -909,6 +909,84 @@ def calibration_report():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/confidence-histogram')
+@limiter.limit("20 per minute")
+def confidence_histogram():
+    """P62: Distribution of confidence scores for last N predictions.
+
+    Returns 20 equal-width bins [0, 0.05, 0.10, …, 1.0] with count, win_count, win_rate.
+    Also returns mean, median, std, and mode_bin for anomaly detection.
+    """
+    try:
+        n    = min(int(request.args.get('n', 200)), 2000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.confidence, pr.is_win_size
+                FROM predictions p
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL
+                ORDER BY p.draw_number DESC
+                LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("SELECT 0.5, 1 WHERE 0=1")
+        rows = cur.fetchall()
+        conn.close()
+
+        if not rows:
+            return jsonify({'error': 'no data'}), 404
+
+        confs  = [float(r[0]) for r in rows]
+        wins   = [int(bool(r[1])) if r[1] is not None else None for r in rows]
+        total  = len(confs)
+
+        # 20 bins width 0.05
+        N_BINS = 20
+        bins   = [{'conf_wins': [], 'conf_vals': []} for _ in range(N_BINS)]
+        for c, w in zip(confs, wins):
+            idx = min(int(c * N_BINS), N_BINS - 1)
+            bins[idx]['conf_vals'].append(c)
+            if w is not None:
+                bins[idx]['conf_wins'].append(w)
+
+        histogram = []
+        for i, b in enumerate(bins):
+            cnt  = len(b['conf_vals'])
+            ev   = len(b['conf_wins'])
+            wcnt = sum(b['conf_wins'])
+            histogram.append({
+                'bin_low':   round(i * (1 / N_BINS), 2),
+                'bin_high':  round((i + 1) * (1 / N_BINS), 2),
+                'count':     cnt,
+                'evaluated': ev,
+                'wins':      wcnt,
+                'win_rate':  round(wcnt / ev, 4) if ev else None,
+            })
+
+        # Summary stats
+        sorted_c  = sorted(confs)
+        mean_c    = sum(confs) / total
+        mid       = total // 2
+        median_c  = (sorted_c[mid - 1] + sorted_c[mid]) / 2 if total % 2 == 0 else sorted_c[mid]
+        variance  = sum((c - mean_c) ** 2 for c in confs) / total
+        std_c     = variance ** 0.5
+        mode_bin  = max(range(N_BINS), key=lambda i: len(bins[i]['conf_vals']))
+
+        return jsonify({
+            'n':          total,
+            'mean':       round(mean_c, 4),
+            'median':     round(median_c, 4),
+            'std':        round(std_c, 4),
+            'mode_bin':   histogram[mode_bin]['bin_low'],
+            'histogram':  histogram,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():

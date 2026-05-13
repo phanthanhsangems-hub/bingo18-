@@ -1634,6 +1634,20 @@
       <div id="cal-report-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P62: CONFIDENCE HISTOGRAM -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">CONFIDENCE HISTOGRAM · phân phối conf score</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab active" onclick="loadConfHist(200)">200</button>
+          <button class="sd-tab" onclick="loadConfHist(500)">500</button>
+          <button class="sd-tab" onclick="loadConfHist(1000)">1000</button>
+        </div>
+      </div>
+      <div id="conf-hist-meta" style="display:flex;gap:16px;margin:8px 0 4px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--text-dim);"></div>
+      <div id="conf-hist-body" style="margin-top:6px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2631,6 +2645,54 @@
     body.innerHTML = html;
   }
 
+  // ── P62: Confidence Histogram ──
+  let _chN = 200;
+  async function loadConfHist(n) {
+    if (n != null) { _chN = n; document.querySelectorAll('[onclick^="loadConfHist"]').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/confidence-histogram?n=${_chN}`);
+    const meta = document.getElementById('conf-hist-meta');
+    const body = document.getElementById('conf-hist-body');
+    if (!meta || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    meta.innerHTML = `
+      <span>mean <b>${Math.round(data.mean * 100)}%</b></span>
+      <span>median <b>${Math.round(data.median * 100)}%</b></span>
+      <span>std <b>${Math.round(data.std * 100)}%</b></span>
+      <span>mode bin <b>[${data.mode_bin}–${Math.round((data.mode_bin + 0.05) * 100) / 100})</b></span>
+      <span>n=<b>${data.n}</b></span>`;
+
+    const hist = (data.histogram || []);
+    if (!hist.length) { body.innerHTML = '<span style="color:var(--text-dim)">Không đủ dữ liệu</span>'; return; }
+
+    const maxCount = Math.max(...hist.map(b => b.count), 1);
+
+    // Visual bar chart — horizontal bars grouped by 5 bins for readability
+    let html = '<div style="display:flex;flex-direction:column;gap:3px">';
+    for (const b of hist) {
+      if (b.count === 0) continue;
+      const barW  = Math.round(b.count / maxCount * 100);
+      const wr    = b.win_rate != null ? Math.round(b.win_rate * 100) : null;
+      const wrStr = wr != null ? `${wr}%` : '—';
+      const wrCls = wr == null ? '' : wr >= 40 ? 'var(--green)' : wr >= 33 ? 'var(--gold)' : 'var(--red)';
+      // Highlight if bin is heavily clustered (≥30% of all draws)
+      const clustered = b.count / data.n >= 0.30;
+      html += `<div style="display:flex;align-items:center;gap:6px;${clustered ? 'outline:1px solid var(--gold);border-radius:3px;' : ''}">
+        <span style="font-size:var(--fs-xs);color:var(--text-dim);width:44px;flex-shrink:0">[${b.bin_low}–${b.bin_high})</span>
+        <span class="vs-bar-wrap" style="flex:1;max-width:160px">
+          <span class="vs-bar-fill" style="width:${barW}%;background:${clustered ? 'var(--gold)' : 'var(--accent)'}"></span>
+        </span>
+        <span style="font-size:var(--fs-xs);color:var(--text-dim);width:28px">${b.count}</span>
+        <span style="font-size:var(--fs-xs);color:${wrCls};width:32px">${wrStr}</span>
+        ${clustered ? '<span style="font-size:var(--fs-xs);color:var(--gold)">⚠ cluster</span>' : ''}
+      </div>`;
+    }
+    html += '</div>';
+    html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:6px">
+      Cột = số kỳ trong bin · màu xanh = WR% (cần ≥40%) · vàng = cluster bất thường (≥30% kỳ)</div>`;
+    body.innerHTML = html;
+  }
+
   // ── Voter Stats (per-model accuracy from vote_breakdown) ──
   async function loadVoterStats() {
     const data = await fetchJSON('/api/voter-stats?n=200');
@@ -2769,6 +2831,7 @@
       loadVoterStats(),
       loadCalibration(),
       loadCalibrationReport(),
+      loadConfHist(),
       loadSizeConfusion(),
       loadRollingWinRate(),
     ]);
