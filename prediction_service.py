@@ -575,12 +575,15 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # only ~1.4% above base rate (game is essentially memoryless). Adding it introduced
     # NHO bias with zero predictive value. Transition logic kept in _apply_size_prediction.
 
-    # LON base-rate prior voter: anchors LON at actual freq ~43%. conf = LON base rate.
-    # P40: prior_hoa removed — HOA predictions have only 14-26% win rate (terrible).
+    # P44: two balanced base-rate prior voters.
+    # prior_lon (WR 40.0%, conf=0.40) — anchors LON at actual freq ~37-43%.
+    # prior_nho (conf=0.36) — counterweight; NHO actual freq ~36%, all-time NHO WR 37.8%.
+    # P40: prior_hoa removed — HOA all-time WR 25.2% (below 26% HOA base rate).
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.40})
+    votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': 0.36})
 
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
-    _FIXED_VOTERS = {'prior_lon'}
+    _FIXED_VOTERS = {'prior_lon', 'prior_nho'}
     _mults = voter_multipliers or {}
     size_weights: dict = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
     for v in votes:
@@ -589,32 +592,33 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
     majority_size = max(size_weights, key=size_weights.get)
 
-    # HOA suppression: HOA win rate is ~15% (far below 25% baseline).
-    # P40: threshold raised to 60% — with only 3 ML voters + prior_lon, HOA needs
-    # very strong consensus (all 3 ML models agree) to win.
+    # HOA suppression: HOA all-time WR 25.2% (below 26% base rate).
+    # P44: raised threshold 0.60 → 0.70 — HOA now needs overwhelming consensus
+    # (effectively all ML voters) before we commit to HOA prediction.
     total_weight = sum(size_weights.values()) or 1.0
 
-    # Anomaly guard: single voter >50% of weight = confidence scale bug
+    # Anomaly guard: single voter >40% of weight = confidence scale bug
     for _v in votes:
-        _vw = _v['conf'] * _mults.get(_v['name'], 1.0)
-        if _vw / total_weight > 0.50:
+        _vw = _v['conf'] * (1.0 if _v['name'] in _FIXED_VOTERS else _mults.get(_v['name'], 1.0))
+        if _vw / total_weight > 0.40:
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
-                           "(expected <50%% with ≥3 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
+                           "(expected <40%% with ≥4 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
-    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < 0.60:
-        # Fall back to better of NHO/LON — LON gets tiebreak (historical +10% edge)
+    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < 0.70:
+        # Fall back to better of NHO/LON — pure weight comparison, no tiebreak bias
         majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
         logger.info("HOA suppressed (share=%.1f%%) → fallback to %s",
                     size_weights['HOA'] / total_weight * 100, majority_size)
 
-    # LON preference: LON actual freq=43% > NHO=30%. Prefer LON unless NHO holds
-    # ≥55% of vote weight (P40: lowered from 65% since we now have only 3 ML voters;
-    # NHO wins when all 3 ML models agree on NHO — a meaningful signal).
+    # P44: NHO→LON threshold lowered 0.55 → 0.45.
+    # Data shows NHO all-time WR 37.8% > LON 36.9%. System was over-converting NHO→LON
+    # (predicted LON 50-68% of time vs actual LON 37-42%), causing NHO under-prediction.
+    # Now NHO wins whenever it holds majority vote weight (>45% sufficient with 2 priors).
     elif majority_size == 'NHO':
         nho_share = size_weights['NHO'] / total_weight
-        if size_weights['LON'] > 0 and nho_share < 0.55:
+        if size_weights['LON'] > 0 and nho_share < 0.45:
             majority_size = 'LON'
-            logger.debug("LON preference: NHO_share=%.0f%% < 55%% → LON", nho_share * 100)
+            logger.debug("LON preference: NHO_share=%.0f%% < 45%% → LON", nho_share * 100)
 
     majority_count = size_tally[majority_size]
     majority_votes = [v for v in votes if v['size'] == majority_size]
