@@ -11,7 +11,9 @@ import os
 import traceback
 import threading
 from collections import Counter
+from datetime import datetime
 from typing import List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import config
 from database import DatabaseManager
@@ -217,6 +219,61 @@ _adaptive_thresh_ts: int = 0
 _ADAPTIVE_THRESH_WINDOW = 50     # actual draws to look back
 _ADAPTIVE_THRESH_REFRESH = 15    # same cadence as voter weights
 
+# ── Time-of-day SIZE prior cache ─────────────────────────────
+_tod_prior_cache: dict = {}      # {hour: {NHO, HOA, LON}} from full draw_history
+_tod_prior_ts: int = 0
+_TOD_PRIOR_REFRESH = 5000        # refresh rarely (these are long-run stats, ~daily)
+_TOD_MIN_SAMPLES = 500           # only use hour if enough draws
+
+
+def _get_tod_priors(db, current_draw: int) -> dict:
+    """
+    Returns {hour: {NHO: float, HOA: float, LON: float}} frequency by VN hour.
+    Only hours with >= _TOD_MIN_SAMPLES draws are included.
+    Cached aggressively (long-run stats change very slowly).
+    """
+    global _tod_prior_cache, _tod_prior_ts
+    if _tod_prior_cache and (current_draw - _tod_prior_ts) < _TOD_PRIOR_REFRESH:
+        return _tod_prior_cache
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if config.DATABASE_URL:
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM draw_time AT TIME ZONE 'UTC'
+                                               AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN size_category = 'NHO' THEN 1 ELSE 0 END) AS nho_cnt,
+                    SUM(CASE WHEN size_category = 'HOA' THEN 1 ELSE 0 END) AS hoa_cnt,
+                    SUM(CASE WHEN size_category = 'LON' THEN 1 ELSE 0 END) AS lon_cnt
+                FROM draw_history
+                WHERE draw_time IS NOT NULL
+                GROUP BY vn_hour
+                ORDER BY vn_hour
+            """)
+            rows = cur.fetchall()
+        else:
+            rows = []
+        conn.close()
+
+        result = {}
+        for vn_hour, total, nho_cnt, hoa_cnt, lon_cnt in rows:
+            if total >= _TOD_MIN_SAMPLES:
+                result[int(vn_hour)] = {
+                    'NHO': round(nho_cnt / total, 4),
+                    'HOA': round(hoa_cnt / total, 4),
+                    'LON': round(lon_cnt / total, 4),
+                    'n':   int(total),
+                }
+        _tod_prior_cache = result
+        _tod_prior_ts    = current_draw
+        logger.info("ToD priors loaded for %d hours", len(result))
+        return result
+    except Exception as e:
+        logger.warning("ToD prior load error: %s", e)
+        return {}
+
 
 def _get_adaptive_thresholds(db, current_draw: int) -> dict:
     """
@@ -274,8 +331,20 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         lon_f = freq.get('LON', 0) / total
 
         if total < 20:
-            # not enough data yet
             return defaults
+
+        # P48: blend recent-50 freq with time-of-day freq (70/30)
+        # ToD captures systematic hourly patterns (h11: NHO+2%, h19-21: LON+1.5%)
+        tod = _get_tod_priors(db, current_draw)
+        vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
+        tod_h = tod.get(vn_hour, {})
+        if tod_h:
+            _w = 0.30  # weight for time-of-day component
+            nho_f = (1 - _w) * nho_f + _w * tod_h['NHO']
+            hoa_f = (1 - _w) * hoa_f + _w * tod_h['HOA']
+            lon_f = (1 - _w) * lon_f + _w * tod_h['LON']
+            logger.debug("ToD blend h%02d: NHO=%.1f%% HOA=%.1f%% LON=%.1f%%",
+                         vn_hour, nho_f * 100, hoa_f * 100, lon_f * 100)
 
         # HOA suppress threshold: lower when HOA is running above baseline (25%)
         hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
@@ -283,7 +352,7 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         # NHO share min: lower when NHO outpaces LON recently
         nho_share_min = round(max(0.35, min(0.55, 0.45 - (nho_f - lon_f) * 0.5)), 3)
 
-        # Prior confidences scale with actual frequency vs long-run baseline (37.5%)
+        # Prior confidences scale with blended frequency vs long-run baseline (37.5%)
         prior_nho_conf = round(max(0.25, min(0.50, 0.36 * nho_f / 0.375)), 3)
         prior_lon_conf = round(max(0.28, min(0.55, 0.40 * lon_f / 0.375)), 3)
 
@@ -292,13 +361,14 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             'nho_share_min':  nho_share_min,
             'prior_nho_conf': prior_nho_conf,
             'prior_lon_conf': prior_lon_conf,
+            'tod_hour':       vn_hour,
         }
         _adaptive_thresh_cache = result
         _adaptive_thresh_ts    = current_draw
         logger.info(
-            "AdaptiveThresh (n=%d NHO=%.0f%% HOA=%.0f%% LON=%.0f%%): "
+            "AdaptiveThresh h%02d (n=%d NHO=%.1f%% HOA=%.1f%% LON=%.1f%%): "
             "hoa_sup=%.2f nho_min=%.2f prior_nho=%.3f prior_lon=%.3f",
-            total, nho_f * 100, hoa_f * 100, lon_f * 100,
+            vn_hour, total, nho_f * 100, hoa_f * 100, lon_f * 100,
             hoa_suppress, nho_share_min, prior_nho_conf, prior_lon_conf,
         )
         return result
