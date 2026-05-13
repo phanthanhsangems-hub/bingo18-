@@ -1648,6 +1648,21 @@
       <div id="conf-hist-body" style="margin-top:6px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P67: VOTER COMPARISON CHART -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">VOTER COMPARE · ranked by WR%</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab active" onclick="loadVoterCompare(50)">50</button>
+          <button class="sd-tab" onclick="loadVoterCompare(100)">100</button>
+          <button class="sd-tab" onclick="loadVoterCompare(200)">200</button>
+          <button class="sd-tab" onclick="loadVoterCompare(500)">500</button>
+        </div>
+      </div>
+      <div id="voter-compare-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="voter-compare-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2741,6 +2756,68 @@
     el.innerHTML = html;
   }
 
+  // ── P67: Voter Comparison Chart ──────────────────────────────
+  let _vcN = 50;
+  async function loadVoterCompare(n) {
+    if (n != null) {
+      _vcN = n;
+      document.querySelectorAll('[onclick^="loadVoterCompare"]').forEach(b =>
+        b.classList.toggle('active', parseInt(b.textContent) === n));
+    }
+    const data = await fetchJSON(`/api/voter-stats?n=${_vcN}`);
+    const sub  = document.getElementById('voter-compare-sub');
+    const body = document.getElementById('voter-compare-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const voters = data.voters || [];
+    if (!voters.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+    sub.textContent = `${data.rows_analyzed} kỳ đã đánh giá · baseline 37.5%`;
+
+    const BASELINE = 37.5;
+    let html = `<table class="vs-table" style="width:100%">
+      <thead><tr>
+        <th>#</th><th>Voter</th>
+        <th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th>
+        <th>NHO · HOA · LON phân phối</th>
+      </tr></thead><tbody>`;
+
+    voters.forEach((v, i) => {
+      const wr   = Math.round((v.win_rate || 0) * 100);
+      const edge = Math.round((v.edge || 0) * 100);
+      const edgeStr = (edge >= 0 ? '+' : '') + edge + '%';
+      const cls  = v.edge >= 0.02 ? 'good' : (v.edge >= -0.02 ? '' : 'bad');
+      const flag = v.edge >= 0.02 ? '🟢' : (v.edge >= -0.02 ? '🟡' : '🔴');
+      const sv   = v.size_votes || {};
+      const tot  = (sv.NHO || 0) + (sv.HOA || 0) + (sv.LON || 0) || 1;
+      const np   = Math.round((sv.NHO || 0) / tot * 100);
+      const hp   = Math.round((sv.HOA || 0) / tot * 100);
+      const lp   = Math.round((sv.LON || 0) / tot * 100);
+      // Mini stacked bar (NHO=cyan, HOA=gold, LON=red-ish)
+      html += `<tr>
+        <td style="color:var(--text-dim)">${flag}${i + 1}</td>
+        <td><b>${v.voter}</b></td>
+        <td class="r" style="color:var(--text-dim)">${v.wins}/${v.total}</td>
+        <td class="r"><span class="vs-wr ${cls}">${wr}%</span></td>
+        <td class="r"><span class="vs-wr ${cls}">${edgeStr}</span></td>
+        <td>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">
+            <span style="color:var(--accent)">N${np}%</span>
+            <span style="color:var(--gold)"> H${hp}%</span>
+            <span style="color:#f87171"> L${lp}%</span>
+          </span>
+          <div style="display:flex;height:4px;border-radius:2px;overflow:hidden;margin-top:2px;max-width:120px">
+            <div style="width:${np}%;background:var(--accent)"></div>
+            <div style="width:${hp}%;background:var(--gold)"></div>
+            <div style="width:${lp}%;background:#f87171"></div>
+          </div>
+        </td>
+      </tr>`;
+    });
+    html += '</tbody></table>';
+    body.innerHTML = html;
+  }
+
   // ── Daily Trend (last 7 days) ─────────────────────────────
   async function loadDailyTrend() {
     const data = await fetchJSON('/api/daily-trend?days=7');
@@ -2838,6 +2915,7 @@
       loadCalibration(),
       loadCalibrationReport(),
       loadConfHist(),
+      loadVoterCompare(),
       loadSizeConfusion(),
       loadRollingWinRate(),
     ]);
