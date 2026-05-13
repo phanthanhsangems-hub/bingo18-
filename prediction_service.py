@@ -817,6 +817,11 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
             preds = model.predict(arg, next_draw)
             if preds:
                 nums, conf = preds[0]
+                # P52: exclude Markov when in hot-number fallback (conf≤0.25 = state not found,
+                # LON-biased 43% vs baseline 37.5% — confirmed 90% fallback rate in DB)
+                if name == 'markov' and float(conf) <= 0.25:
+                    logger.debug("Markov abstain: fallback mode (conf=%.2f)", conf)
+                    continue
                 nums = [int(n) for n in nums]
                 if len(nums) == 3:
                     size = SizePredictor._cat(sum(nums))
