@@ -1387,6 +1387,60 @@ def rolling_win_rate():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/confidence-trend')
+@limiter.limit("20 per minute")
+def confidence_trend():
+    """P69: Rolling avg confidence vs actual SIZE win rate per batch."""
+    try:
+        n     = min(int(request.args.get('n', 500)), 2000)
+        batch = max(10, min(int(request.args.get('batch', 50)), 200))
+        conn  = db.get_connection()
+        cur   = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number, p.confidence, pr.is_win_size
+                FROM predictions p
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT p.draw_number, p.confidence, pr.is_win_size
+                FROM predictions p
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = list(reversed(cur.fetchall()))
+        conn.close()
+
+        if not rows:
+            return jsonify({'batches': [], 'n': 0})
+
+        batches = []
+        for i in range(0, len(rows), batch):
+            chunk = rows[i:i + batch]
+            confs = [float(r[1]) for r in chunk if r[1] is not None]
+            evals = [r[2] for r in chunk if r[2] is not None]
+            avg_conf = round(sum(confs) / len(confs), 4) if confs else None
+            avg_wr   = round(sum(1 for v in evals if v) / len(evals), 4) if evals else None
+            batches.append({
+                'draw_from':  chunk[0][0],
+                'draw_to':    chunk[-1][0],
+                'count':      len(chunk),
+                'evaluated':  len(evals),
+                'avg_conf':   avg_conf,
+                'avg_wr':     avg_wr,
+            })
+
+        return jsonify({'batches': batches, 'n': len(rows), 'batch_size': batch})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def _check_size_bias():
     """Gửi Telegram alert nếu HOA predicted > threshold. Gọi từ health check."""
     global _last_bias_alert_ts

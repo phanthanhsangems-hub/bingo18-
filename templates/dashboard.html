@@ -1686,6 +1686,29 @@
       <div id="hoa-trend-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P69: CONFIDENCE TREND -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">CONFIDENCE TREND · avg conf vs WR% theo lô</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab ct-batch active" onclick="loadConfTrend(null,25)">25</button>
+            <button class="sd-tab ct-batch" onclick="loadConfTrend(null,50)">50</button>
+            <button class="sd-tab ct-batch" onclick="loadConfTrend(null,100)">100</button>
+          </div>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">N:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab ct-n active" onclick="loadConfTrend(500)">500</button>
+            <button class="sd-tab ct-n" onclick="loadConfTrend(1000)">1000</button>
+            <button class="sd-tab ct-n" onclick="loadConfTrend(2000)">2000</button>
+          </div>
+        </div>
+      </div>
+      <div id="conf-trend-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="conf-trend-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2917,6 +2940,92 @@
     body.innerHTML = html;
   }
 
+  // ── P69: Confidence Trend ─────────────────────────────────
+  let _ctN = 500, _ctBatch = 25;
+  async function loadConfTrend(n, batch) {
+    if (n     != null) { _ctN     = n;     document.querySelectorAll('.sd-tab.ct-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    if (batch != null) { _ctBatch = batch; document.querySelectorAll('.sd-tab.ct-batch').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === batch)); }
+    const data = await fetchJSON(`/api/confidence-trend?n=${_ctN}&batch=${_ctBatch}`);
+    const sub  = document.getElementById('conf-trend-sub');
+    const body = document.getElementById('conf-trend-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const batches = data.batches || [];
+    if (!batches.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+
+    // Overall averages
+    const confVals = batches.filter(b => b.avg_conf != null).map(b => b.avg_conf);
+    const wrVals   = batches.filter(b => b.avg_wr   != null).map(b => b.avg_wr);
+    const avgConf  = confVals.length ? (confVals.reduce((a,x)=>a+x,0)/confVals.length*100).toFixed(1) : '—';
+    const avgWr    = wrVals.length   ? (wrVals.reduce((a,x)=>a+x,0)/wrVals.length*100).toFixed(1)     : '—';
+    const confNum  = parseFloat(avgConf), wrNum = parseFloat(avgWr);
+    const gap      = (!isNaN(confNum) && !isNaN(wrNum)) ? (confNum - wrNum).toFixed(1) : '—';
+    const gapCol   = isNaN(parseFloat(gap)) ? 'var(--text-dim)' : Math.abs(parseFloat(gap)) < 5 ? 'var(--green)' : parseFloat(gap) > 0 ? 'var(--gold)' : 'var(--red)';
+
+    sub.innerHTML = `${data.n} kỳ · lô ${_ctBatch} · `
+      + `avg conf <b style="color:var(--cyan)">${avgConf}%</b> · `
+      + `avg WR <b style="color:var(--gold)">${avgWr}%</b> · `
+      + `gap <span style="color:${gapCol}">${gap !== '—' ? (parseFloat(gap) > 0 ? '+' : '') + gap + '%' : '—'}</span>`;
+
+    // Vertical grouped bar chart: conf (cyan) + WR (gold) side by side per batch
+    const maxH   = 110;
+    const scale  = maxH / 100; // 100% → maxH px
+    const b375   = Math.round(maxH * 0.375);  // baseline 37.5% px height
+    const b50    = Math.round(maxH * 0.50);   // 50% reference
+
+    let html = `<div style="overflow-x:auto;padding-bottom:4px">
+    <div style="display:flex;align-items:flex-end;gap:2px;min-width:${batches.length * 34}px;height:${maxH + 40}px;position:relative;padding-top:10px">
+      <!-- 37.5% baseline -->
+      <div style="position:absolute;left:0;right:0;bottom:${40 + b375}px;border-top:1px dashed rgba(255,184,0,0.4);z-index:1;pointer-events:none">
+        <span style="position:absolute;right:0;top:-13px;font-size:8px;color:rgba(255,184,0,0.5)">37.5%</span>
+      </div>
+      <!-- 50% reference -->
+      <div style="position:absolute;left:0;right:0;bottom:${40 + b50}px;border-top:1px dashed rgba(0,245,255,0.2);z-index:1;pointer-events:none">
+        <span style="position:absolute;right:0;top:-13px;font-size:8px;color:rgba(0,245,255,0.3)">50%</span>
+      </div>`;
+
+    batches.forEach((b, idx) => {
+      const cH  = b.avg_conf != null ? Math.round(b.avg_conf * maxH) : 0;
+      const wH  = b.avg_wr   != null ? Math.round(b.avg_wr   * maxH) : 0;
+      const cPct = b.avg_conf != null ? (b.avg_conf * 100).toFixed(0) : '—';
+      const wPct = b.avg_wr   != null ? (b.avg_wr   * 100).toFixed(0) : '—';
+      const hasWr = b.avg_wr != null;
+      const showLabel = idx === 0 || idx === batches.length - 1;
+
+      // Calibrated vs overconfident color
+      const confOvercol = b.avg_conf != null && b.avg_wr != null
+        ? (b.avg_conf - b.avg_wr > 0.08 ? 'rgba(255,184,0,0.95)' : 'var(--cyan)')
+        : 'var(--cyan)';
+
+      html += `<div style="display:flex;flex-direction:column;align-items:center;flex:0 0 auto;width:30px"
+          title="Lô ${b.draw_from}–${b.draw_to}\nAvg conf: ${cPct}% | Actual WR: ${wPct}%\n${b.evaluated}/${b.count} đã đánh giá">
+        <div style="display:flex;align-items:flex-end;gap:1px;height:${maxH}px">
+          <!-- conf bar -->
+          <div style="width:12px;height:${cH}px;background:${confOvercol};opacity:0.85;border-radius:2px 2px 0 0;position:relative">
+            ${cH >= 14 ? `<span style="position:absolute;top:2px;left:50%;transform:translateX(-50%);font-size:7px;color:rgba(0,0,0,0.8);font-weight:700">${cPct}</span>` : ''}
+          </div>
+          <!-- WR bar -->
+          <div style="width:12px;height:${hasWr ? wH : 2}px;background:${hasWr ? 'var(--gold)' : 'rgba(255,255,255,0.1)'};opacity:0.8;border-radius:2px 2px 0 0;position:relative">
+            ${hasWr && wH >= 14 ? `<span style="position:absolute;top:2px;left:50%;transform:translateX(-50%);font-size:7px;color:rgba(0,0,0,0.8);font-weight:700">${wPct}</span>` : ''}
+          </div>
+        </div>
+        ${showLabel
+          ? `<span style="font-size:7px;color:var(--text-dim);margin-top:2px;transform:rotate(-45deg);transform-origin:top left;display:block;width:22px;overflow:hidden;white-space:nowrap">${b.draw_from}</span>`
+          : '<div style="height:14px"></div>'}
+      </div>`;
+    });
+
+    html += `</div></div>`;
+    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--cyan);opacity:0.85;vertical-align:middle;margin-right:4px"></span>avg confidence</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);opacity:0.8;vertical-align:middle;margin-right:4px"></span>actual WR%</span>
+      <span style="color:rgba(255,184,0,0.7)"><span style="display:inline-block;width:10px;height:10px;background:rgba(255,184,0,0.95);vertical-align:middle;margin-right:4px"></span>overconfident (gap &gt;8%)</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── Daily Trend (last 7 days) ─────────────────────────────
   async function loadDailyTrend() {
     const data = await fetchJSON('/api/daily-trend?days=7');
@@ -3016,6 +3125,7 @@
       loadConfHist(),
       loadVoterCompare(),
       loadHoaTrend(),
+      loadConfTrend(),
       loadSizeConfusion(),
       loadRollingWinRate(),
     ]);
