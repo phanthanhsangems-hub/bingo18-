@@ -13,7 +13,7 @@ import config
 
 logger = logging.getLogger(__name__)
 
-GROQ_VISION_MODEL = "llama-3.2-11b-vision-preview"
+GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
 GROQ_VISION_URL   = "https://api.groq.com/openai/v1/chat/completions"
 
 OPENROUTER_URL   = "https://openrouter.ai/api/v1/chat/completions"
@@ -26,16 +26,25 @@ GEMINI_URL   = (
 )
 
 EXTRACTION_PROMPT = """\
-You are a JSON extractor. Output ONLY a valid JSON object — no text, no explanation, no markdown.
+You are a JSON extractor for Vietnamese Bingo18 lottery betting slips. Output ONLY valid JSON — no text, no markdown.
 Start your response with { and end with }.
 
-Extract all betting amounts from this Bingo18 lottery slip image:
-{"draw_number":null,"nho_bet":0,"hoa_bet":0,"lon_bet":0,"tong_3":0,"tong_4":0,"tong_5":0,"tong_6":0,"tong_7":0,"tong_8":0,"tong_9":0,"tong_10":0,"tong_11":0,"tong_12":0,"tong_13":0,"tong_14":0,"tong_15":0,"tong_16":0,"tong_17":0,"tong_18":0,"bo_ba_111":0,"bo_ba_222":0,"bo_ba_333":0,"bo_ba_444":0,"bo_ba_555":0,"bo_ba_666":0,"bo_2_11":0,"bo_2_22":0,"bo_2_33":0,"bo_2_44":0,"bo_2_55":0,"bo_2_66":0,"bo_ba_bat_ki":0,"result_n1":null,"result_n2":null,"result_n3":null}
+Vietnamese labels on the slip and their JSON field names:
+- "KỲ" or "KỲ SỐ" = draw_number (integer)
+- "NHỎ" or "NHO" (sum 3-9) = nho_bet
+- "HÒA" or "HOA" (sum 10-11) = hoa_bet
+- "LỚN" or "LON" (sum 12-18) = lon_bet
+- "TỔNG 3" through "TỔNG 18" = tong_3 through tong_18
+- "BỘ 3" + number "1-1-1" through "6-6-6" = bo_ba_111 through bo_ba_666
+- "ĐÔI" + number or "BỘ ĐÔI" = bo_2_11 through bo_2_66
+- "BỘ 3 BẤT KỲ" or "3 BẤT KỲ" = bo_ba_bat_ki
+- 3 drawn result numbers (each 1-6) if shown = result_n1, result_n2, result_n3
 
-Replace each 0/null with the actual value from the image. Rules:
-- draw_number: the kỳ/draw number (integer) or null
-- *_bet fields: VND amounts (10k=10000, 50k=50000, 1tr=1000000), 0 if not shown
-- result_n1/n2/n3: the 3 drawn numbers (1-6 each) if visible, else null
+Amount formats: 10k=10000, 50k=50000, 100k=100000, 1tr=1000000, 1.5tr=1500000
+All amounts must be multiples of 1000.
+
+Output this exact JSON structure with actual values (replace 0/null):
+{"draw_number":null,"nho_bet":0,"hoa_bet":0,"lon_bet":0,"tong_3":0,"tong_4":0,"tong_5":0,"tong_6":0,"tong_7":0,"tong_8":0,"tong_9":0,"tong_10":0,"tong_11":0,"tong_12":0,"tong_13":0,"tong_14":0,"tong_15":0,"tong_16":0,"tong_17":0,"tong_18":0,"bo_ba_111":0,"bo_ba_222":0,"bo_ba_333":0,"bo_ba_444":0,"bo_ba_555":0,"bo_ba_666":0,"bo_2_11":0,"bo_2_22":0,"bo_2_33":0,"bo_2_44":0,"bo_2_55":0,"bo_2_66":0,"bo_ba_bat_ki":0,"result_n1":null,"result_n2":null,"result_n3":null}
 """
 
 # ── Tỷ lệ trả thưởng chính thức Vietlott (per 10k ticket) ───────────────────
@@ -79,8 +88,8 @@ COMBINATIONS = {
 }
 
 
-def _compress_image(image_bytes: bytes, max_px: int = 256) -> tuple[bytes, str]:
-    """Nén ảnh về max_px cạnh dài, trả (bytes, mime_type)."""
+def _compress_image(image_bytes: bytes, max_px: int = 768) -> tuple[bytes, str]:
+    """Resize image so longest edge ≤ max_px — preserves OCR legibility."""
     try:
         from PIL import Image
         import io
@@ -287,6 +296,18 @@ def _normalize(data: dict) -> dict:
         out["actual_result"]  = int(v) if v not in (None, "", "null") else None
         out["actual_numbers"] = None
 
+    # Validation warnings
+    warnings = []
+    for k in bet_keys:
+        v = out.get(k, 0)
+        if v and v % 1000 != 0:
+            warnings.append(f"{k}={v} not multiple of 1000")
+    dn = out.get("draw_number")
+    if dn and not (10000 <= dn <= 9999999):
+        warnings.append(f"draw_number={dn} looks wrong")
+    if warnings:
+        out["_warnings"] = warnings
+
     return out
 
 
@@ -364,6 +385,11 @@ def format_result(data: dict, probs: dict = None, window: int = 0) -> str:
         f"📊 <b>PHÂN TÍCH KỲ #{draw_num}</b>",
         f"💰 Tổng thu: <b>{_vnd(tong_thu)}</b>",
     ]
+
+    # P55: show OCR warnings if any suspicious values
+    warns = data.get("_warnings")
+    if warns:
+        lines.append(f"⚠️ <i>OCR cần kiểm tra: {'; '.join(warns[:3])}</i>")
 
     # ── Bảng cược (chỉ dòng có tiền đặt) ─────────────────────
     def _win_mark(label: str) -> str:
@@ -559,5 +585,32 @@ def format_result(data: dict, probs: dict = None, window: int = 0) -> str:
         top3 = candidates[:3]
         suggest_parts = [f"<b>{name}</b> (EV:{ev*100:+.1f}%)" for name, ev in top3]
         lines.append(f"💡 <b>GỢI Ý:</b> {' › '.join(suggest_parts)}")
+
+    # P55: bet concentration summary
+    if tong_thu > 0:
+        lines.append("━━━━━━━━━━━━━━━━")
+        size_total = (data.get("nho_bet", 0) + data.get("hoa_bet", 0) + data.get("lon_bet", 0))
+        tong_total = sum(data.get(f"tong_{t}", 0) for t in range(3, 19))
+        bo_total   = (sum(data.get(BO_BA_MAP[n], 0) for n in range(1, 7)) +
+                      sum(data.get(BO_HAI_MAP[n], 0) for n in range(1, 7)) +
+                      data.get("bo_ba_bat_ki", 0))
+        parts = []
+        if size_total: parts.append(f"Size {size_total/tong_thu:.0%}")
+        if tong_total: parts.append(f"Tổng {tong_total/tong_thu:.0%}")
+        if bo_total:   parts.append(f"Bộ {bo_total/tong_thu:.0%}")
+        if parts:
+            lines.append(f"🎯 <b>Phân bổ:</b> {' · '.join(parts)}")
+        # Largest single bet
+        all_bets = [(k, data.get(k, 0)) for k in
+                    ["nho_bet","hoa_bet","lon_bet"] +
+                    [f"tong_{t}" for t in range(3,19)] +
+                    [BO_BA_MAP[n] for n in range(1,7)] +
+                    [BO_HAI_MAP[n] for n in range(1,7)] +
+                    ["bo_ba_bat_ki"]]
+        top_bet = max(all_bets, key=lambda x: x[1])
+        if top_bet[1] > 0:
+            conc = top_bet[1] / tong_thu
+            conc_warn = " ⚠️ quá tập trung" if conc >= 0.80 else ""
+            lines.append(f"📌 Cược lớn nhất: <b>{top_bet[0]}</b> = {_vnd(top_bet[1])} ({conc:.0%}){conc_warn}")
 
     return "\n".join(lines)
