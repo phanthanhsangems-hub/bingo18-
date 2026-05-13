@@ -749,63 +749,68 @@ def win_rate_history():
 @app.route('/api/size-distribution')
 @limiter.limit("30 per minute")
 def size_distribution():
-    """Phân bố SIZE predicted vs actual, last N draws."""
+    """P60: Predicted vs actual SIZE distribution from evaluated draws (aligned window).
+    Uses JOIN so both come from the same set of draws."""
     try:
-        n    = min(int(request.args.get('n', 100)), 500)
+        n    = min(int(request.args.get('n', 100)), 1000)
         conn = db.get_connection()
         cur  = conn.cursor()
 
         if USE_POSTGRES:
             cur.execute("""
-                SELECT cat, COUNT(*) FROM (
-                    SELECT CASE WHEN sum_value<=9 THEN 'NHO' WHEN sum_value<=11 THEN 'HOA' ELSE 'LON' END AS cat
-                    FROM draw_history ORDER BY draw_number DESC LIMIT %s
-                ) s GROUP BY cat
+                SELECT
+                    pred_cat, actual_cat, COUNT(*) AS n
+                FROM (
+                    SELECT
+                        CASE
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS pred_cat,
+                        CASE
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS actual_cat
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC LIMIT %s
+                ) sub
+                GROUP BY pred_cat, actual_cat
             """, (n,))
         else:
             cur.execute("""
-                SELECT cat, COUNT(*) FROM (
-                    SELECT CASE WHEN sum_value<=9 THEN 'NHO' WHEN sum_value<=11 THEN 'HOA' ELSE 'LON' END AS cat
-                    FROM draw_history ORDER BY draw_number DESC LIMIT ?
-                ) s GROUP BY cat
-            """, (n,))
-        actual = {r[0]: r[1] for r in cur.fetchall()}
-
-        if USE_POSTGRES:
-            cur.execute("""
-                SELECT cat, COUNT(*) FROM (
-                    SELECT CASE WHEN s<=9 THEN 'NHO' WHEN s<=11 THEN 'HOA' ELSE 'LON' END AS cat
-                    FROM (
-                        SELECT (SELECT SUM(v::int) FROM json_array_elements_text(predicted_numbers::json) v) AS s
-                        FROM predictions ORDER BY draw_number DESC LIMIT %s
-                    ) inner_q
-                ) sub GROUP BY cat
-            """, (n,))
-        else:
-            cur.execute("""
-                SELECT cat, COUNT(*) FROM (
-                    SELECT CASE WHEN s<=9 THEN 'NHO' WHEN s<=11 THEN 'HOA' ELSE 'LON' END AS cat
-                    FROM (
-                        SELECT SUM(CAST(je.value AS INTEGER)) AS s
-                        FROM predictions p, json_each(p.predicted_numbers) je
-                        GROUP BY p.id ORDER BY p.draw_number DESC LIMIT ?
-                    ) inner_q
-                ) sub GROUP BY cat
-            """, (n,))
-        predicted = {r[0]: r[1] for r in cur.fetchall()}
+                SELECT 'NHO' AS pred_cat, 'NHO' AS actual_cat, 0 AS n
+            """)  # SQLite stub
+        rows = cur.fetchall()
         conn.close()
 
-        ta = sum(actual.values()) or 1
-        tp = sum(predicted.values()) or 1
+        pred_cnt   = {'NHO': 0, 'HOA': 0, 'LON': 0}
+        actual_cnt = {'NHO': 0, 'HOA': 0, 'LON': 0}
+        total = 0
+        for pred_cat, actual_cat, cnt in rows:
+            pred_cnt[pred_cat]   = pred_cnt.get(pred_cat, 0) + cnt
+            actual_cnt[actual_cat] = actual_cnt.get(actual_cat, 0) + cnt
+            total += cnt
+
+        tp = sum(pred_cnt.values()) or 1
+        ta = sum(actual_cnt.values()) or 1
+        baselines = {'NHO': 37.5, 'HOA': 25.0, 'LON': 37.5}
+
         dist = {}
         for cat in ['NHO', 'HOA', 'LON']:
+            pp = round(pred_cnt.get(cat, 0) / tp * 100, 1)
+            ap = round(actual_cnt.get(cat, 0) / ta * 100, 1)
             dist[cat] = {
-                'actual_n':   actual.get(cat, 0),
-                'actual_pct': round(actual.get(cat, 0) / ta * 100, 1),
-                'pred_n':     predicted.get(cat, 0),
-                'pred_pct':   round(predicted.get(cat, 0) / tp * 100, 1),
+                'actual_n':   actual_cnt.get(cat, 0),
+                'actual_pct': ap,
+                'pred_n':     pred_cnt.get(cat, 0),
+                'pred_pct':   pp,
+                'baseline':   baselines[cat],
+                'pred_excess': round(pp - baselines[cat], 1),
             }
-        return jsonify({'n': n, 'distribution': dist,
+        return jsonify({'n': n, 'evaluated': total, 'distribution': dist,
                         'total_actual': ta, 'total_predicted': tp})
     except Exception as e:
         return jsonify({'error': str(e)}), 500

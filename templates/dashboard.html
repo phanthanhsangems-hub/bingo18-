@@ -2376,7 +2376,8 @@
     const data = await fetchJSON(`/api/size-distribution?n=${_sdActiveN}`);
     if (!data || data.error) return;
     const dist = data.distribution || {};
-    updateElem('sd-sub', `${_sdActiveN} kỳ gần nhất`);
+    const evaluated = data.evaluated || _sdActiveN;
+    updateElem('sd-sub', `${evaluated} kỳ đã đánh giá (n=${_sdActiveN})`);
 
     const defs = [
       { id: 'sd-nho', cat: 'NHO', cls: 'nho', label: 'NHỎ' },
@@ -2385,19 +2386,33 @@
     ];
     defs.forEach(({ id, cat, cls, label }) => {
       const d = dist[cat] || {};
-      const ap = d.actual_pct || 0;
-      const pp = d.pred_pct   || 0;
+      const ap   = d.actual_pct || 0;
+      const pp   = d.pred_pct   || 0;
+      const base = d.baseline   || 0;
+      const exc  = d.pred_excess != null ? d.pred_excess : (pp - base);
+      const excStr = exc > 0
+        ? `<span style="color:var(--red);font-size:9px;font-weight:700"> +${exc.toFixed(1)}%</span>`
+        : exc < -2
+          ? `<span style="color:var(--cyan);font-size:9px"> ${exc.toFixed(1)}%</span>`
+          : '';
+      // Baseline marker position as % of 100% bar track
+      const basePos = base;
       const el = document.getElementById(id);
       if (!el) return;
       el.innerHTML = `
         <div class="sd-cat ${cls}">${label}</div>
         <div class="sd-bar-wrap">
           <div class="sd-bar-label">Thực tế</div>
-          <div class="sd-bar-track"><div class="sd-bar-fill actual" style="width:${ap}%"></div></div>
+          <div class="sd-bar-track">
+            <div class="sd-bar-fill actual" style="width:${ap}%"></div>
+          </div>
         </div>
         <div class="sd-bar-wrap">
-          <div class="sd-bar-label">Dự đoán</div>
-          <div class="sd-bar-track"><div class="sd-bar-fill pred" style="width:${pp}%"></div></div>
+          <div class="sd-bar-label">Dự đoán${excStr}</div>
+          <div class="sd-bar-track" style="position:relative">
+            <div class="sd-bar-fill pred" style="width:${pp}%"></div>
+            <div style="position:absolute;top:0;bottom:0;left:${basePos}%;width:1px;background:rgba(255,255,255,0.35)" title="Baseline ${base}%"></div>
+          </div>
         </div>
         <div class="sd-pct-actual">${ap}%</div>
         <div class="sd-pct-pred">${pp}%</div>
