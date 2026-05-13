@@ -2472,6 +2472,10 @@ def _tg_main_keyboard():
                 {"text": "🗳️ Voters", "callback_data": "/voters"},
                 {"text": "🚫 Abstain", "callback_data": "/abstain"},
             ],
+            [
+                {"text": "📊 Compare 100", "callback_data": "/compare 100"},
+                {"text": "📊 Compare 200", "callback_data": "/compare 200"},
+            ],
         ]
     }
 
@@ -2902,6 +2906,88 @@ def _tg_cmd_voters(conn, reply):
     reply("\n".join(lines))
 
 
+# ── Telegram /compare ─────────────────────────────────────────
+def _tg_cmd_compare(conn, reply, n: int = 100):
+    """P66: Ranked voter win-rate table for last N evaluated draws.
+    /compare 100  → bảng so sánh WR từng voter trong 100 kỳ gần nhất."""
+    import json as _json
+    n = max(20, min(n, 500))
+    cur = conn.cursor()
+
+    if not config.DATABASE_URL:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    cur.execute("""
+        SELECT p.vote_breakdown,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS actual_size
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    rows = cur.fetchall()
+
+    if not rows:
+        reply("⚠️ Chưa đủ dữ liệu vote_breakdown.")
+        return
+
+    from collections import defaultdict
+    acc = defaultdict(lambda: {'n': 0, 'win': 0, 'nho': 0, 'hoa': 0, 'lon': 0})
+
+    for vb_raw, actual_size in rows:
+        try:
+            vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            all_votes = (vb or {}).get('all_votes') or {}
+            for vname, vsize in all_votes.items():
+                a = acc[vname]
+                a['n']   += 1
+                a['win'] += (1 if vsize == actual_size else 0)
+                a[vsize.lower()] += 1
+        except Exception:
+            continue
+
+    if not acc:
+        reply("⚠️ Không tìm thấy vote nào.")
+        return
+
+    baseline = 0.375
+    voters_sorted = sorted(acc.items(),
+                           key=lambda x: x[1]['win'] / max(x[1]['n'], 1), reverse=True)
+
+    # Header
+    lines = [
+        f"📊 <b>COMPARE VOTER WR</b> (n={len(rows)} kỳ)",
+        "━━━━━━━━━━━━━━━━━━",
+        "<code>Rank  Voter         W/L    WR%    Edge</code>",
+    ]
+
+    for rank, (name, a) in enumerate(voters_sorted, 1):
+        vn = a['n']
+        wr = a['win'] / vn if vn else 0
+        edge = wr - baseline
+        edge_str = f"{edge:+.1%}"
+        flag = "🟢" if edge > 0.02 else ("🟡" if edge > -0.02 else "🔴")
+        nho_p = round(a['nho'] / vn * 100) if vn else 0
+        hoa_p = round(a['hoa'] / vn * 100) if vn else 0
+        lon_p = round(a['lon'] / vn * 100) if vn else 0
+        lines.append(
+            f"{flag} <b>#{rank} {name}</b>\n"
+            f"   {a['win']}/{vn} · <b>{wr:.1%}</b> · edge {edge_str}\n"
+            f"   <code>N{nho_p}% H{hoa_p}% L{lon_p}%</code>"
+        )
+
+    lines += [
+        "━━━━━━━━━━━━━━━━━━",
+        f"Baseline SIZE = 37.5% · 🟢>+2% 🟡±2% 🔴<-2%",
+    ]
+    reply("\n".join(lines))
+
+
 # ── Telegram AI Chat ──────────────────────────────────────────
 def _tg_ai_chat(conn, user_message: str, reply):
     """Gọi LLM với context DB, trả lời tiếng Việt qua Telegram."""
@@ -3093,6 +3179,7 @@ def telegram_webhook():
                 "/history  — 10 kỳ gần nhất\n"
                 "/voters   — Voter stats + streak + threshold\n"
                 "/abstain  — Markov abstain rate + SIZE distribution\n"
+                "/compare [N] — Ranked voter WR bảng (mặc định 100 kỳ)\n"
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
@@ -3100,7 +3187,7 @@ def telegram_webhook():
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -3120,6 +3207,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
                     _tg_cmd_history(conn2, reply, n)
+                elif cmd == "/compare":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 100
+                    _tg_cmd_compare(conn2, reply, n)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
