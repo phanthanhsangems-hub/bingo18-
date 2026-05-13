@@ -1620,6 +1620,20 @@
       </div>
     </section>
 
+    <!-- P61: CALIBRATION REPORT -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">CALIBRATION REPORT · Brier / ECE</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab active" onclick="loadCalibrationReport(200)">200</button>
+          <button class="sd-tab" onclick="loadCalibrationReport(500)">500</button>
+          <button class="sd-tab" onclick="loadCalibrationReport(1000)">1000</button>
+        </div>
+      </div>
+      <div id="cal-report-meta" style="display:flex;gap:18px;margin:10px 0 6px;flex-wrap:wrap;"></div>
+      <div id="cal-report-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2548,6 +2562,75 @@
     el.innerHTML = html;
   }
 
+  // ── P61: Calibration Report (Brier / ECE / reliability diagram) ──
+  let _calRN = 200;
+  async function loadCalibrationReport(n) {
+    if (n != null) { _calRN = n; document.querySelectorAll('[onclick^="loadCalibrationReport"]').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/calibration-report?n=${_calRN}`);
+    const meta = document.getElementById('cal-report-meta');
+    const body = document.getElementById('cal-report-body');
+    if (!meta || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const brier = data.brier_score;
+    const ece   = data.ece;
+    const skill = data.brier_skill;
+    const wr    = Math.round((data.overall_wr || 0) * 100);
+    const bColor = brier < 0.22 ? 'var(--green)' : brier < 0.25 ? 'var(--gold)' : 'var(--red)';
+    const eColor = ece   < 0.05 ? 'var(--green)' : ece   < 0.10 ? 'var(--gold)' : 'var(--red)';
+    const sColor = skill > 0    ? 'var(--green)' : 'var(--red)';
+    meta.innerHTML = `
+      <div style="text-align:center"><div style="font-size:var(--fs-xs);color:var(--text-dim)">Brier Score</div>
+        <div style="font-size:1.1rem;font-weight:700;color:${bColor}">${brier}</div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">(thấp hơn = tốt hơn)</div></div>
+      <div style="text-align:center"><div style="font-size:var(--fs-xs);color:var(--text-dim)">ECE</div>
+        <div style="font-size:1.1rem;font-weight:700;color:${eColor}">${ece}</div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">(< 0.05 = tốt)</div></div>
+      <div style="text-align:center"><div style="font-size:var(--fs-xs);color:var(--text-dim)">Brier Skill</div>
+        <div style="font-size:1.1rem;font-weight:700;color:${sColor}">${skill > 0 ? '+' : ''}${skill}</div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">(>0 = tốt hơn random)</div></div>
+      <div style="text-align:center"><div style="font-size:var(--fs-xs);color:var(--text-dim)">Win Rate</div>
+        <div style="font-size:1.1rem;font-weight:700">${wr}%</div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">n=${data.n}</div></div>`;
+
+    // Reliability diagram: bar chart of bins
+    const bins = (data.reliability || []).filter(b => b.count > 0);
+    if (!bins.length) { body.innerHTML = '<span style="color:var(--text-dim)">Không đủ dữ liệu</span>'; return; }
+    let html = `<div style="overflow-x:auto"><table class="vs-table" style="min-width:360px">
+      <thead><tr>
+        <th>Bin conf</th><th class="r">Mean conf</th><th class="r">Actual WR</th>
+        <th class="r">Gap</th><th class="r">N</th><th>Calibration</th>
+      </tr></thead><tbody>`;
+    for (const b of bins) {
+      const mc  = Math.round((b.mean_conf || 0) * 100);
+      const wr2 = Math.round((b.actual_wr  || 0) * 100);
+      const gap = Math.round((b.gap        || 0) * 100);
+      const gapColor = b.gap < 0.05 ? 'var(--green)' : b.gap < 0.10 ? 'var(--gold)' : 'var(--red)';
+      const overUnder = (b.mean_conf || 0) > (b.actual_wr || 0) ? '↑ over' : '↓ under';
+      // Mini bar: actual vs conf
+      const wrW  = Math.min(wr2, 100);
+      const mcW  = Math.min(mc, 100);
+      html += `<tr>
+        <td style="color:var(--text-dim)">[${b.bin_low}–${b.bin_high})</td>
+        <td class="r">${mc}%</td>
+        <td class="r">${wr2}%</td>
+        <td class="r"><span style="color:${gapColor};font-weight:600">${gap}%</span></td>
+        <td class="r" style="color:var(--text-dim)">${b.count}</td>
+        <td style="position:relative;min-width:90px">
+          <span class="vs-bar-wrap" style="position:relative;display:inline-block;width:80px;vertical-align:middle">
+            <span class="vs-bar-fill" style="width:${wrW}%;background:var(--green);opacity:0.7"></span>
+            <span style="position:absolute;left:${mcW}%;top:0;bottom:0;width:2px;background:var(--gold)"></span>
+          </span>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim);margin-left:4px">${overUnder}</span>
+        </td>
+      </tr>`;
+    }
+    html += '</tbody></table></div>';
+    html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:6px">
+      Xanh = actual WR · Vàng = mean conf · Gap = |conf - WR| · Brier < 0.25 = tốt</div>`;
+    body.innerHTML = html;
+  }
+
   // ── Voter Stats (per-model accuracy from vote_breakdown) ──
   async function loadVoterStats() {
     const data = await fetchJSON('/api/voter-stats?n=200');
@@ -2685,6 +2768,7 @@
       loadDailyTrend(),
       loadVoterStats(),
       loadCalibration(),
+      loadCalibrationReport(),
       loadSizeConfusion(),
       loadRollingWinRate(),
     ]);

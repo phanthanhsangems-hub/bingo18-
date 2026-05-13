@@ -816,6 +816,99 @@ def size_distribution():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/calibration-report')
+@limiter.limit("20 per minute")
+def calibration_report():
+    """P61: Brier score + ECE + reliability diagram data from evaluated draws.
+
+    Pulls confidence + is_win_size from predictions JOIN prediction_results,
+    bins confidence into 10 buckets, computes per-bin mean_conf / actual_wr / count.
+    Brier score = mean((conf - is_win)^2).  ECE = weighted mean |mean_conf - actual_wr|.
+    """
+    try:
+        n    = min(int(request.args.get('n', 500)), 2000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.confidence, pr.is_win_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL
+                  AND pr.is_win_size IS NOT NULL
+                ORDER BY p.draw_number DESC
+                LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("SELECT 0.5 AS confidence, 1 AS is_win_size WHERE 0=1")
+        rows = cur.fetchall()
+        conn.close()
+
+        if not rows:
+            return jsonify({'error': 'no data'}), 404
+
+        confs  = [float(r[0]) for r in rows]
+        wins   = [int(bool(r[1]))  for r in rows]
+        total  = len(confs)
+
+        # Brier score
+        brier = round(sum((c - w) ** 2 for c, w in zip(confs, wins)) / total, 5)
+
+        # 10 equal-width bins [0.0, 0.1) … [0.9, 1.0]
+        bins = [[] for _ in range(10)]
+        for c, w in zip(confs, wins):
+            idx = min(int(c * 10), 9)
+            bins[idx].append((c, w))
+
+        reliability = []
+        ece_num = 0.0
+        for i, bucket in enumerate(bins):
+            if not bucket:
+                reliability.append({
+                    'bin_low': round(i * 0.1, 1),
+                    'bin_high': round((i + 1) * 0.1, 1),
+                    'mean_conf': None,
+                    'actual_wr': None,
+                    'count': 0,
+                    'gap': None,
+                })
+                continue
+            bc   = [x[0] for x in bucket]
+            bw   = [x[1] for x in bucket]
+            mc   = sum(bc) / len(bc)
+            wr   = sum(bw) / len(bw)
+            gap  = abs(mc - wr)
+            ece_num += gap * len(bucket)
+            reliability.append({
+                'bin_low':   round(i * 0.1, 1),
+                'bin_high':  round((i + 1) * 0.1, 1),
+                'mean_conf': round(mc, 4),
+                'actual_wr': round(wr, 4),
+                'count':     len(bucket),
+                'gap':       round(gap, 4),
+            })
+
+        ece = round(ece_num / total, 5)
+        overall_wr = round(sum(wins) / total, 4)
+
+        # Skill score: fraction of Brier improvement vs reference (always predict baseline)
+        baseline_brier = round(overall_wr * (1 - overall_wr), 5)
+        brier_skill = round(1 - brier / baseline_brier, 4) if baseline_brier else 0
+
+        return jsonify({
+            'n':            total,
+            'brier_score':  brier,
+            'ece':          ece,
+            'brier_skill':  brier_skill,
+            'overall_wr':   overall_wr,
+            'baseline_brier': baseline_brier,
+            'reliability':  reliability,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():
