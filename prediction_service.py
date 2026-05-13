@@ -349,11 +349,11 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         # HOA suppress threshold: lower when HOA is running above baseline (25%)
         hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
 
-        # P57: NHO share min — reduced floor (0.35→0.25) to stop systematically overriding
-        # NHO→LON when ML votes HOA and NHO barely wins (share 35-41% zone).
-        # With 3 voters, NHO's max share when ML votes HOA ≈ 34-41% — old threshold
-        # of 0.45 was overriding NHO to LON in ~30% of draws systematically.
-        nho_share_min = round(max(0.25, min(0.40, 0.30 - (nho_f - lon_f) * 0.5)), 3)
+        # P58: NHO share min — moderate floor (0.30 base, 0.28 floor).
+        # Old P57 floor of 0.25 was too low; P58 explicitly handles ml=HOA→LON redirect
+        # so nho_share_min no longer needs to compensate for that case.
+        # Moderate value: NHO must hold >28-35% of weight to win vs LON.
+        nho_share_min = round(max(0.28, min(0.42, 0.32 - (nho_f - lon_f) * 0.5)), 3)
 
         # Prior confidences scale with blended frequency vs long-run baseline (37.5%)
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
@@ -835,7 +835,15 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                 nums = [int(n) for n in nums]
                 if len(nums) == 3:
                     size = SizePredictor._cat(sum(nums))
-                    votes.append({'name': name, 'nums': nums, 'size': size, 'conf': float(conf)})
+                    _conf = float(conf)
+                    # P58: ML votes HOA → redirect to LON with 0.75× conf
+                    # Data: when ml=HOA, actual LON=42% vs actual NHO=29% (300-draw backtest)
+                    # ML underestimates borderline sums (10-11) — HOA vote is a weak LON signal
+                    if name == 'ml' and size == 'HOA':
+                        size  = 'LON'
+                        _conf = _conf * 0.75
+                        logger.debug("ML HOA→LON redirect (conf %.2f→%.2f)", float(conf), _conf)
+                    votes.append({'name': name, 'nums': nums, 'size': size, 'conf': _conf})
         except Exception as e:
             logger.debug("MajorityVote skip %s: %s", name, e)
 
