@@ -2626,7 +2626,9 @@ def _tg_cmd_voters(conn, reply):
                       f"  hoa_sup {at.get('hoa_suppress', 0.70):.0%} · "
                       f"nho_min {at.get('nho_share_min', 0.45):.0%}",
                       f"  prior_nho {at.get('prior_nho_conf', 0.44):.1%} · "
-                      f"prior_lon {at.get('prior_lon_conf', 0.40):.1%}"]
+                      f"prior_lon {at.get('prior_lon_conf', 0.40):.1%}",
+                      f"  LON excess {at.get('pred_lon_excess', 0)*100:+.0f}% · "
+                      f"NHO excess {at.get('pred_nho_excess', 0)*100:+.0f}%"]
     except Exception:
         pass
 

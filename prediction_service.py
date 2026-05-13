@@ -356,12 +356,59 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
         prior_lon_conf = round(max(0.28, min(0.55, 0.40 * lon_f / 0.375)), 3)
 
+        # P51: Prediction distribution correction
+        # If majority_vote has been predicting LON/NHO at wrong rates vs actual,
+        # apply a damping correction to the corresponding prior voter.
+        # Only applies when sufficient recent prediction data exists.
+        pred_lon_excess = 0.0
+        pred_nho_excess = 0.0
+        try:
+            cur.execute(f"""
+                SELECT
+                    SUM(CASE WHEN pred_sum <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_nho_f,
+                    SUM(CASE WHEN pred_sum >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_lon_f,
+                    COUNT(*) AS n
+                FROM (
+                    SELECT (SELECT SUM(v::int)
+                            FROM json_array_elements_text(p.predicted_numbers::json) v) AS pred_sum
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.model_name = 'majority_vote'
+                      AND pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC
+                    LIMIT {_ADAPTIVE_THRESH_WINDOW}
+                ) sub
+            """)
+            prow = cur.fetchone()
+            if prow and prow[2] and prow[2] >= 20:
+                p_nho_f, p_lon_f, p_n = float(prow[0] or 0), float(prow[1] or 0), int(prow[2])
+                pred_lon_excess = p_lon_f - lon_f   # >0 = overpredicting LON
+                pred_nho_excess = p_nho_f - nho_f   # <0 = underpredicting NHO
+                _DEAD = 0.05  # dead zone: ignore deviations < 5%
+                _K    = 1.2   # correction strength
+                if pred_lon_excess > _DEAD:
+                    lon_corr = max(0.55, 1.0 - (pred_lon_excess - _DEAD) * _K)
+                    prior_lon_conf = round(max(0.22, prior_lon_conf * lon_corr), 3)
+                if pred_nho_excess < -_DEAD:
+                    nho_boost = min(1.45, 1.0 + (-pred_nho_excess - _DEAD) * _K)
+                    prior_nho_conf = round(min(0.65, prior_nho_conf * nho_boost), 3)
+                logger.info(
+                    "P51 DistCorr (n=%d): pred_LON=%.0f%% actual_LON=%.0f%% excess=%.0f%% → "
+                    "prior_lon=%.3f | pred_NHO=%.0f%% actual_NHO=%.0f%% → prior_nho=%.3f",
+                    p_n, p_lon_f * 100, lon_f * 100, pred_lon_excess * 100, prior_lon_conf,
+                    p_nho_f * 100, nho_f * 100, prior_nho_conf,
+                )
+        except Exception as _pe:
+            logger.debug("P51 DistCorr query failed: %s", _pe)
+
         result = {
-            'hoa_suppress':   hoa_suppress,
-            'nho_share_min':  nho_share_min,
-            'prior_nho_conf': prior_nho_conf,
-            'prior_lon_conf': prior_lon_conf,
-            'tod_hour':       vn_hour,
+            'hoa_suppress':     hoa_suppress,
+            'nho_share_min':    nho_share_min,
+            'prior_nho_conf':   prior_nho_conf,
+            'prior_lon_conf':   prior_lon_conf,
+            'tod_hour':         vn_hour,
+            'pred_lon_excess':  round(pred_lon_excess, 3),
+            'pred_nho_excess':  round(pred_nho_excess, 3),
         }
         _adaptive_thresh_cache = result
         _adaptive_thresh_ts    = current_draw

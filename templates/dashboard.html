@@ -1838,11 +1838,19 @@
       if (vbAdaptEl && vb.adaptive && Object.keys(vb.adaptive).length) {
         const at = vb.adaptive;
         const todStr = at.tod_hour != null ? `h${String(at.tod_hour).padStart(2,'0')} ` : '';
+        const lonEx = at.pred_lon_excess != null ? at.pred_lon_excess : null;
+        const nhoEx = at.pred_nho_excess != null ? at.pred_nho_excess : null;
+        const lonExStr = lonEx != null
+          ? ` <span style="color:${lonEx > 0.05 ? 'var(--red)' : 'var(--green)'}">${lonEx > 0 ? '+' : ''}${(lonEx * 100).toFixed(0)}%</span>`
+          : '';
+        const nhoExStr = nhoEx != null
+          ? ` <span style="color:${nhoEx < -0.05 ? 'var(--gold)' : 'var(--green)'}">${nhoEx > 0 ? '+' : ''}${(nhoEx * 100).toFixed(0)}%</span>`
+          : '';
         vbAdaptEl.innerHTML =
           `<span>${todStr}hoa_sup <b>${at.hoa_suppress != null ? (at.hoa_suppress * 100).toFixed(0) + '%' : '—'}</b></span>` +
           `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b></span>` +
-          `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b></span>` +
-          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b></span>`;
+          `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b>${nhoExStr}</span>` +
+          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>`;
       } else if (vbAdaptEl) {
         vbAdaptEl.innerHTML = '';
       }
