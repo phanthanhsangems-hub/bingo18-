@@ -283,7 +283,7 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
     Returns dict with keys:
       hoa_suppress    — HOA needs this share of total weight (default 0.70)
       nho_share_min   — NHO needs this share to stay as NHO vs LON (default 0.45)
-      prior_nho_conf  — confidence for the NHO prior voter (default 0.36)
+      prior_nho_conf  — confidence for the NHO prior voter (default 0.44)
       prior_lon_conf  — confidence for the LON prior voter (default 0.40)
     """
     global _adaptive_thresh_cache, _adaptive_thresh_ts
@@ -293,7 +293,7 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
     defaults = {
         'hoa_suppress':   0.70,
         'nho_share_min':  0.45,
-        'prior_nho_conf': 0.36,
+        'prior_nho_conf': 0.44,
         'prior_lon_conf': 0.40,
     }
     try:
@@ -353,7 +353,7 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         nho_share_min = round(max(0.35, min(0.55, 0.45 - (nho_f - lon_f) * 0.5)), 3)
 
         # Prior confidences scale with blended frequency vs long-run baseline (37.5%)
-        prior_nho_conf = round(max(0.25, min(0.50, 0.36 * nho_f / 0.375)), 3)
+        prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
         prior_lon_conf = round(max(0.28, min(0.55, 0.40 * lon_f / 0.375)), 3)
 
         result = {
@@ -748,10 +748,11 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # (name, model, dùng df hay recent_draws)
     # P40: removed cold(29%), ensemble(28.4%), fwbr_w30(25.8%), fwbr_w60(32.3%) —
     # all NHO-biased with negative edge, adding noise not signal.
+    # P49: removed hybrid (WR 31.5%, NHO-biased 58%, below baseline — adds noise).
+    # prior_nho raised 0.36→0.44 to replace hybrid's NHO signal with a cleaner anchor.
     candidates = [
         ('markov',    hybrid.markov_model, False),
         ('ml',        hybrid.ml_model,     True),
-        ('hybrid',    hybrid,              True),
     ]
 
     lstm_voter = selector.get_model('lstm')
@@ -787,7 +788,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # Falls back to P44 defaults (lon=0.40, nho=0.36) when insufficient data.
     _at = adaptive_thresholds or {}
     _prior_lon_conf = _at.get('prior_lon_conf', 0.40)
-    _prior_nho_conf = _at.get('prior_nho_conf', 0.36)
+    _prior_nho_conf = _at.get('prior_nho_conf', 0.44)
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': _prior_lon_conf})
     votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
 
