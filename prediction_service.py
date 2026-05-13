@@ -210,6 +210,101 @@ _voter_weight_ts: int = 0
 _VOTER_WEIGHT_MIN_SAMPLES = 20   # per-voter minimum before applying multiplier
 _VOTER_WEIGHT_REFRESH_EVERY = 15  # draws between refreshes (low while building data)
 
+# ── Adaptive SIZE threshold cache ────────────────────────────
+_adaptive_thresh_cache: dict = {}
+_adaptive_thresh_ts: int = 0
+_ADAPTIVE_THRESH_WINDOW = 50     # actual draws to look back
+_ADAPTIVE_THRESH_REFRESH = 15    # same cadence as voter weights
+
+
+def _get_adaptive_thresholds(db, current_draw: int) -> dict:
+    """
+    Computes SIZE thresholds from actual SIZE frequencies over the last
+    _ADAPTIVE_THRESH_WINDOW draws with confirmed results.
+
+    Returns dict with keys:
+      hoa_suppress    — HOA needs this share of total weight (default 0.70)
+      nho_share_min   — NHO needs this share to stay as NHO vs LON (default 0.45)
+      prior_nho_conf  — confidence for the NHO prior voter (default 0.36)
+      prior_lon_conf  — confidence for the LON prior voter (default 0.40)
+    """
+    global _adaptive_thresh_cache, _adaptive_thresh_ts
+    if _adaptive_thresh_cache and (current_draw - _adaptive_thresh_ts) < _ADAPTIVE_THRESH_REFRESH:
+        return _adaptive_thresh_cache
+
+    defaults = {
+        'hoa_suppress':   0.70,
+        'nho_share_min':  0.45,
+        'prior_nho_conf': 0.36,
+        'prior_lon_conf': 0.40,
+    }
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if config.DATABASE_URL:
+            cur.execute(f"""
+                SELECT actual_size, COUNT(*) AS cnt
+                FROM (
+                    SELECT
+                        CASE
+                            WHEN (SELECT SUM(v::int)
+                                  FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int)
+                                  FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS actual_size
+                    FROM prediction_results pr
+                    JOIN predictions p ON pr.prediction_id = p.id
+                    WHERE pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC
+                    LIMIT {_ADAPTIVE_THRESH_WINDOW}
+                ) sub
+                GROUP BY actual_size
+            """)
+            rows = cur.fetchall()
+        else:
+            rows = []
+        conn.close()
+
+        freq = {r[0]: r[1] for r in rows}
+        total = sum(freq.values()) or 1
+        nho_f = freq.get('NHO', 0) / total
+        hoa_f = freq.get('HOA', 0) / total
+        lon_f = freq.get('LON', 0) / total
+
+        if total < 20:
+            # not enough data yet
+            return defaults
+
+        # HOA suppress threshold: lower when HOA is running above baseline (25%)
+        hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
+
+        # NHO share min: lower when NHO outpaces LON recently
+        nho_share_min = round(max(0.35, min(0.55, 0.45 - (nho_f - lon_f) * 0.5)), 3)
+
+        # Prior confidences scale with actual frequency vs long-run baseline (37.5%)
+        prior_nho_conf = round(max(0.25, min(0.50, 0.36 * nho_f / 0.375)), 3)
+        prior_lon_conf = round(max(0.28, min(0.55, 0.40 * lon_f / 0.375)), 3)
+
+        result = {
+            'hoa_suppress':   hoa_suppress,
+            'nho_share_min':  nho_share_min,
+            'prior_nho_conf': prior_nho_conf,
+            'prior_lon_conf': prior_lon_conf,
+        }
+        _adaptive_thresh_cache = result
+        _adaptive_thresh_ts    = current_draw
+        logger.info(
+            "AdaptiveThresh (n=%d NHO=%.0f%% HOA=%.0f%% LON=%.0f%%): "
+            "hoa_sup=%.2f nho_min=%.2f prior_nho=%.3f prior_lon=%.3f",
+            total, nho_f * 100, hoa_f * 100, lon_f * 100,
+            hoa_suppress, nho_share_min, prior_nho_conf, prior_lon_conf,
+        )
+        return result
+    except Exception as e:
+        logger.warning("AdaptiveThresh load error: %s", e)
+        return defaults
+
 def _get_voter_multipliers(db, current_draw: int) -> dict:
     """
     Returns {voter_name: multiplier} where multiplier = voter_size_accuracy / baseline.
@@ -528,7 +623,8 @@ def _apply_filter(numbers: List[int], confidence: float, df) -> Optional[Tuple]:
 # ── Majority Vote: tất cả ML models bầu SIZE, chọn số đồng thuận ──
 def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                        banned: set, prev_sum: Optional[int] = None,
-                       voter_multipliers: dict = None):
+                       voter_multipliers: dict = None,
+                       adaptive_thresholds: dict = None):
     """
     Chạy tất cả ML models → mỗi model bầu 1 SIZE (NHO/HOA/LON) →
     SIZE được chọn nhiều nhất thắng → lấy combo được nhiều model đồng ý nhất
@@ -575,12 +671,13 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # only ~1.4% above base rate (game is essentially memoryless). Adding it introduced
     # NHO bias with zero predictive value. Transition logic kept in _apply_size_prediction.
 
-    # P44: two balanced base-rate prior voters.
-    # prior_lon (WR 40.0%, conf=0.40) — anchors LON at actual freq ~37-43%.
-    # prior_nho (conf=0.36) — counterweight; NHO actual freq ~36%, all-time NHO WR 37.8%.
-    # P40: prior_hoa removed — HOA all-time WR 25.2% (below 26% HOA base rate).
-    votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': 0.40})
-    votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': 0.36})
+    # P45: prior voter confidence is adaptive — scales with actual SIZE freq (last 50 draws).
+    # Falls back to P44 defaults (lon=0.40, nho=0.36) when insufficient data.
+    _at = adaptive_thresholds or {}
+    _prior_lon_conf = _at.get('prior_lon_conf', 0.40)
+    _prior_nho_conf = _at.get('prior_nho_conf', 0.36)
+    votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': _prior_lon_conf})
+    votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
 
     # Bầu SIZE: confidence × accuracy-multiplier (upweight above-baseline voters)
     _FIXED_VOTERS = {'prior_lon', 'prior_nho'}
@@ -592,9 +689,6 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
     majority_size = max(size_weights, key=size_weights.get)
 
-    # HOA suppression: HOA all-time WR 25.2% (below 26% base rate).
-    # P44: raised threshold 0.60 → 0.70 — HOA now needs overwhelming consensus
-    # (effectively all ML voters) before we commit to HOA prediction.
     total_weight = sum(size_weights.values()) or 1.0
 
     # Anomaly guard: single voter >40% of weight = confidence scale bug
@@ -604,21 +698,21 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
                            "(expected <40%% with ≥4 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
-    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < 0.70:
-        # Fall back to better of NHO/LON — pure weight comparison, no tiebreak bias
+    # P45: HOA suppression threshold is adaptive (default 0.70, lower when HOA runs hot recently).
+    _hoa_suppress = _at.get('hoa_suppress', 0.70)
+    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < _hoa_suppress:
         majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
-        logger.info("HOA suppressed (share=%.1f%%) → fallback to %s",
-                    size_weights['HOA'] / total_weight * 100, majority_size)
+        logger.info("HOA suppressed (share=%.1f%% < %.0f%%) → fallback to %s",
+                    size_weights['HOA'] / total_weight * 100, _hoa_suppress * 100, majority_size)
 
-    # P44: NHO→LON threshold lowered 0.55 → 0.45.
-    # Data shows NHO all-time WR 37.8% > LON 36.9%. System was over-converting NHO→LON
-    # (predicted LON 50-68% of time vs actual LON 37-42%), causing NHO under-prediction.
-    # Now NHO wins whenever it holds majority vote weight (>45% sufficient with 2 priors).
+    # P45: NHO share min is adaptive (default 0.45, lower when NHO outpaces LON recently).
     elif majority_size == 'NHO':
+        _nho_share_min = _at.get('nho_share_min', 0.45)
         nho_share = size_weights['NHO'] / total_weight
-        if size_weights['LON'] > 0 and nho_share < 0.45:
+        if size_weights['LON'] > 0 and nho_share < _nho_share_min:
             majority_size = 'LON'
-            logger.debug("LON preference: NHO_share=%.0f%% < 45%% → LON", nho_share * 100)
+            logger.debug("LON preference: NHO_share=%.0f%% < %.0f%% → LON",
+                         nho_share * 100, _nho_share_min * 100)
 
     majority_count = size_tally[majority_size]
     majority_votes = [v for v in votes if v['size'] == majority_size]
@@ -909,10 +1003,12 @@ def run_prediction_cycle() -> dict:
             logger.warning("Ban-list hit %s → diversified to %s", current_combo, numbers)
 
     else:  # auto → majority vote
-        voter_mults = _get_voter_multipliers(db, next_draw)
+        voter_mults    = _get_voter_multipliers(db, next_draw)
+        adaptive_thres = _get_adaptive_thresholds(db, next_draw)
         numbers, confidence, _vote_info = _run_majority_vote(
             df, next_draw, hybrid, selector, fwbr, ensemble, banned, prev_sum,
-            voter_multipliers=voter_mults)
+            voter_multipliers=voter_mults,
+            adaptive_thresholds=adaptive_thres)
         best_name = 'majority_vote'
         skip_size_adjust = False  # allow SizePredictor to correct SIZE bias
         if numbers is None:
