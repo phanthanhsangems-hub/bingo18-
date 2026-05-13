@@ -299,6 +299,8 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
     try:
         conn = db.get_connection()
         cur  = conn.cursor()
+
+        # Query 1: actual SIZE frequencies in last _ADAPTIVE_THRESH_WINDOW evaluated draws
         if config.DATABASE_URL:
             cur.execute(f"""
                 SELECT actual_size, COUNT(*) AS cnt
@@ -322,7 +324,6 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             rows = cur.fetchall()
         else:
             rows = []
-        conn.close()
 
         freq = {r[0]: r[1] for r in rows}
         total = sum(freq.values()) or 1
@@ -331,39 +332,29 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         lon_f = freq.get('LON', 0) / total
 
         if total < 20:
+            conn.close()
             return defaults
 
         # P48: blend recent-50 freq with time-of-day freq (70/30)
-        # ToD captures systematic hourly patterns (h11: NHO+2%, h19-21: LON+1.5%)
         tod = _get_tod_priors(db, current_draw)
         vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
         tod_h = tod.get(vn_hour, {})
         if tod_h:
-            _w = 0.30  # weight for time-of-day component
+            _w = 0.30
             nho_f = (1 - _w) * nho_f + _w * tod_h['NHO']
             hoa_f = (1 - _w) * hoa_f + _w * tod_h['HOA']
             lon_f = (1 - _w) * lon_f + _w * tod_h['LON']
             logger.debug("ToD blend h%02d: NHO=%.1f%% HOA=%.1f%% LON=%.1f%%",
                          vn_hour, nho_f * 100, hoa_f * 100, lon_f * 100)
 
-        # HOA suppress threshold: lower when HOA is running above baseline (25%)
+        # HOA suppress threshold
         hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
 
-        # P58: NHO share min — moderate floor (0.30 base, 0.28 floor).
-        # Old P57 floor of 0.25 was too low; P58 explicitly handles ml=HOA→LON redirect
-        # so nho_share_min no longer needs to compensate for that case.
-        # Moderate value: NHO must hold >28-35% of weight to win vs LON.
-        nho_share_min = round(max(0.28, min(0.42, 0.32 - (nho_f - lon_f) * 0.5)), 3)
-
-        # Prior confidences scale with blended frequency vs long-run baseline (37.5%)
+        # Prior confidences (before P51 adjustment)
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
-        # P57: lower prior_lon base 0.40→0.35 to better balance with prior_nho (0.44)
         prior_lon_conf = round(max(0.25, min(0.50, 0.35 * lon_f / 0.375)), 3)
 
-        # P51: Prediction distribution correction
-        # If majority_vote has been predicting LON/NHO at wrong rates vs actual,
-        # apply a damping correction to the corresponding prior voter.
-        # Only applies when sufficient recent prediction data exists.
+        # P51 + P63: Query 2 — predicted SIZE distribution from same cursor (conn still open)
         pred_lon_excess = 0.0
         pred_nho_excess = 0.0
         try:
@@ -386,14 +377,12 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             prow = cur.fetchone()
             if prow and prow[2] and prow[2] >= 20:
                 p_nho_f, p_lon_f, p_n = float(prow[0] or 0), float(prow[1] or 0), int(prow[2])
-                # P57: compare vs long-run baseline (not recent actual) so a short LON
-                # spell doesn't neutralize the correction (old bug: pred_lon_excess=0).
                 _LON_BASE = 0.375
                 _NHO_BASE = 0.375
                 pred_lon_excess = p_lon_f - _LON_BASE   # >0 = overpredicting LON vs baseline
                 pred_nho_excess = p_nho_f - _NHO_BASE   # <0 = underpredicting NHO vs baseline
-                _DEAD = 0.05  # dead zone: ignore deviations < 5%
-                _K    = 1.2   # correction strength
+                _DEAD = 0.05
+                _K    = 1.2
                 if pred_lon_excess > _DEAD:
                     lon_corr = max(0.55, 1.0 - (pred_lon_excess - _DEAD) * _K)
                     prior_lon_conf = round(max(0.20, prior_lon_conf * lon_corr), 3)
@@ -401,13 +390,27 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
                     nho_boost = min(1.45, 1.0 + (-pred_nho_excess - _DEAD) * _K)
                     prior_nho_conf = round(min(0.65, prior_nho_conf * nho_boost), 3)
                 logger.info(
-                    "P51 DistCorr (n=%d): pred_LON=%.0f%% baseline=37.5%% excess=%.0f%% → "
-                    "prior_lon=%.3f | pred_NHO=%.0f%% baseline=37.5%% excess=%.0f%% → prior_nho=%.3f",
+                    "P51 DistCorr (n=%d): pred_LON=%.0f%% excess=%.0f%% → prior_lon=%.3f | "
+                    "pred_NHO=%.0f%% excess=%.0f%% → prior_nho=%.3f",
                     p_n, p_lon_f * 100, pred_lon_excess * 100, prior_lon_conf,
                     p_nho_f * 100, pred_nho_excess * 100, prior_nho_conf,
                 )
         except Exception as _pe:
-            logger.debug("P51 DistCorr query failed: %s", _pe)
+            logger.debug("P51/P63 DistCorr query failed: %s", _pe)
+
+        conn.close()
+
+        # P63: Auto-tune nho_share_min using pred_lon_excess feedback loop.
+        # Base from freq (P58), then shift by how much we over/under-predict LON.
+        # Over-predict LON → raise threshold (harder to override NHO→LON).
+        # Under-predict LON → lower threshold (easier to override).
+        nho_share_min_base = max(0.28, min(0.42, 0.32 - (nho_f - lon_f) * 0.5))
+        _TUNE_K = 0.40   # 10% LON excess → +0.04 nho_share_min
+        nho_share_min = round(max(0.22, min(0.48, nho_share_min_base + pred_lon_excess * _TUNE_K)), 3)
+        logger.info(
+            "P63 AutoTune nho_share_min: base=%.3f excess=%.2f%% → %.3f",
+            nho_share_min_base, pred_lon_excess * 100, nho_share_min,
+        )
 
         result = {
             'hoa_suppress':     hoa_suppress,
