@@ -748,6 +748,19 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
 
     vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
 
+    # Build per-voter detail for dashboard display
+    _detail = {}
+    for v in votes:
+        _mult = 1.0 if v['name'] in _FIXED_VOTERS else _mults.get(v['name'], 1.0)
+        _eff  = v['conf'] * _mult
+        _detail[v['name']] = {
+            'size':       v['size'],
+            'conf':       round(v['conf'], 3),
+            'mult':       round(_mult, 3),
+            'eff_w_pct':  round(_eff / total_weight * 100, 1),
+            'winner':     v['size'] == majority_size,
+        }
+
     vote_summary = {
         'total_models':    len(votes),
         'size_tally':      dict(size_tally),
@@ -757,6 +770,8 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         'vote_share':      round(vote_share, 3),
         'voters':          [v['name'] for v in majority_votes],
         'all_votes':       {v['name']: v['size'] for v in votes},
+        'all_votes_detail': _detail,
+        'adaptive':        {k: round(v, 3) for k, v in (_at or {}).items()},
     }
     logger.info("MajorityVote: %d/%d → SIZE=%s share=%.0f%% tally=%s weights={NHO:%.3f HOA:%.3f LON:%.3f} → %s",
                 majority_count, len(votes), majority_size, vote_share * 100, dict(size_tally),

@@ -870,18 +870,30 @@
   /* Voter breakdown in prediction card */
   .vote-breakdown { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.07); }
   .vb-title { font-size: var(--fs-xs); color: var(--text-dim); letter-spacing: 1px; margin-bottom: 8px; font-weight: 600; }
-  .vb-bars { display: flex; gap: 6px; flex-wrap: wrap; }
-  .vb-item { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 36px; }
-  .vb-name { font-size: 8px; color: var(--text-dim); text-align: center; letter-spacing: 0.05em; }
-  .vb-dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 700; letter-spacing: 0.03em; }
-  .vb-dot.nho { background: rgba(0,245,255,0.2); color: var(--cyan); border: 1px solid rgba(0,245,255,0.4); }
-  .vb-dot.hoa { background: rgba(255,184,0,0.2); color: var(--gold); border: 1px solid rgba(255,184,0,0.4); }
-  .vb-dot.lon { background: rgba(255,0,170,0.2); color: var(--magenta); border: 1px solid rgba(255,0,170,0.4); }
-  .vb-tally { font-size: var(--fs-xs); margin-top: 4px; color: var(--text-dim); }
+  .vb-tally { font-size: var(--fs-xs); margin-top: 6px; color: var(--text-dim); }
   .vb-tally span { font-weight: 700; }
   .vb-tally .nho { color: var(--cyan); }
   .vb-tally .hoa { color: var(--gold); }
   .vb-tally .lon { color: var(--magenta); }
+  /* Voter detail table */
+  .vb-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+  .vb-table th { color: var(--text-dim); font-weight: 600; padding: 2px 5px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.07); letter-spacing: 0.06em; font-size: 9px; }
+  .vb-table th.r, .vb-table td.r { text-align: right; }
+  .vb-table td { padding: 3px 5px; border-bottom: 1px solid rgba(255,255,255,0.03); color: var(--text-soft); }
+  .vb-table tr:last-child td { border-bottom: none; }
+  .vb-table tr.winner td { color: var(--text-hi); }
+  .vb-badge { display: inline-block; padding: 1px 5px; border-radius: 3px; font-weight: 700; font-size: 9px; }
+  .vb-badge.nho { background: rgba(0,245,255,0.15); color: var(--cyan); }
+  .vb-badge.hoa { background: rgba(255,184,0,0.15); color: var(--gold); }
+  .vb-badge.lon { background: rgba(255,0,170,0.15); color: var(--magenta); }
+  .vb-w-bar { display: inline-block; height: 4px; border-radius: 2px; vertical-align: middle; margin-left: 3px; }
+  .vb-w-bar.nho { background: var(--cyan); }
+  .vb-w-bar.hoa { background: var(--gold); }
+  .vb-w-bar.lon { background: var(--magenta); }
+  .vb-mult { font-size: 9px; color: var(--text-dim); }
+  .vb-mult.up { color: var(--green); }
+  .vb-mult.dn { color: var(--red); }
+  .vb-adaptive { margin-top: 6px; font-size: 9px; color: var(--text-dim); display: flex; gap: 8px; flex-wrap: wrap; }
 
   /* Voter-stats panel */
   .vs-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
@@ -1387,8 +1399,9 @@
           </div>
           <div class="vote-breakdown" id="vote-breakdown-panel" style="display:none">
             <div class="vb-title">BẦU CHỌN MODEL · NHỎ / HÒA / LỚN</div>
-            <div class="vb-bars" id="vb-bars"></div>
+            <div id="vb-table-wrap"></div>
             <div class="vb-tally" id="vb-tally"></div>
+            <div class="vb-adaptive" id="vb-adaptive"></div>
           </div>
         </div>
       </div>
@@ -1765,26 +1778,69 @@
     updateElem('conf-source', calLine);
     // Voter breakdown panel
     const vb = data.vote_breakdown;
-    const vbPanel = document.getElementById('vote-breakdown-panel');
-    const vbBars  = document.getElementById('vb-bars');
-    const vbTally = document.getElementById('vb-tally');
-    if (vb && vb.all_votes && vbPanel && vbBars) {
+    const vbPanel   = document.getElementById('vote-breakdown-panel');
+    const vbWrap    = document.getElementById('vb-table-wrap');
+    const vbTally   = document.getElementById('vb-tally');
+    const vbAdaptEl = document.getElementById('vb-adaptive');
+    if (vb && vb.all_votes && vbPanel && vbWrap) {
       const sizeLabel = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'};
       const tally = {NHO: 0, HOA: 0, LON: 0};
-      let barsHtml = '';
-      for (const [name, size] of Object.entries(vb.all_votes)) {
-        tally[size] = (tally[size] || 0) + 1;
-        const cls = size.toLowerCase();
-        barsHtml += `<div class="vb-item">
-          <div class="vb-dot ${cls}">${sizeLabel[size] || size}</div>
-          <div class="vb-name">${name}</div>
-        </div>`;
-      }
-      vbBars.innerHTML = barsHtml;
+      const detail = vb.all_votes_detail || {};
       const win = vb.majority_size || '';
+
+      // Sort voters by effective weight descending
+      const sortedVoters = Object.keys(vb.all_votes).sort((a, b) => {
+        const wa = detail[a] ? detail[a].eff_w_pct : 0;
+        const wb = detail[b] ? detail[b].eff_w_pct : 0;
+        return wb - wa;
+      });
+
+      let rows = '';
+      for (const name of sortedVoters) {
+        const size = vb.all_votes[name];
+        tally[size] = (tally[size] || 0) + 1;
+        const cls  = size.toLowerCase();
+        const d    = detail[name] || {};
+        const conf = d.conf != null ? Math.round(d.conf * 100) + '%' : '—';
+        const wpct = d.eff_w_pct != null ? d.eff_w_pct.toFixed(1) + '%' : '—';
+        const mult = d.mult != null ? d.mult : 1.0;
+        const multCls = mult > 1.05 ? 'up' : mult < 0.95 ? 'dn' : '';
+        const multStr = d.mult != null ? (mult >= 1 ? '+' : '') + ((mult - 1) * 100).toFixed(0) + '%' : '';
+        const isWinner = d.winner;
+        const barW = d.eff_w_pct ? Math.min(d.eff_w_pct * 2, 40) : 0;
+        rows += `<tr class="${isWinner ? 'winner' : ''}">
+          <td>${name}</td>
+          <td><span class="vb-badge ${cls}">${sizeLabel[size] || size}</span></td>
+          <td class="r">${conf}</td>
+          <td class="r">${wpct}<span class="vb-w-bar ${cls}" style="width:${barW}px"></span></td>
+          <td class="r"><span class="vb-mult ${multCls}">${multStr}</span></td>
+        </tr>`;
+      }
+
+      vbWrap.innerHTML = `<table class="vb-table">
+        <thead><tr>
+          <th>Voter</th><th>Vote</th>
+          <th class="r">Conf</th><th class="r">Weight</th><th class="r">Mult</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+
       const shareStr = vb.vote_share != null ? ` · đồng thuận <b>${Math.round(vb.vote_share * 100)}%</b>` : '';
-      vbTally.innerHTML = `Kết quả: <span class="${win.toLowerCase()}">${sizeLabel[win] || win}</span>${shareStr} ` +
+      vbTally.innerHTML = `→ <span class="${win.toLowerCase()}">${sizeLabel[win] || win}</span>${shareStr} ` +
         `(<span class="nho">${tally.NHO} NHỎ</span> · <span class="hoa">${tally.HOA} HÒA</span> · <span class="lon">${tally.LON} LỚN</span>)`;
+
+      // Show adaptive threshold values
+      if (vbAdaptEl && vb.adaptive && Object.keys(vb.adaptive).length) {
+        const at = vb.adaptive;
+        vbAdaptEl.innerHTML =
+          `<span>hoa_sup <b>${at.hoa_suppress != null ? (at.hoa_suppress * 100).toFixed(0) + '%' : '—'}</b></span>` +
+          `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b></span>` +
+          `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b></span>` +
+          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b></span>`;
+      } else if (vbAdaptEl) {
+        vbAdaptEl.innerHTML = '';
+      }
+
       vbPanel.style.display = '';
     } else if (vbPanel) {
       vbPanel.style.display = 'none';
