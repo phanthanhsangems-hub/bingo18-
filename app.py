@@ -2287,6 +2287,7 @@ def _tg_main_keyboard():
             ],
             [
                 {"text": "📊 Thống kê", "callback_data": "/stats"},
+                {"text": "🗳️ Voters", "callback_data": "/voters"},
             ],
         ]
     }
@@ -2534,6 +2535,104 @@ def _tg_cmd_winrate(conn, reply):
     reply("\n".join(lines))
 
 
+# ── Telegram /voters ──────────────────────────────────────────
+def _tg_cmd_voters(conn, reply):
+    """Hiển thị voter stats: vote distribution, WR%, streak, adaptive thresholds."""
+    import json as _json
+    cur = conn.cursor()
+
+    # Fetch last 100 predictions with vote_breakdown + actual SIZE
+    if config.DATABASE_URL:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 100
+        """)
+    else:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    rows = cur.fetchall()
+    if not rows:
+        reply("⚠️ Chưa đủ dữ liệu vote_breakdown.")
+        return
+
+    from collections import defaultdict
+    acc = defaultdict(lambda: {'n': 0, 'nho': 0, 'hoa': 0, 'lon': 0, 'win': 0})
+    # streak: count from newest (rows[0]) until first win per voter
+    streak_cnt  = {}
+    streak_done = set()
+
+    for vb_raw, actual_size in rows:
+        try:
+            vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            all_votes = (vb or {}).get('all_votes') or {}
+            for vname, vsize in all_votes.items():
+                a = acc[vname]
+                a['n'] += 1
+                a[vsize.lower()] += 1
+                if vsize == actual_size:
+                    a['win'] += 1
+                    streak_done.add(vname)
+                elif vname not in streak_done:
+                    streak_cnt[vname] = streak_cnt.get(vname, 0) + 1
+        except Exception:
+            continue
+
+    # Sort by WR desc
+    voters = sorted(acc.items(),
+                    key=lambda x: x[1]['win'] / max(x[1]['n'], 1), reverse=True)
+
+    lines = [f"🗳️ <b>VOTER STATS</b> (n={len(rows)} kỳ gần nhất)", "━━━━━━━━━━━━━━━━━━"]
+    baseline = 0.375
+    for name, a in voters:
+        n   = a['n']
+        wr  = a['win'] / n if n else 0
+        flag = "✅" if wr >= baseline else "❌"
+        nho_p = round(a['nho'] / n * 100) if n else 0
+        lon_p = round(a['lon'] / n * 100) if n else 0
+        hoa_p = round(a['hoa'] / n * 100) if n else 0
+        s = streak_cnt.get(name, 0)
+        streak_str = f"  ❄️-{s}" if s >= 3 else ""
+        lines.append(
+            f"{flag} <b>{name}</b> (n={n}){streak_str}\n"
+            f"   NHO {nho_p}% · HOA {hoa_p}% · LON {lon_p}% · WR <b>{wr:.1%}</b>"
+        )
+
+    # Show current streaks summary
+    active_streaks = [(n, s) for n, s in streak_cnt.items() if s >= 2]
+    if active_streaks:
+        active_streaks.sort(key=lambda x: -x[1])
+        lines += ["", "🔴 <b>Streak thua hiện tại:</b>"]
+        for n, s in active_streaks:
+            decay = 1.0 if s == 0 else (0.90 if s <= 2 else 0.80 if s <= 4 else 0.65 if s <= 6 else 0.55)
+            lines.append(f"  {n}: {s} thua → {decay:.0%} weight")
+
+    # Show adaptive thresholds from prediction_service cache
+    try:
+        from prediction_service import _adaptive_thresh_cache
+        at = _adaptive_thresh_cache
+        if at:
+            h = at.get('tod_hour')
+            hour_str = f" (h{h:02d})" if h is not None else ""
+            lines += ["", f"⚙️ <b>Adaptive thresholds{hour_str}:</b>",
+                      f"  hoa_sup {at.get('hoa_suppress', 0.70):.0%} · "
+                      f"nho_min {at.get('nho_share_min', 0.45):.0%}",
+                      f"  prior_nho {at.get('prior_nho_conf', 0.44):.1%} · "
+                      f"prior_lon {at.get('prior_lon_conf', 0.40):.1%}"]
+    except Exception:
+        pass
+
+    reply("\n".join(lines))
+
+
 # ── Telegram AI Chat ──────────────────────────────────────────
 def _tg_ai_chat(conn, user_message: str, reply):
     """Gọi LLM với context DB, trả lời tiếng Việt qua Telegram."""
@@ -2723,6 +2822,7 @@ def telegram_webhook():
                 "/predict  — Dự đoán kỳ tiếp theo\n"
                 "/winrate  — Rolling win rate + streak\n"
                 "/history  — 10 kỳ gần nhất\n"
+                "/voters   — Voter stats + streak + threshold\n"
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
@@ -2730,7 +2830,7 @@ def telegram_webhook():
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -2738,6 +2838,8 @@ def telegram_webhook():
                     _tg_cmd_predict(conn2, reply)
                 elif cmd == "/winrate":
                     _tg_cmd_winrate(conn2, reply)
+                elif cmd == "/voters":
+                    _tg_cmd_voters(conn2, reply)
                 elif cmd == "/stats":
                     _tg_cmd_stats(conn2, reply)
                 elif cmd == "/status":
