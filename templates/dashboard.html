@@ -1893,7 +1893,8 @@
           `<span>${todStr}hoa_sup <b>${at.hoa_suppress != null ? (at.hoa_suppress * 100).toFixed(0) + '%' : '—'}</b></span>` +
           `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b>${tuneStr}</span>` +
           `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b>${nhoExStr}</span>` +
-          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>`;
+          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>` +
+          `<span>prior_hoa <b>${at.prior_hoa_conf != null ? (at.prior_hoa_conf * 100).toFixed(1) + '%' : '—'}</b></span>`;
       } else if (vbAdaptEl) {
         vbAdaptEl.innerHTML = '';
       }

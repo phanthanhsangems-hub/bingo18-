@@ -354,12 +354,14 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             logger.debug("ToD blend h%02d: NHO=%.1f%% HOA=%.1f%% LON=%.1f%%",
                          vn_hour, nho_f * 100, hoa_f * 100, lon_f * 100)
 
-        # HOA suppress threshold
-        hoa_suppress = round(max(0.55, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
+        # P65: lower hoa_suppress cap 0.55→0.45 so prior_hoa+ml=HOA can win
+        hoa_suppress = round(max(0.45, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
 
         # Prior confidences (before P51 adjustment)
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
         prior_lon_conf = round(max(0.25, min(0.50, 0.35 * lon_f / 0.375)), 3)
+        # P65: prior_hoa — scales with HOA freq vs 25% baseline
+        prior_hoa_conf = round(max(0.20, min(0.40, 0.30 * hoa_f / 0.25)), 3)
 
         # P51 + P63: Query 2 — predicted SIZE distribution from same cursor (conn still open)
         pred_lon_excess = 0.0
@@ -432,23 +434,24 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         )
 
         result = {
-            'hoa_suppress':     hoa_suppress,
-            'nho_share_min':    nho_share_min,
-            'prior_nho_conf':   prior_nho_conf,
-            'prior_lon_conf':   prior_lon_conf,
-            'tod_hour':         vn_hour,
-            'pred_lon_excess':  round(pred_lon_excess, 3),
-            'pred_nho_excess':  round(pred_nho_excess, 3),
-            'tune_k':           tune_k,
+            'hoa_suppress':       hoa_suppress,
+            'nho_share_min':      nho_share_min,
+            'prior_nho_conf':     prior_nho_conf,
+            'prior_lon_conf':     prior_lon_conf,
+            'prior_hoa_conf':     prior_hoa_conf,
+            'tod_hour':           vn_hour,
+            'pred_lon_excess':    round(pred_lon_excess, 3),
+            'pred_nho_excess':    round(pred_nho_excess, 3),
+            'tune_k':             tune_k,
             'consecutive_excess': consecutive,
         }
         _adaptive_thresh_cache = result
         _adaptive_thresh_ts    = current_draw
         logger.info(
             "AdaptiveThresh h%02d (n=%d NHO=%.1f%% HOA=%.1f%% LON=%.1f%%): "
-            "hoa_sup=%.2f nho_min=%.2f prior_nho=%.3f prior_lon=%.3f",
+            "hoa_sup=%.2f nho_min=%.2f prior_nho=%.3f prior_lon=%.3f prior_hoa=%.3f",
             vn_hour, total, nho_f * 100, hoa_f * 100, lon_f * 100,
-            hoa_suppress, nho_share_min, prior_nho_conf, prior_lon_conf,
+            hoa_suppress, nho_share_min, prior_nho_conf, prior_lon_conf, prior_hoa_conf,
         )
         return result
     except Exception as e:
@@ -860,13 +863,6 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                 if len(nums) == 3:
                     size = SizePredictor._cat(sum(nums))
                     _conf = float(conf)
-                    # P58: ML votes HOA → redirect to LON with 0.75× conf
-                    # Data: when ml=HOA, actual LON=42% vs actual NHO=29% (300-draw backtest)
-                    # ML underestimates borderline sums (10-11) — HOA vote is a weak LON signal
-                    if name == 'ml' and size == 'HOA':
-                        size  = 'LON'
-                        _conf = _conf * 0.75
-                        logger.debug("ML HOA→LON redirect (conf %.2f→%.2f)", float(conf), _conf)
                     votes.append({'name': name, 'nums': nums, 'size': size, 'conf': _conf})
         except Exception as e:
             logger.debug("MajorityVote skip %s: %s", name, e)
@@ -883,11 +879,14 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     _at = adaptive_thresholds or {}
     _prior_lon_conf = _at.get('prior_lon_conf', 0.40)
     _prior_nho_conf = _at.get('prior_nho_conf', 0.44)
+    # P65: prior_hoa voter — gives HOA a persistent anchor so it can win when ML agrees
+    _prior_hoa_conf = _at.get('prior_hoa_conf', 0.30)
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': _prior_lon_conf})
     votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
+    votes.append({'name': 'prior_hoa', 'nums': [2, 4, 4], 'size': 'HOA', 'conf': _prior_hoa_conf})
 
     # Bầu SIZE: confidence × accuracy-multiplier × streak-decay
-    _FIXED_VOTERS = {'prior_lon', 'prior_nho'}
+    _FIXED_VOTERS = {'prior_lon', 'prior_nho', 'prior_hoa'}
     _mults  = voter_multipliers or {}
     _decay  = _get_voter_decay()   # populated by _get_voter_multipliers call above
     _eff_mults: dict = {}          # final effective multiplier per voter (for detail logging)
