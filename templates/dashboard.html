@@ -1822,6 +1822,16 @@
         </tr>`;
       }
 
+      // P53: show markov abstain row when it was excluded (fallback mode)
+      if (vb.markov_abstained && !vb.all_votes['markov']) {
+        rows += `<tr style="opacity:0.4">
+          <td>markov<span style="color:var(--text-dim);font-size:9px;margin-left:4px">abstain</span></td>
+          <td><span class="vb-badge" style="background:rgba(255,255,255,0.06);color:var(--text-dim)">—</span></td>
+          <td class="r" style="color:var(--text-dim)">≤25%</td>
+          <td class="r" style="color:var(--text-dim)">—</td>
+          <td class="r" style="color:var(--text-dim)">—</td>
+        </tr>`;
+      }
       vbWrap.innerHTML = `<table class="vb-table">
         <thead><tr>
           <th>Voter</th><th>Vote</th>
@@ -2553,7 +2563,15 @@
       </tr>`;
     }
     html += '</tbody></table>';
-    if (data.note) html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:8px">${data.note}</div>`;
+    // P53: show markov abstain rate
+    if (data.markov_abstain_rate != null) {
+      const absPct = Math.round(data.markov_abstain_rate * 100);
+      const absColor = absPct >= 80 ? 'var(--red)' : absPct >= 50 ? 'var(--gold)' : 'var(--text-dim)';
+      html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:6px">` +
+        `markov abstain: <span style="color:${absColor};font-weight:700">${absPct}%</span>` +
+        ` (${data.markov_abstain_count}/${data.rows_analyzed} kỳ — fallback mode)</div>`;
+    }
+    if (data.note) html += `<div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:4px">${data.note}</div>`;
     el.innerHTML = html;
   }
 

@@ -849,11 +849,14 @@ def voter_stats():
         from collections import defaultdict
         voter_acc = defaultdict(lambda: {'correct': 0, 'total': 0,
                                           'votes_nho': 0, 'votes_hoa': 0, 'votes_lon': 0})
+        markov_abstain_count = 0
         for vb_raw, actual_size in rows:
             try:
                 vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
                 if not vb:
                     continue
+                if vb.get('markov_abstained'):
+                    markov_abstain_count += 1
                 # Use per-voter SIZE from all_votes if available, else fall back to majority voters list
                 all_votes = vb.get('all_votes')
                 if all_votes:
@@ -894,8 +897,11 @@ def voter_stats():
             })
         voter_list.sort(key=lambda x: x['win_rate'], reverse=True)
 
+        markov_abstain_rate = round(markov_abstain_count / len(rows), 3) if rows else 0
         note = f"Phân tích {len(rows)} kỳ. Mỗi voter: SIZE vote của họ vs actual SIZE (baseline ~37.5%)"
-        return jsonify({'n': n, 'rows_analyzed': len(rows), 'voters': voter_list, 'note': note})
+        return jsonify({'n': n, 'rows_analyzed': len(rows), 'voters': voter_list, 'note': note,
+                        'markov_abstain_rate': markov_abstain_rate,
+                        'markov_abstain_count': markov_abstain_count})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

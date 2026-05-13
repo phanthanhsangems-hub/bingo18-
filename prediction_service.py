@@ -811,6 +811,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         candidates.append(('lstm_full', lstm_full_voter, False))
 
     votes = []
+    _markov_abstained = False
     for name, model, use_df in candidates:
         try:
             arg  = df if use_df else recent_draws
@@ -821,6 +822,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                 # LON-biased 43% vs baseline 37.5% — confirmed 90% fallback rate in DB)
                 if name == 'markov' and float(conf) <= 0.25:
                     logger.debug("Markov abstain: fallback mode (conf=%.2f)", conf)
+                    _markov_abstained = True
                     continue
                 nums = [int(n) for n in nums]
                 if len(nums) == 3:
@@ -945,8 +947,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         'vote_share':      round(vote_share, 3),
         'voters':          [v['name'] for v in majority_votes],
         'all_votes':       {v['name']: v['size'] for v in votes},
-        'all_votes_detail': _detail,
-        'adaptive':        {k: round(v, 3) for k, v in (_at or {}).items()},
+        'all_votes_detail':  _detail,
+        'markov_abstained':  _markov_abstained,
+        'adaptive':          {k: round(v, 3) for k, v in (_at or {}).items()},
     }
     logger.info("MajorityVote: %d/%d → SIZE=%s share=%.0f%% tally=%s weights={NHO:%.3f HOA:%.3f LON:%.3f} → %s",
                 majority_count, len(votes), majority_size, vote_share * 100, dict(size_tally),
