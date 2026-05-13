@@ -2294,6 +2294,7 @@ def _tg_main_keyboard():
             [
                 {"text": "📊 Thống kê", "callback_data": "/stats"},
                 {"text": "🗳️ Voters", "callback_data": "/voters"},
+                {"text": "🚫 Abstain", "callback_data": "/abstain"},
             ],
         ]
     }
@@ -2538,6 +2539,90 @@ def _tg_cmd_winrate(conn, reply):
     trail = "".join("✅" if w else "❌" for _, w in results[:20])
     lines += ["", f"<b>20 kỳ gần nhất:</b>", trail,
               "", f"{streak_icon} Streak hiện tại: <b>{streak} {streak_type}</b>"]
+    reply("\n".join(lines))
+
+
+# ── Telegram /abstain ─────────────────────────────────────────
+def _tg_cmd_abstain(conn, reply):
+    """Markov abstain rate + effect on predicted SIZE distribution."""
+    import json as _json
+    cur = conn.cursor()
+
+    if not config.DATABASE_URL:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    cur.execute("""
+        SELECT p.vote_breakdown,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS actual_size
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT 200
+    """)
+    rows = cur.fetchall()
+    if not rows:
+        reply("⚠️ Chưa đủ dữ liệu.")
+        return
+
+    total = len(rows)
+    abs_count   = {'all': 0, 'r50': 0}
+    pred_cnt    = {'all': {'NHO': 0, 'HOA': 0, 'LON': 0},
+                   'abs': {'NHO': 0, 'HOA': 0, 'LON': 0},
+                   'voted': {'NHO': 0, 'HOA': 0, 'LON': 0}}
+    act_cnt     = {'NHO': 0, 'HOA': 0, 'LON': 0}
+
+    for i, (vb_raw, actual_size) in enumerate(rows):
+        try:
+            vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            if not vb:
+                continue
+            majority = vb.get('majority_size')
+            abstained = vb.get('markov_abstained', False)
+            if abstained:
+                abs_count['all'] += 1
+                if i < 50:
+                    abs_count['r50'] += 1
+            if majority:
+                pred_cnt['all'][majority] = pred_cnt['all'].get(majority, 0) + 1
+                if abstained:
+                    pred_cnt['abs'][majority] = pred_cnt['abs'].get(majority, 0) + 1
+                else:
+                    pred_cnt['voted'][majority] = pred_cnt['voted'].get(majority, 0) + 1
+            if actual_size:
+                act_cnt[actual_size] = act_cnt.get(actual_size, 0) + 1
+        except Exception:
+            continue
+
+    r50 = min(50, total)
+    abs_rate_all = abs_count['all'] / total if total else 0
+    abs_rate_50  = abs_count['r50'] / r50 if r50 else 0
+
+    def dist_str(d):
+        t = sum(d.values()) or 1
+        return f"NHO {d.get('NHO',0)/t:.0%} · HOA {d.get('HOA',0)/t:.0%} · LON {d.get('LON',0)/t:.0%}"
+
+    abs_icon = "🔴" if abs_rate_all >= 0.80 else "🟡" if abs_rate_all >= 0.50 else "🟢"
+    trend = "↑" if abs_rate_50 > abs_rate_all + 0.05 else ("↓" if abs_rate_50 < abs_rate_all - 0.05 else "→")
+
+    lines = [
+        f"🚫 <b>MARKOV ABSTAIN TRACKER</b> (n={total})",
+        "━━━━━━━━━━━━━━━━━━",
+        f"{abs_icon} Abstain rate: <b>{abs_rate_all:.0%}</b> overall · <b>{abs_rate_50:.0%}</b> last 50 {trend}",
+        f"  ({abs_count['all']}/{total} kỳ bị loại — fallback mode conf≤0.25)",
+        "",
+        "📊 <b>Predicted SIZE distribution:</b>",
+        f"  Tất cả ({total}):  {dist_str(pred_cnt['all'])}",
+        f"  Khi abstain ({abs_count['all']}): {dist_str(pred_cnt['abs'])}",
+        f"  Khi voted  ({total-abs_count['all']}): {dist_str(pred_cnt['voted'])}",
+        f"  Actual ({total}):    {dist_str(act_cnt)}",
+        "",
+        "💡 Mục tiêu: predicted LON ≈ actual LON (~40%)",
+    ]
     reply("\n".join(lines))
 
 
@@ -2831,6 +2916,7 @@ def telegram_webhook():
                 "/winrate  — Rolling win rate + streak\n"
                 "/history  — 10 kỳ gần nhất\n"
                 "/voters   — Voter stats + streak + threshold\n"
+                "/abstain  — Markov abstain rate + SIZE distribution\n"
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
@@ -2838,7 +2924,7 @@ def telegram_webhook():
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -2848,6 +2934,8 @@ def telegram_webhook():
                     _tg_cmd_winrate(conn2, reply)
                 elif cmd == "/voters":
                     _tg_cmd_voters(conn2, reply)
+                elif cmd == "/abstain":
+                    _tg_cmd_abstain(conn2, reply)
                 elif cmd == "/stats":
                     _tg_cmd_stats(conn2, reply)
                 elif cmd == "/status":
