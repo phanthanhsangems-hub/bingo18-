@@ -1052,6 +1052,33 @@ def run_prediction_cycle() -> dict:
             })
             logger.info("Auto-processed draw #%d: match=%d win=%s", draw_number, match_count, is_win)
 
+            # P59: streak alerts — fire at 5, 10, 15... consecutive wins or losses
+            try:
+                trail = recent_wl + [is_win]   # oldest→newest, current is last
+                streak = 1
+                for r in reversed(trail[:-1]):
+                    if r == is_win:
+                        streak += 1
+                    else:
+                        break
+                if streak >= 5 and streak % 5 == 0:
+                    if is_win:
+                        telegram.send_message(
+                            f"🔥 <b>STREAK THẮNG {streak} KỸ!</b>\n"
+                            f"━━━━━━━━━━━━━━━━\n"
+                            f"🎯 {streak} kỳ thắng liên tiếp đến kỳ #{draw_number}\n"
+                            f"💡 Duy trì cặp lời — ngưỡng cao!"
+                        )
+                    else:
+                        telegram.send_message(
+                            f"❄️ <b>STREAK THUA {streak} KỸ!</b>\n"
+                            f"━━━━━━━━━━━━━━━━\n"
+                            f"⚠️ {streak} kỳ thua liên tiếp đến kỳ #{draw_number}\n"
+                            f"💡 Hãy giảm cặp hoặc dừng lại để bảo toàn vốn"
+                        )
+            except Exception as _se:
+                logger.debug("Streak alert error: %s", _se)
+
         except Exception as e:
             logger.warning("Auto-process error draw #%d: %s", draw_number, e)
 
