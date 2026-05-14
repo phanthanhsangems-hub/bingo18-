@@ -219,6 +219,11 @@ _DECAY_RESET_WR_MAX     = 0.35 # WR must also be below this to qualify
 _DECAY_RESET_MIN_DRAWS  = 30   # need at least 30 draws in window before resetting
 _reset_alerted_voters: set = set()  # P77: track voters already alerted this reset session
 
+# ── P91: WR drop alert ───────────────────────────────────────
+_WR_DROP_THRESHOLD    = 0.30   # alert when rolling 50-draw WR falls below this
+_WR_DROP_COOLDOWN_SEC = 7200   # 2h between alerts
+_last_wr_drop_alert_ts: float = 0.0
+
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
 _adaptive_thresh_ts: int = 0
@@ -1304,6 +1309,30 @@ def run_prediction_cycle() -> dict:
                         f"Đang thua {loss_streak} kỳ liên tiếp."
                     )
                     logger.warning("Low WR alert: %.0f%% last 20", wr20 * 100)
+
+            # P91: WR drop alert — rolling 50-draw WR < 30%, cooldown 2h
+            if len(streak_seq) >= 20:
+                global _last_wr_drop_alert_ts
+                import time as _time
+                wr50 = sum(1 for w in streak_seq if w) / len(streak_seq)
+                now_ts = _time.time()
+                if (wr50 < _WR_DROP_THRESHOLD
+                        and (now_ts - _last_wr_drop_alert_ts) >= _WR_DROP_COOLDOWN_SEC):
+                    _last_wr_drop_alert_ts = now_ts
+                    deficit = round((_WR_DROP_THRESHOLD - wr50) * 100, 1)
+                    wr20_str = f"{sum(1 for w in streak_seq[:20] if w) / 20 * 100:.0f}%"
+                    telegram.send_message(
+                        f"📉 <b>WR DROP ALERT · P91</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"Rolling {len(streak_seq)} kỳ: <b>{wr50*100:.1f}%</b> "
+                        f"(ngưỡng {_WR_DROP_THRESHOLD*100:.0f}%  −{deficit}%)\n"
+                        f"WR 20 kỳ gần nhất: <b>{wr20_str}</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"⚠️ Hệ thống underperform nghiêm trọng. Dùng /health và /explain để debug.\n"
+                        f"🔕 Alert tắt 2h."
+                    )
+                    logger.warning("P91 WR drop alert: %.1f%% over last %d draws",
+                                   wr50 * 100, len(streak_seq))
         except Exception as e:
             logger.debug("Streak alert error: %s", e)
 
