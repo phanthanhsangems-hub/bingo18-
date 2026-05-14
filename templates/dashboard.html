@@ -1643,6 +1643,20 @@
       </div>
     </section>
 
+    <!-- P119: MULTI-DRAW UPCOMING PREVIEW -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="multi-preview-section">
+      <div class="panel-head" style="margin-bottom:10px">
+        <div class="panel-head-left">
+          <div class="panel-title-v2"><span class="pt-icon">🔮</span> UPCOMING DRAWS PREVIEW</div>
+          <div class="panel-sub-v2">N+2 và N+3 dự báo bằng Markov transition — độ tin cậy thấp, dùng để tham khảo xu hướng SIZE</div>
+        </div>
+        <span class="panel-badge warn">Markov only</span>
+      </div>
+      <div id="mp-body" style="display:flex;gap:12px;flex-wrap:wrap">
+        <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
+      </div>
+    </section>
+
     <!-- TRANSITION PANEL -->
     <section class="transition-panel glass glass-neon">
       <div class="tp-header">
@@ -4176,6 +4190,74 @@
     body.innerHTML = html;
   }
 
+  // ── P119: Multi-Draw Preview ──────────────────────────────
+  async function loadMultiPreview() {
+    const data = await fetchJSON('/api/multi-preview');
+    const body = document.getElementById('mp-body');
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+
+    const SIZE_CFG = {
+      NHO: { label: 'NHỎ', color: '#60a5fa', bg: 'rgba(96,165,250,0.15)', emoji: '🔵' },
+      HOA: { label: 'HÒA', color: '#fbbf24', bg: 'rgba(251,191,36,0.12)',  emoji: '🟡' },
+      LON: { label: 'LỚN', color: '#f87171', bg: 'rgba(248,113,113,0.15)', emoji: '🔴' },
+    };
+    const CONF_COLOR = { HIGH: '#34d399', LOW: '#fbbf24', 'VERY LOW': '#f87171' };
+
+    function card(draw) {
+      const sz  = SIZE_CFG[draw.predicted_size] || SIZE_CFG.NHO;
+      const probs = draw.size_probs || {};
+      const isN1 = !!draw.predicted_numbers;
+      const confColor = CONF_COLOR[draw.confidence_label] || '#64748b';
+
+      // Probability bars
+      let bars = '';
+      ['NHO', 'HOA', 'LON'].forEach(s => {
+        const p   = probs[s] != null ? probs[s] : 0;
+        const cfg = SIZE_CFG[s];
+        const isWinner = s === draw.predicted_size;
+        bars += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+          <div style="font-size:9px;color:${cfg.color};width:28px;font-weight:700;letter-spacing:.5px">${s}</div>
+          <div style="flex:1;height:6px;background:rgba(255,255,255,0.06);border-radius:3px;overflow:hidden">
+            <div style="width:${(p*100).toFixed(0)}%;height:100%;background:${cfg.color};border-radius:3px;opacity:${isWinner?1:0.5}"></div>
+          </div>
+          <div style="font-size:9px;color:${isWinner?cfg.color:'#475569'};width:30px;text-align:right;font-weight:${isWinner?700:400}">${(p*100).toFixed(0)}%</div>
+        </div>`;
+      });
+
+      // Numbers for N+1
+      let numsHtml = '';
+      if (isN1 && draw.predicted_numbers) {
+        numsHtml = `<div style="display:flex;gap:6px;margin-bottom:10px">` +
+          draw.predicted_numbers.map(n =>
+            `<div style="width:32px;height:32px;border-radius:8px;border:1.5px solid ${sz.color};display:grid;place-items:center;font-family:'Orbitron',monospace;font-size:14px;font-weight:900;color:${sz.color};background:${sz.bg}">${n}</div>`
+          ).join('') + `</div>`;
+      }
+
+      const label = isN1 ? 'Kỳ tiếp theo' : draw.method;
+      const opacity = draw.confidence_label === 'HIGH' ? 1 : draw.confidence_label === 'LOW' ? 0.85 : 0.65;
+
+      return `<div style="flex:1;min-width:180px;max-width:260px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-left:3px solid ${sz.color};border-radius:12px;padding:12px 14px;opacity:${opacity}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <div>
+            <div style="font-size:9px;color:#475569;letter-spacing:.5px;text-transform:uppercase">${label}</div>
+            <div style="font-family:'Orbitron',monospace;font-size:13px;font-weight:900;color:#94a3b8">
+              #<span style="color:#e2e8f0">${draw.draw_number}</span>
+            </div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:14px;font-weight:700;color:${sz.color}">${sz.emoji} ${sz.label}</div>
+            <div style="font-size:9px;color:${confColor};letter-spacing:.5px">${draw.confidence_label}</div>
+          </div>
+        </div>
+        ${numsHtml}
+        <div style="margin-bottom:6px">${bars}</div>
+        ${!isN1 ? `<div style="font-size:9px;color:#334155;margin-top:4px;font-style:italic">Dự báo thô — chưa có kết quả N+1</div>` : ''}
+      </div>`;
+    }
+
+    body.innerHTML = card(data.n1) + card(data.n2) + card(data.n3);
+  }
+
   // ── P115: WR By Hour ──────────────────────────────────────
   let _wbhN = 500;
   async function loadWrByHour(n) {
@@ -4817,6 +4899,7 @@
       loadPredHeatmap(),
       loadSizeAccTrend(),
       loadWrByDow(),
+      loadMultiPreview(),
       loadHoaByHour(),
       loadWrByHour(),
       loadHoaTrend(),

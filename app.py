@@ -597,6 +597,136 @@ def get_transition_stats():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/multi-preview')
+@limiter.limit("30 per minute")
+def multi_preview():
+    """P119: Current prediction (N+1) + Markov-projected SIZE dist for N+2 and N+3."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        # ── 1. Current prediction (N+1) from DB ──
+        cur.execute(
+            "SELECT predicted_numbers, confidence, model_name, draw_number, vote_breakdown "
+            "FROM predictions ORDER BY draw_number DESC LIMIT 1"
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"error": "no predictions"}), 404
+
+        pred_nums_raw, conf, model_name, draw_n1, vb_raw = row
+        try:
+            pred_nums = json.loads(pred_nums_raw) if isinstance(pred_nums_raw, str) else pred_nums_raw
+        except Exception:
+            pred_nums = []
+        pred_sum  = sum(pred_nums) if pred_nums else 0
+        pred_size = 'NHO' if pred_sum <= 9 else ('HOA' if pred_sum <= 11 else 'LON')
+
+        # Vote breakdown SIZE weights for N+1 probabilities
+        n1_probs = {'NHO': None, 'HOA': None, 'LON': None}
+        try:
+            vb = json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+            sw = vb.get('size_weights', {})
+            total_w = sum(sw.values()) if sw else 0
+            if total_w > 0:
+                n1_probs = {sz: round(sw.get(sz, 0) / total_w, 4) for sz in ('NHO', 'HOA', 'LON')}
+        except Exception:
+            pass
+
+        # ── 2. SIZE→SIZE transition matrix from last 2000 draws ──
+        if USE_POSTGRES:
+            cur.execute("""
+                WITH sized AS (
+                    SELECT draw_number,
+                           CASE WHEN sum_value <= 9 THEN 'NHO'
+                                WHEN sum_value <= 11 THEN 'HOA'
+                                ELSE 'LON' END AS sz
+                    FROM draw_history
+                    ORDER BY draw_number DESC LIMIT 2000
+                )
+                SELECT a.sz AS prev_sz, b.sz AS next_sz, COUNT(*)::int AS cnt
+                FROM sized a
+                JOIN sized b ON b.draw_number = a.draw_number + 1
+                GROUP BY a.sz, b.sz
+            """)
+        else:
+            cur.execute("""
+                WITH sized AS (
+                    SELECT draw_number,
+                           CASE WHEN sum_value <= 9 THEN 'NHO'
+                                WHEN sum_value <= 11 THEN 'HOA'
+                                ELSE 'LON' END AS sz
+                    FROM draw_history
+                    ORDER BY draw_number DESC LIMIT 2000
+                )
+                SELECT a.sz, b.sz, COUNT(*) AS cnt
+                FROM sized a
+                JOIN sized b ON b.draw_number = a.draw_number + 1
+                GROUP BY a.sz, b.sz
+            """)
+        conn.close()
+
+        # Build SIZE→SIZE transition: trans[from_sz][to_sz] = probability
+        from collections import defaultdict
+        raw: dict = defaultdict(lambda: {'NHO': 0, 'HOA': 0, 'LON': 0})
+        for prev_sz, next_sz, cnt in cur.fetchall():
+            if prev_sz in raw and next_sz in ('NHO', 'HOA', 'LON'):
+                raw[prev_sz][next_sz] += cnt
+        trans: dict = {}
+        for sz in ('NHO', 'HOA', 'LON'):
+            total = sum(raw[sz].values())
+            trans[sz] = {k: round(v / total, 4) if total else 1/3 for k, v in raw[sz].items()}
+
+        # ── 3. Project N+2 and N+3 ──
+        def apply_transition(probs: dict) -> dict:
+            out = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
+            for from_sz, p_from in probs.items():
+                if p_from is None: continue
+                for to_sz, p_trans in trans.get(from_sz, {}).items():
+                    out[to_sz] += p_from * p_trans
+            total = sum(out.values())
+            return {k: round(v / total, 4) if total else 1/3 for k, v in out.items()}
+
+        # If vote breakdown unavailable, bootstrap from predicted SIZE
+        if any(v is None for v in n1_probs.values()):
+            n1_probs = {sz: (0.7 if sz == pred_size else 0.15) for sz in ('NHO', 'HOA', 'LON')}
+
+        n2_probs = apply_transition(n1_probs)
+        n3_probs = apply_transition(n2_probs)
+
+        def top_size(probs): return max(probs, key=probs.get)
+
+        return jsonify({
+            'n1': {
+                'draw_number': draw_n1,
+                'predicted_numbers': pred_nums,
+                'predicted_size': pred_size,
+                'confidence': round(float(conf), 4) if conf else None,
+                'model_name': model_name,
+                'size_probs': n1_probs,
+                'confidence_label': 'HIGH',
+            },
+            'n2': {
+                'draw_number': draw_n1 + 1,
+                'predicted_size': top_size(n2_probs),
+                'size_probs': n2_probs,
+                'confidence_label': 'LOW',
+                'method': 'Markov¹',
+            },
+            'n3': {
+                'draw_number': draw_n1 + 2,
+                'predicted_size': top_size(n3_probs),
+                'size_probs': n3_probs,
+                'confidence_label': 'VERY LOW',
+                'method': 'Markov²',
+            },
+            'transition': trans,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/next_prediction')
 def get_next_prediction():
     try:
