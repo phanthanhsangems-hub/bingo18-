@@ -3215,6 +3215,7 @@ def _tg_main_keyboard():
             [
                 {"text": "📈 Trend", "callback_data": "/trend"},
                 {"text": "📅 Day/Hour", "callback_data": "/dow"},
+                {"text": "📐 Calibration", "callback_data": "/calibration"},
             ],
         ]
     }
@@ -3844,6 +3845,106 @@ def _tg_cmd_dow(conn, reply, n: int = 500):
     reply(msg)
 
 
+# ── Telegram /calibration ─────────────────────────────────────
+def _tg_cmd_calibration(conn, reply, n: int = 500):
+    """P83: Brier score, ECE, confidence vs WR gap per SIZE for last N draws."""
+    cur = conn.cursor()
+    n   = max(100, min(n, 2000))
+
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    cur.execute("""
+        SELECT p.confidence, p.predicted_size,
+               COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.confidence IS NOT NULL AND p.predicted_size IS NOT NULL
+          AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    rows = cur.fetchall()
+
+    if not rows:
+        reply("⚠️ Không đủ dữ liệu để tính calibration.")
+        return
+
+    from collections import defaultdict
+    size_stats: dict = defaultdict(lambda: {'conf_sum': 0.0, 'wins': 0, 'total': 0, 'brier': 0.0})
+    brier_total = 0.0
+    conf_bins: dict = defaultdict(lambda: {'conf_sum': 0.0, 'wins': 0, 'total': 0})
+
+    for conf, sz, is_win in rows:
+        c   = float(conf)
+        win = 1 if is_win else 0
+        brier_total += (c - win) ** 2
+
+        d = size_stats[sz]
+        d['conf_sum'] += c
+        d['wins']     += win
+        d['total']    += 1
+        d['brier']    += (c - win) ** 2
+
+        # 5 bins: [0,0.2) [0.2,0.4) [0.4,0.6) [0.6,0.8) [0.8,1.0]
+        bin_idx = min(int(c * 5), 4)
+        b = conf_bins[bin_idx]
+        b['conf_sum'] += c
+        b['wins']     += win
+        b['total']    += 1
+
+    total = len(rows)
+    overall_brier  = brier_total / total
+    baseline_brier = 0.375 * (1 - 0.375) ** 2 + 0.625 * 0.375 ** 2  # baseline SIZE brier
+    brier_skill    = round((1 - overall_brier / baseline_brier) * 100, 1)
+
+    # ECE
+    ece = 0.0
+    for b in conf_bins.values():
+        if b['total'] == 0:
+            continue
+        mean_conf = b['conf_sum'] / b['total']
+        actual_wr = b['wins']    / b['total']
+        ece += (b['total'] / total) * abs(mean_conf - actual_wr)
+    ece_pct = round(ece * 100, 2)
+
+    BASELINE_WR = 0.375
+    SIZE_ORDER  = ['NHO', 'HOA', 'LON']
+    SIZE_ICONS  = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
+
+    size_lines = []
+    for sz in SIZE_ORDER:
+        d = size_stats.get(sz)
+        if not d or d['total'] < 5:
+            continue
+        avg_conf = d['conf_sum'] / d['total']
+        wr       = d['wins']     / d['total']
+        gap      = avg_conf - wr  # positive = overconfident
+        sz_brier = d['brier']    / d['total']
+        gap_icon = '⬆️' if gap > 0.05 else ('⬇️' if gap < -0.05 else '✅')
+        size_lines.append(
+            f"{SIZE_ICONS.get(sz,'·')} <b>{sz}</b>: conf {avg_conf*100:.1f}% → WR {wr*100:.1f}%"
+            f" | gap <b>{gap*100:+.1f}%</b> {gap_icon} | Brier {sz_brier:.3f} ({d['wins']}/{d['total']})"
+        )
+
+    skill_icon = '🟢' if brier_skill > 5 else ('🟡' if brier_skill > 0 else '🔴')
+    ece_icon   = '🟢' if ece_pct < 5 else ('🟡' if ece_pct < 10 else '🔴')
+
+    lines = [
+        f"📐 <b>CALIBRATION REPORT</b> · {total:,} kỳ gần nhất",
+        "",
+        f"{skill_icon} Brier score: <b>{overall_brier:.4f}</b>  |  Skill: <b>{brier_skill:+.1f}%</b> vs baseline",
+        f"{ece_icon} ECE: <b>{ece_pct:.2f}%</b>  (càng nhỏ càng tốt)",
+        "",
+        "📊 <b>Per SIZE:</b>",
+    ] + size_lines + [
+        "",
+        "<i>gap > 0 = model quá tự tin | gap < 0 = model chưa đủ tự tin</i>",
+    ]
+
+    reply("\n".join(lines))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -4120,12 +4221,13 @@ def telegram_webhook():
                 "/compare [N] — Ranked voter WR bảng (mặc định 100 kỳ)\n"
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
+                "/calibration [N] — Brier score, ECE, confidence gap theo SIZE\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -4155,6 +4257,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
                     _tg_cmd_dow(conn2, reply, n)
+                elif cmd == "/calibration":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
+                    _tg_cmd_calibration(conn2, reply, n)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
