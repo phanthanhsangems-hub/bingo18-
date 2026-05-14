@@ -219,25 +219,40 @@ _DECAY_RESET_WR_MAX     = 0.35 # WR must also be below this to qualify
 _DECAY_RESET_MIN_DRAWS  = 30   # need at least 30 draws in window before resetting
 _reset_alerted_voters: set = set()  # P77: track voters already alerted this reset session
 
-# ── P91: WR drop alert ───────────────────────────────────────
-_WR_DROP_THRESHOLD    = 0.30   # alert when rolling 50-draw WR falls below this
-_WR_DROP_COOLDOWN_SEC = 7200   # 2h between alerts
-_last_wr_drop_alert_ts: float = 0.0
+# ── P102: Alert manager ──────────────────────────────────────
+import time as _time_module
 
-# ── P93: Same-SIZE momentum bias alert ───────────────────────
-_MOMENTUM_THRESHOLD    = 8     # alert when same SIZE predicted this many times in a row
-_MOMENTUM_COOLDOWN_SEC = 3600  # 1h cooldown per SIZE
-_last_momentum_alert: dict = {}  # {size: last_alert_ts}
+class AlertManager:
+    """Unified per-key cooldown tracker for all automatic alerts."""
 
-# ── P94: Prediction gap alert ────────────────────────────────
-_GAP_THRESHOLD_MIN     = 12    # alert when last draw is >12 min old during active hours
-_GAP_COOLDOWN_SEC      = 1800  # 30 min between alerts
-_last_gap_alert_ts: float = 0.0
+    def __init__(self):
+        self._last: dict = {}  # {key: last_fired_ts}
 
-# ── P98: Voter confidence drift alert ────────────────────────
-_VOTER_DRIFT_THRESHOLD    = 0.10   # alert when voter conf drops >10 pp vs prior batch
-_VOTER_DRIFT_COOLDOWN_SEC = 7200   # 2h per-voter cooldown
-_last_voter_drift_alert: dict = {} # {voter_name: last_alert_ts}
+    def fire(self, key: str, cooldown_sec: float) -> bool:
+        """Return True and stamp the key if cooldown has elapsed; False otherwise."""
+        now = _time_module.time()
+        if (now - self._last.get(key, 0.0)) >= cooldown_sec:
+            self._last[key] = now
+            return True
+        return False
+
+    def last_fired(self, key: str) -> float:
+        return self._last.get(key, 0.0)
+
+    def reset(self, key: str) -> None:
+        self._last.pop(key, None)
+
+_alert_mgr = AlertManager()
+
+# Alert thresholds
+_WR_DROP_THRESHOLD    = 0.30   # rolling WR below this triggers P91 alert
+_WR_DROP_COOLDOWN_SEC = 7200
+_MOMENTUM_THRESHOLD    = 8     # same-SIZE streak length for P93 alert
+_MOMENTUM_COOLDOWN_SEC = 3600  # per-SIZE cooldown
+_GAP_THRESHOLD_MIN     = 12    # minutes since last draw for P94 alert
+_GAP_COOLDOWN_SEC      = 1800
+_VOTER_DRIFT_THRESHOLD    = 0.10  # conf drop (pp) for P98 alert
+_VOTER_DRIFT_COOLDOWN_SEC = 7200  # per-voter cooldown
 
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
@@ -1156,11 +1171,9 @@ def run_prediction_cycle() -> dict:
 
     # ── P94: Prediction gap alert — check at cycle start ─────
     try:
-        global _last_gap_alert_ts
         vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
         if 6 <= vn_hour < 22:  # active hours only
-            _now_ts = _time.time()
-            if (_now_ts - _last_gap_alert_ts) >= _GAP_COOLDOWN_SEC:
+            if _alert_mgr.fire('gap', _GAP_COOLDOWN_SEC):
                 conn_g = db.get_connection()
                 cur_g  = conn_g.cursor()
                 if config.DATABASE_URL:
@@ -1175,7 +1188,6 @@ def run_prediction_cycle() -> dict:
                             last_draw_time = last_draw_time.replace(tzinfo=timezone.utc)
                         age_min = (datetime.now(timezone.utc) - last_draw_time.astimezone(timezone.utc)).total_seconds() / 60
                         if age_min > _GAP_THRESHOLD_MIN:
-                            _last_gap_alert_ts = _now_ts
                             telegram.send_message(
                                 f"⏰ <b>PREDICTION GAP ALERT · P94</b>\n"
                                 f"━━━━━━━━━━━━━━━━\n"
@@ -1186,6 +1198,8 @@ def run_prediction_cycle() -> dict:
                                 f"🔕 Alert tắt 30 phút."
                             )
                             logger.warning("P94 gap alert: last draw %.0f min ago", age_min)
+                        else:
+                            _alert_mgr.reset('gap')  # didn't actually fire — allow retry sooner
                 conn_g.close()
     except Exception as _ge:
         logger.debug("P94 gap alert error: %s", _ge)
@@ -1364,13 +1378,8 @@ def run_prediction_cycle() -> dict:
 
             # P91: WR drop alert — rolling 50-draw WR < 30%, cooldown 2h
             if len(streak_seq) >= 20:
-                global _last_wr_drop_alert_ts
-                import time as _time
                 wr50 = sum(1 for w in streak_seq if w) / len(streak_seq)
-                now_ts = _time.time()
-                if (wr50 < _WR_DROP_THRESHOLD
-                        and (now_ts - _last_wr_drop_alert_ts) >= _WR_DROP_COOLDOWN_SEC):
-                    _last_wr_drop_alert_ts = now_ts
+                if wr50 < _WR_DROP_THRESHOLD and _alert_mgr.fire('wr_drop', _WR_DROP_COOLDOWN_SEC):
                     deficit = round((_WR_DROP_THRESHOLD - wr50) * 100, 1)
                     wr20_str = f"{sum(1 for w in streak_seq[:20] if w) / 20 * 100:.0f}%"
                     telegram.send_message(
@@ -1539,9 +1548,7 @@ def run_prediction_cycle() -> dict:
 
     # P98: Voter confidence drift alert
     try:
-        import time as _time
         import json as _json
-        global _last_voter_drift_alert
         _conn_d = db.get_connection()
         _cur_d  = _conn_d.cursor()
         _cur_d.execute(
@@ -1565,38 +1572,32 @@ def run_prediction_cycle() -> dict:
             except Exception:
                 pass
 
-        _now_ts = _time.time()
         for _voter, (_rec, _pri) in _vc.items():
             if len(_rec) < 10 or len(_pri) < 10:
                 continue
             _rec_avg = sum(_rec) / len(_rec)
             _pri_avg = sum(_pri) / len(_pri)
             _drop    = _pri_avg - _rec_avg
-            if _drop >= _VOTER_DRIFT_THRESHOLD:
-                _last_ts = _last_voter_drift_alert.get(_voter, 0)
-                if (_now_ts - _last_ts) >= _VOTER_DRIFT_COOLDOWN_SEC:
-                    _last_voter_drift_alert[_voter] = _now_ts
-                    _badge = '🔴' if _rec_avg < 0.45 else '🟡'
-                    telegram.send_message(
-                        f"📉 <b>VOTER DRIFT · P98</b>\n"
-                        f"━━━━━━━━━━━━━━━━\n"
-                        f"{_badge} Voter <b>{_voter}</b> conf giảm mạnh:\n"
-                        f"  25 kỳ trước: <b>{_pri_avg*100:.1f}%</b>\n"
-                        f"  25 kỳ gần:   <b>{_rec_avg*100:.1f}%</b>\n"
-                        f"  Giảm: <b>−{_drop*100:.1f}pp</b>\n"
-                        f"━━━━━━━━━━━━━━━━\n"
-                        f"⚠️ Voter đang mất tin tưởng — kiểm tra /health\n"
-                        f"🔕 Alert tắt 2h."
-                    )
-                    logger.warning("P98 Voter drift: %s conf %.1f%%→%.1f%% (−%.1fpp)",
-                                   _voter, _pri_avg * 100, _rec_avg * 100, _drop * 100)
+            if _drop >= _VOTER_DRIFT_THRESHOLD and _alert_mgr.fire(f'voter_drift_{_voter}', _VOTER_DRIFT_COOLDOWN_SEC):
+                _badge = '🔴' if _rec_avg < 0.45 else '🟡'
+                telegram.send_message(
+                    f"📉 <b>VOTER DRIFT · P98</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"{_badge} Voter <b>{_voter}</b> conf giảm mạnh:\n"
+                    f"  25 kỳ trước: <b>{_pri_avg*100:.1f}%</b>\n"
+                    f"  25 kỳ gần:   <b>{_rec_avg*100:.1f}%</b>\n"
+                    f"  Giảm: <b>−{_drop*100:.1f}pp</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"⚠️ Voter đang mất tin tưởng — kiểm tra /health\n"
+                    f"🔕 Alert tắt 2h."
+                )
+                logger.warning("P98 Voter drift: %s conf %.1f%%→%.1f%% (−%.1fpp)",
+                               _voter, _pri_avg * 100, _rec_avg * 100, _drop * 100)
     except Exception as _de:
         logger.debug("P98 voter drift check error: %s", _de)
 
     # P93: Same-SIZE momentum bias alert
     try:
-        import time as _time
-        global _last_momentum_alert
         _check_n = _MOMENTUM_THRESHOLD + 2  # fetch a few extra to be safe
         _conn_m  = db.get_connection()
         _cur_m   = _conn_m.cursor()
@@ -1626,22 +1627,18 @@ def run_prediction_cycle() -> dict:
                 if _s == _streak_sz: _streak_len += 1
                 else: break
 
-            if _streak_len >= _MOMENTUM_THRESHOLD:
-                _now_ts   = _time.time()
-                _last_ts  = _last_momentum_alert.get(_streak_sz, 0)
-                if (_now_ts - _last_ts) >= _MOMENTUM_COOLDOWN_SEC:
-                    _last_momentum_alert[_streak_sz] = _now_ts
-                    _sz_vi = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
-                    telegram.send_message(
-                        f"🔄 <b>MOMENTUM BIAS · P93</b>\n"
-                        f"━━━━━━━━━━━━━━━━\n"
-                        f"Model đang predict <b>{_sz_vi.get(_streak_sz, _streak_sz)}</b> "
-                        f"liên tiếp <b>{_streak_len} kỳ</b>!\n"
-                        f"━━━━━━━━━━━━━━━━\n"
-                        f"⚠️ Có thể bị bias — kiểm tra /explain và /health.\n"
-                        f"🔕 Alert tắt 1h."
-                    )
-                    logger.warning("P93 Momentum bias: %s repeated %d times", _streak_sz, _streak_len)
+            if _streak_len >= _MOMENTUM_THRESHOLD and _alert_mgr.fire(f'momentum_{_streak_sz}', _MOMENTUM_COOLDOWN_SEC):
+                _sz_vi = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+                telegram.send_message(
+                    f"🔄 <b>MOMENTUM BIAS · P93</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"Model đang predict <b>{_sz_vi.get(_streak_sz, _streak_sz)}</b> "
+                    f"liên tiếp <b>{_streak_len} kỳ</b>!\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"⚠️ Có thể bị bias — kiểm tra /explain và /health.\n"
+                    f"🔕 Alert tắt 1h."
+                )
+                logger.warning("P93 Momentum bias: %s repeated %d times", _streak_sz, _streak_len)
     except Exception as _me:
         logger.debug("P93 momentum check error: %s", _me)
 
