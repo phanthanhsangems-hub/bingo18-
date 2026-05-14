@@ -1633,6 +1633,18 @@
       </div>
     </section>
 
+    <!-- P104: ALERT LOG -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">ALERT LOG · lịch sử cảnh báo tự động</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab al-n active" onclick="loadAlertLog(20)">20</button>
+          <button class="sd-tab al-n" onclick="loadAlertLog(50)">50</button>
+        </div>
+      </div>
+      <div id="al-body" style="margin-top:8px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P88: ADAPTIVE THRESHOLD STATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div class="tc-title" style="margin-bottom:6px">ADAPTIVE STATE · trạng thái tự điều chỉnh real-time</div>
@@ -3380,6 +3392,50 @@
     wrap.style.display = '';
   }
 
+  // ── P104: Alert Log ──────────────────────────────────────────
+  let _alN = 20;
+  async function loadAlertLog(n) {
+    if (n != null) { _alN = n; document.querySelectorAll('.al-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/alert-log?n=${_alN}`);
+    const body = document.getElementById('al-body');
+    if (!data || !data.alerts) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa có dữ liệu.</span>'; return; }
+    if (data.alerts.length === 0) { body.innerHTML = '<span style="color:#34d399;font-size:var(--fs-sm)">✅ Không có alert nào được ghi lại.</span>'; return; }
+
+    const KEY_META = {
+      wr_drop:          { icon: '📉', color: '#f87171', label: 'WR Drop'      },
+      gap:              { icon: '⏰', color: '#fbbf24', label: 'Sync Gap'     },
+      momentum_NHO:     { icon: '🔄', color: '#60a5fa', label: 'Bias NHO'    },
+      momentum_HOA:     { icon: '🔄', color: '#fbbf24', label: 'Bias HOA'    },
+      momentum_LON:     { icon: '🔄', color: '#f87171', label: 'Bias LON'    },
+    };
+    function keyMeta(key) {
+      if (KEY_META[key]) return KEY_META[key];
+      if (key.startsWith('voter_drift_')) return { icon: '📉', color: '#a78bfa', label: 'Voter Drift' };
+      return { icon: '⚠️', color: '#94a3b8', label: key };
+    }
+
+    const rows = data.alerts.map(a => {
+      const m   = keyMeta(a.key);
+      const ts  = new Date(a.fired_at + 'Z');
+      const vn  = ts.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false,
+                    month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });
+      return `<tr>
+        <td style="color:${m.color};white-space:nowrap">${m.icon} ${m.label}</td>
+        <td style="color:var(--text-dim);font-size:10px;white-space:nowrap">${vn}</td>
+        <td style="color:#cbd5e1;font-size:11px">${a.message || '—'}</td>
+      </tr>`;
+    }).join('');
+
+    body.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:var(--fs-sm)">
+      <thead><tr style="color:var(--text-dim);font-size:10px;text-align:left">
+        <th style="padding:2px 8px 4px 0">Loại</th>
+        <th style="padding:2px 8px 4px 0">Thời gian</th>
+        <th style="padding:2px 0 4px 0">Chi tiết</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  }
+
   // ── P100: Auto-tune History ──────────────────────────────────
   let _athN = 500, _athB = 25;
   async function loadAutotuneHistory(n, batch) {
@@ -4212,6 +4268,7 @@
       loadVoterConfTrend(),
       loadAutotuneHistory(),
       loadHealthBadge(),
+      loadAlertLog(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }

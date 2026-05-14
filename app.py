@@ -1880,6 +1880,39 @@ def adaptive_state():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/alert-log')
+@limiter.limit("20 per minute")
+def alert_log_api():
+    """P104: Recent alert history from alert_log table."""
+    import json as _json
+    try:
+        n    = min(int(request.args.get('n', 50)), 200)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT id, alert_key, fired_at, message, metadata "
+            "FROM alert_log ORDER BY fired_at DESC LIMIT %s" if USE_POSTGRES else
+            "SELECT id, alert_key, fired_at, message, metadata "
+            "FROM alert_log ORDER BY fired_at DESC LIMIT ?",
+            (n,)
+        )
+        rows = cur.fetchall()
+        conn.close()
+        entries = []
+        for row in rows:
+            _id, key, fired_at, msg, meta = row
+            entries.append({
+                'id':       _id,
+                'key':      key,
+                'fired_at': fired_at.isoformat() if hasattr(fired_at, 'isoformat') else str(fired_at),
+                'message':  msg or '',
+                'metadata': meta if isinstance(meta, dict) else (_json.loads(meta) if meta else None),
+            })
+        return jsonify({'alerts': entries, 'total': len(entries)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/system-health-badge')
 @limiter.limit("30 per minute")
 def system_health_badge():

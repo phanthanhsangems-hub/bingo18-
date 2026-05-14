@@ -242,6 +242,22 @@ class AlertManager:
     def reset(self, key: str) -> None:
         self._last.pop(key, None)
 
+    def log(self, db, key: str, message: str = '', metadata: dict = None) -> None:
+        """Persist a fired alert to alert_log table (best-effort, never raises)."""
+        import json as _json
+        try:
+            conn = db.get_connection()
+            cur  = conn.cursor()
+            ph   = '%s' if USE_POSTGRES else '?'
+            cur.execute(
+                f"INSERT INTO alert_log (alert_key, message, metadata) VALUES ({ph}, {ph}, {ph})",
+                (key, message or '', _json.dumps(metadata) if metadata else None)
+            )
+            conn.commit()
+            conn.close()
+        except Exception as _le:
+            logger.debug("alert_log write error: %s", _le)
+
 _alert_mgr = AlertManager()
 
 # Alert thresholds
@@ -1197,6 +1213,7 @@ def run_prediction_cycle() -> dict:
                                 f"⚠️ Sync có thể bị lỗi. Kiểm tra sync_to_supabase.py.\n"
                                 f"🔕 Alert tắt 30 phút."
                             )
+                            _alert_mgr.log(db, 'gap', f"gap={age_min:.0f}min", {'gap_min': round(age_min, 1), 'vn_hour': vn_hour})
                             logger.warning("P94 gap alert: last draw %.0f min ago", age_min)
                         else:
                             _alert_mgr.reset('gap')  # didn't actually fire — allow retry sooner
@@ -1392,6 +1409,7 @@ def run_prediction_cycle() -> dict:
                         f"⚠️ Hệ thống underperform nghiêm trọng. Dùng /health và /explain để debug.\n"
                         f"🔕 Alert tắt 2h."
                     )
+                    _alert_mgr.log(db, 'wr_drop', f"WR50={wr50:.1%}", {'wr50': round(wr50, 4), 'n': len(streak_seq)})
                     logger.warning("P91 WR drop alert: %.1f%% over last %d draws",
                                    wr50 * 100, len(streak_seq))
         except Exception as e:
@@ -1591,6 +1609,9 @@ def run_prediction_cycle() -> dict:
                     f"⚠️ Voter đang mất tin tưởng — kiểm tra /health\n"
                     f"🔕 Alert tắt 2h."
                 )
+                _alert_mgr.log(db, f'voter_drift_{_voter}',
+                               f"{_voter} conf {_pri_avg:.1%}→{_rec_avg:.1%} (−{_drop:.1%})",
+                               {'voter': _voter, 'prior': round(_pri_avg, 4), 'recent': round(_rec_avg, 4), 'drop': round(_drop, 4)})
                 logger.warning("P98 Voter drift: %s conf %.1f%%→%.1f%% (−%.1fpp)",
                                _voter, _pri_avg * 100, _rec_avg * 100, _drop * 100)
     except Exception as _de:
@@ -1638,6 +1659,9 @@ def run_prediction_cycle() -> dict:
                     f"⚠️ Có thể bị bias — kiểm tra /explain và /health.\n"
                     f"🔕 Alert tắt 1h."
                 )
+                _alert_mgr.log(db, f'momentum_{_streak_sz}',
+                               f"{_streak_sz} x{_streak_len} streak",
+                               {'size': _streak_sz, 'streak_len': _streak_len})
                 logger.warning("P93 Momentum bias: %s repeated %d times", _streak_sz, _streak_len)
     except Exception as _me:
         logger.debug("P93 momentum check error: %s", _me)
