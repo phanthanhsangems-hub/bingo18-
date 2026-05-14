@@ -1726,6 +1726,20 @@
       <div id="vct-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P107: CONFIDENCE HISTOGRAM BY SIZE -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">CONF HISTOGRAM BY SIZE · NHO / HOA / LON</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab chs-n active" onclick="loadConfHistBySize(500)">500</button>
+          <button class="sd-tab chs-n" onclick="loadConfHistBySize(1000)">1000</button>
+          <button class="sd-tab chs-n" onclick="loadConfHistBySize(2000)">2000</button>
+        </div>
+      </div>
+      <div id="chs-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="chs-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P62: CONFIDENCE HISTOGRAM -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2990,6 +3004,87 @@
     html += `</div>`;
     html += `<div style="margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">Bar = actual WR · line = avg conf per bin · gap &lt; ±4% = 🟢 calibrated</div>`;
     body.innerHTML = html;
+  }
+
+  // ── P107: Confidence Histogram by SIZE ──────────────────────
+  let _chsN = 500;
+  async function loadConfHistBySize(n) {
+    if (n != null) { _chsN = n; document.querySelectorAll('.chs-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/conf-hist-by-size?n=${_chsN}`);
+    const sub  = document.getElementById('chs-sub');
+    const body = document.getElementById('chs-body');
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+    const sizes = data.sizes || {};
+    sub.textContent = `${data.n} kỳ gần nhất`;
+
+    const SIZE_CONF = {
+      NHO: { label: '🔵 NHỎ', accent: '#60a5fa', dim: 'rgba(96,165,250,0.15)' },
+      HOA: { label: '🟡 HÒA', accent: '#fbbf24', dim: 'rgba(251,191,36,0.15)'  },
+      LON: { label: '🔴 LỚN', accent: '#f87171', dim: 'rgba(248,113,113,0.15)' },
+    };
+    const W = 220, H = 110, PAD = { t: 6, r: 6, b: 22, l: 28 };
+    const cw = W - PAD.l - PAD.r, ch = H - PAD.t - PAD.b;
+
+    function miniHist(sz) {
+      const cfg   = SIZE_CONF[sz];
+      const sData = sizes[sz];
+      if (!sData || !sData.total) return `<div style="flex:1;min-width:160px;max-width:240px;opacity:.4;font-size:11px;color:${cfg.accent}">${cfg.label}<br>no data</div>`;
+      const bins  = sData.bins;
+      const maxC  = Math.max(...bins.map(b => b.count), 1);
+      const BASELINE = 0.375;
+
+      // SVG bars
+      const bw = cw / bins.length;
+      let bars = '', xticks = '', wrDots = '';
+      bins.forEach((b, i) => {
+        const bh    = b.count ? Math.round((b.count / maxC) * ch) : 0;
+        const bx    = PAD.l + i * bw;
+        const by    = PAD.t + ch - bh;
+        const wr    = b.win_rate;
+        const fill  = wr == null ? cfg.dim
+                    : wr >= 0.42 ? 'rgba(52,211,153,0.7)'
+                    : wr >= BASELINE ? cfg.accent
+                    : wr >= 0.28 ? 'rgba(251,146,60,0.7)'
+                    : 'rgba(248,113,113,0.7)';
+        if (b.count) {
+          bars += `<rect x="${bx.toFixed(1)}" y="${by}" width="${(bw-1).toFixed(1)}" height="${bh}" fill="${fill}" rx="1"/>`;
+          // tooltip via title
+          bars += `<title>${(b.bin_low*100).toFixed(0)}–${(b.bin_high*100).toFixed(0)}%: n=${b.count} WR=${wr!=null?(wr*100).toFixed(0)+'%':'—'}</title>`;
+        }
+        // x-axis ticks every 2 bins
+        if (i % 2 === 0) {
+          xticks += `<text x="${(bx + bw).toFixed(1)}" y="${H-4}" text-anchor="middle" fill="#475569" font-size="8" font-family="monospace">${(b.bin_high*100).toFixed(0)}%</text>`;
+        }
+      });
+
+      // y-axis labels
+      const yLabels = [0, Math.round(maxC/2), maxC].map(v =>
+        `<text x="${PAD.l-3}" y="${(PAD.t + ch - (v/maxC)*ch + 3).toFixed(1)}" text-anchor="end" fill="#475569" font-size="8" font-family="monospace">${v}</text>`
+      ).join('');
+
+      // avg conf line
+      const totalPreds = sData.total || 1;
+      const avgConf = bins.reduce((s, b, i) => s + (b.bin_low + 0.05) * b.count, 0) / totalPreds;
+      const axX = PAD.l + avgConf * cw;
+      const avgLine = `<line x1="${axX.toFixed(1)}" x2="${axX.toFixed(1)}" y1="${PAD.t}" y2="${PAD.t+ch}" stroke="${cfg.accent}" stroke-width="1.5" stroke-dasharray="3,2" opacity="0.8"/>`;
+      const avgLabel = `<text x="${axX.toFixed(1)}" y="${PAD.t-1}" text-anchor="middle" fill="${cfg.accent}" font-size="8" font-family="monospace">avg ${(avgConf*100).toFixed(0)}%</text>`;
+
+      const svg = `<svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block;max-width:${W}px">
+        ${bars}${yLabels}${xticks}${avgLine}${avgLabel}
+      </svg>`;
+
+      return `<div style="flex:1;min-width:160px;max-width:240px">
+        <div style="font-size:11px;font-weight:600;color:${cfg.accent};margin-bottom:2px">${cfg.label} <span style="font-weight:400;color:#475569">n=${sData.total}</span></div>
+        ${svg}
+      </div>`;
+    }
+
+    body.innerHTML = `<div style="display:flex;gap:12px;flex-wrap:wrap">${['NHO','HOA','LON'].map(miniHist).join('')}</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:10px;color:#64748b">
+        <span>🟢 WR≥42%</span><span style="color:#60a5fa">■ WR baseline+</span>
+        <span style="color:#fb923c">■ WR 28–37%</span><span style="color:#f87171">■ WR&lt;28%</span>
+        <span>dashed = avg conf</span>
+      </div>`;
   }
 
   // ── P62: Confidence Histogram ──
@@ -4285,6 +4380,7 @@
       loadAutotuneHistory(),
       loadHealthBadge(),
       loadAlertLog(),
+      loadConfHistBySize(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }

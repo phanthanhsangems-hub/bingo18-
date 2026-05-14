@@ -1034,6 +1034,66 @@ def calibration_by_size():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/conf-hist-by-size')
+@limiter.limit("20 per minute")
+def conf_hist_by_size():
+    """P107: Confidence distribution split by predicted SIZE (NHO/HOA/LON), 10 bins each."""
+    try:
+        n    = min(int(request.args.get('n', 500)), 2000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.confidence,
+                       p.predicted_size,
+                       COALESCE(pr.is_win_size, FALSE) AS won
+                FROM predictions p
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL AND p.predicted_size IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("SELECT 0.5,'NHO',0 WHERE 0=1")
+        rows = cur.fetchall()
+        conn.close()
+
+        N_BINS = 10
+        from collections import defaultdict
+        size_bins = {sz: [{'count': 0, 'wins': 0, 'evaluated': 0} for _ in range(N_BINS)]
+                     for sz in ('NHO', 'HOA', 'LON')}
+        size_totals = defaultdict(int)
+
+        for conf, pred_sz, won in rows:
+            if pred_sz not in size_bins:
+                continue
+            idx = min(int(float(conf) * N_BINS), N_BINS - 1)
+            b   = size_bins[pred_sz][idx]
+            b['count'] += 1
+            if won is not None:
+                b['evaluated'] += 1
+                if won:
+                    b['wins'] += 1
+            size_totals[pred_sz] += 1
+
+        result = {}
+        for sz, bins in size_bins.items():
+            hist = []
+            for i, b in enumerate(bins):
+                ev = b['evaluated']
+                hist.append({
+                    'bin_low':  round(i / N_BINS, 1),
+                    'bin_high': round((i + 1) / N_BINS, 1),
+                    'count':    b['count'],
+                    'wins':     b['wins'],
+                    'win_rate': round(b['wins'] / ev, 3) if ev else None,
+                })
+            result[sz] = {'bins': hist, 'total': size_totals[sz]}
+
+        return jsonify({'sizes': result, 'n': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/confidence-histogram')
 @limiter.limit("20 per minute")
 def confidence_histogram():
