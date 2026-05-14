@@ -1373,7 +1373,7 @@
       <div class="forecast glass glass-neon">
         <div class="forecast-header">
           <div class="label">Dự đoán tiếp theo</div>
-          <div class="eta">Cập nhật <strong id="refresh-eta">30s</strong></div>
+          <div class="eta">Kỳ mới <strong id="refresh-eta">--</strong></div>
         </div>
         <div class="forecast-body">
           <div class="predict-banner">
@@ -1994,6 +1994,9 @@
     }
   }
 
+  // P78: Smart countdown — tracks real next-draw time (last_draw_time + 6 min)
+  let _nextDrawTime = null;  // UTC ms epoch of expected next draw
+
   async function loadHealth() {
     const data = await fetchJSON('/api/health');
     if (!data) { updateElem('footer-status', 'MẤT KẾT NỐI'); return; }
@@ -2007,6 +2010,14 @@
       pgEl.textContent = gap === 0 ? '0 kỳ ✓' : gap + ' kỳ';
       pgEl.className = 'v ' + (pg.status === 'ok' ? 'good' : (pg.status === 'warning' ? 'warn' : 'bad'));
     }
+    // P78: Update next-draw target from last_draw_time
+    try {
+      const sync = data.components && data.components.sync;
+      if (sync && sync.last_draw_time) {
+        const lastMs = new Date(sync.last_draw_time).getTime();
+        if (!isNaN(lastMs)) _nextDrawTime = lastMs + 6 * 60 * 1000; // +6 minutes
+      }
+    } catch (_) {}
   }
 
   async function loadLearningStatus() {
@@ -2483,10 +2494,29 @@
     updateElem('current-time', new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }));
   }
   function tickCountdown() {
+    // P78: smart countdown to actual next draw, fallback to refresh timer
+    const eta = document.getElementById('refresh-eta');
+    if (!eta) return;
+    if (_nextDrawTime) {
+      const secsLeft = Math.round((_nextDrawTime - Date.now()) / 1000);
+      if (secsLeft > 0 && secsLeft <= 600) {
+        const m = Math.floor(secsLeft / 60);
+        const s = secsLeft % 60;
+        const label = m > 0 ? `${m}m${s.toString().padStart(2,'0')}s` : `${s}s`;
+        eta.textContent = label;
+        eta.style.color = secsLeft <= 30 ? 'var(--red)' : (secsLeft <= 90 ? 'var(--gold)' : '');
+        return;
+      } else if (secsLeft <= 0 && secsLeft > -120) {
+        eta.textContent = '🔴 chờ kỳ mới';
+        eta.style.color = 'var(--red)';
+        return;
+      }
+    }
+    // Fallback: refresh timer
     countdownValue--;
     if (countdownValue <= 0) countdownValue = 30;
-    const eta = document.getElementById('refresh-eta');
-    if (eta) eta.textContent = countdownValue + 's';
+    eta.textContent = countdownValue + 's';
+    eta.style.color = '';
   }
 
   // ── Size Distribution Chart ──────────────────────────────
