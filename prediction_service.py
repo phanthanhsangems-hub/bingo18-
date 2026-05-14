@@ -234,6 +234,11 @@ _GAP_THRESHOLD_MIN     = 12    # alert when last draw is >12 min old during acti
 _GAP_COOLDOWN_SEC      = 1800  # 30 min between alerts
 _last_gap_alert_ts: float = 0.0
 
+# ── P98: Voter confidence drift alert ────────────────────────
+_VOTER_DRIFT_THRESHOLD    = 0.10   # alert when voter conf drops >10 pp vs prior batch
+_VOTER_DRIFT_COOLDOWN_SEC = 7200   # 2h per-voter cooldown
+_last_voter_drift_alert: dict = {} # {voter_name: last_alert_ts}
+
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
 _adaptive_thresh_ts: int = 0
@@ -1531,6 +1536,62 @@ def run_prediction_cycle() -> dict:
 
     logger.info("Predicted draw #%d: %s (model=%s raw_conf=%.1f%% calibrated=%.2f%%)",
                 next_draw, sorted(numbers), best_name, confidence * 100, win_prob * 100)
+
+    # P98: Voter confidence drift alert
+    try:
+        import time as _time
+        import json as _json
+        global _last_voter_drift_alert
+        _conn_d = db.get_connection()
+        _cur_d  = _conn_d.cursor()
+        _cur_d.execute(
+            "SELECT vote_breakdown FROM predictions "
+            "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 50"
+        )
+        _vb_rows = _cur_d.fetchall()
+        _conn_d.close()
+
+        from collections import defaultdict as _dd
+        _vc: dict = _dd(lambda: [[], []])  # {voter: [[recent_25_confs], [prior_25_confs]]}
+        for _idx, (_vb_raw,) in enumerate(_vb_rows):
+            try:
+                _vb = _json.loads(_vb_raw) if isinstance(_vb_raw, str) else _vb_raw
+                _detail = _vb.get('all_votes_detail', {})
+                _bucket = 0 if _idx < 25 else 1
+                for _vname, _vinfo in _detail.items():
+                    _c = _vinfo.get('conf', 0)
+                    if _c:
+                        _vc[_vname][_bucket].append(float(_c))
+            except Exception:
+                pass
+
+        _now_ts = _time.time()
+        for _voter, (_rec, _pri) in _vc.items():
+            if len(_rec) < 10 or len(_pri) < 10:
+                continue
+            _rec_avg = sum(_rec) / len(_rec)
+            _pri_avg = sum(_pri) / len(_pri)
+            _drop    = _pri_avg - _rec_avg
+            if _drop >= _VOTER_DRIFT_THRESHOLD:
+                _last_ts = _last_voter_drift_alert.get(_voter, 0)
+                if (_now_ts - _last_ts) >= _VOTER_DRIFT_COOLDOWN_SEC:
+                    _last_voter_drift_alert[_voter] = _now_ts
+                    _badge = '🔴' if _rec_avg < 0.45 else '🟡'
+                    telegram.send_message(
+                        f"📉 <b>VOTER DRIFT · P98</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"{_badge} Voter <b>{_voter}</b> conf giảm mạnh:\n"
+                        f"  25 kỳ trước: <b>{_pri_avg*100:.1f}%</b>\n"
+                        f"  25 kỳ gần:   <b>{_rec_avg*100:.1f}%</b>\n"
+                        f"  Giảm: <b>−{_drop*100:.1f}pp</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"⚠️ Voter đang mất tin tưởng — kiểm tra /health\n"
+                        f"🔕 Alert tắt 2h."
+                    )
+                    logger.warning("P98 Voter drift: %s conf %.1f%%→%.1f%% (−%.1fpp)",
+                                   _voter, _pri_avg * 100, _rec_avg * 100, _drop * 100)
+    except Exception as _de:
+        logger.debug("P98 voter drift check error: %s", _de)
 
     # P93: Same-SIZE momentum bias alert
     try:
