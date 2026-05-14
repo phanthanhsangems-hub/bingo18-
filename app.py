@@ -38,6 +38,11 @@ _last_bias_alert_ts: float = 0.0
 _BIAS_ALERT_COOLDOWN_SEC   = 7200  # max 1 alert/2 hours
 _BIAS_HOA_THRESHOLD        = 30.0  # alert nếu predicted HOA% > 30 (actual ~20%)
 
+# ── P70: LON excess alert ─────────────────────────────────────
+_last_lon_excess_alert_ts: float = 0.0
+_LON_EXCESS_ALERT_COOLDOWN_SEC   = 1800   # max 1 alert/30 phút
+_LON_EXCESS_CONSEC_THRESHOLD     = 3      # alert khi consecutive_excess >= 3
+
 
 def _check_sync_lag():
     """Gửi Telegram alert nếu sync lag > threshold trong giờ game. Gọi từ cron endpoint."""
@@ -75,6 +80,36 @@ def _check_sync_lag():
         )
     except Exception:
         pass
+
+def _check_lon_excess_alert(prediction_result: dict):
+    """P70: Gửi Telegram alert khi consecutive_excess >= threshold (LON bias escalating)."""
+    global _last_lon_excess_alert_ts
+    try:
+        at = prediction_result.get('adaptive_thresholds') or {}
+        consec  = at.get('consecutive_excess', 0)
+        tune_k  = at.get('tune_k', 0.0)
+        excess  = at.get('pred_lon_excess', 0.0)
+        nho_min = at.get('nho_share_min', 0.0)
+        if consec < _LON_EXCESS_CONSEC_THRESHOLD:
+            return
+        now_t = _time.monotonic()
+        if now_t - _last_lon_excess_alert_ts < _LON_EXCESS_ALERT_COOLDOWN_SEC:
+            return
+        _last_lon_excess_alert_ts = now_t
+        draw_num = prediction_result.get('draw_number', '?')
+        from telegram_bot import TelegramBot
+        from zoneinfo import ZoneInfo
+        TelegramBot().send_message(
+            f"⚠️ <b>LON Excess Alert · #{draw_num}</b>\n"
+            f"Model đang lệch LON liên tục <b>{consec}</b> chu kỳ\n"
+            f"pred_lon_excess: <b>{excess*100:+.1f}%</b>\n"
+            f"TUNE_K đang ở: <b>{tune_k}</b> (max 1.0)\n"
+            f"nho_share_min tự động: <b>{nho_min:.0%}</b>\n"
+            f"Time: {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"
+        )
+    except Exception:
+        pass
+
 
 # ── Rate Limiting ─────────────────────────────────────────────
 # Dùng memory storage (Cloud Run stateless – mỗi instance độc lập)
@@ -195,6 +230,7 @@ def auto_predict_cron():
         from prediction_service import run_prediction_cycle
         result = run_prediction_cycle()
         _check_sync_lag()
+        _check_lon_excess_alert(result)
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500

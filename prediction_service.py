@@ -1209,6 +1209,7 @@ def run_prediction_cycle() -> dict:
     skip_size_adjust = False
     prev_sum = None  # computed below; initialized here for _tg_signal scope safety
     _vote_info = None  # set only in majority_vote mode; stored in predictions.vote_breakdown
+    adaptive_thres = {}  # P70: default; populated in majority_vote path
     try:
         if 'sum_value' in df.columns and len(df) > 0:
             prev_sum = int(df.iloc[0]['sum_value'])
@@ -1327,7 +1328,8 @@ def run_prediction_cycle() -> dict:
         "calibration":        cal_meta,
         "model":              best_name,
         "prediction_id":      int(pred_id),
-        "processed":          processed_results
+        "processed":          processed_results,
+        "adaptive_thresholds": adaptive_thres,   # P70: expose consecutive_excess for alert
     }
 
 # ── Xử lý kết quả (gọi từ admin submit) ─────────────────────
