@@ -2644,6 +2644,9 @@ def _tg_main_keyboard():
                 {"text": "📊 Compare 100", "callback_data": "/compare 100"},
                 {"text": "📊 Compare 200", "callback_data": "/compare 200"},
             ],
+            [
+                {"text": "📈 Trend", "callback_data": "/trend"},
+            ],
         ]
     }
 
@@ -3074,6 +3077,96 @@ def _tg_cmd_voters(conn, reply):
     reply("\n".join(lines))
 
 
+# ── Telegram /trend ───────────────────────────────────────────
+def _tg_cmd_trend(conn, reply):
+    """P71: Hiển thị confidence trend, LON excess, adaptive status, rolling WR."""
+    from zoneinfo import ZoneInfo
+    cur = conn.cursor()
+
+    # ── 1. Rolling WR: 3 windows × 20 draws ──
+    cur.execute(
+        "SELECT draw_number, COALESCE(is_win_size, is_win, FALSE) "
+        "FROM prediction_results ORDER BY draw_number DESC LIMIT 60"
+    )
+    pr_rows = cur.fetchall()
+    windows = []
+    for i in range(0, min(60, len(pr_rows)), 20):
+        chunk = pr_rows[i:i + 20]
+        if len(chunk) < 10:
+            continue
+        wins  = sum(1 for _, w in chunk if w)
+        total = len(chunk)
+        draw_lo = chunk[-1][0]
+        draw_hi = chunk[0][0]
+        windows.append((draw_lo, draw_hi, wins, total, wins / total))
+    windows.reverse()  # oldest first
+
+    # ── 2. Avg confidence vs actual SIZE WR (last 50 evaluated) ──
+    if USE_POSTGRES:
+        cur.execute("""
+            SELECT p.confidence, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.confidence IS NOT NULL AND pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 50
+        """)
+    else:
+        cur.execute("""
+            SELECT p.confidence, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.confidence IS NOT NULL AND pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 50
+        """)
+    conf_rows = cur.fetchall()
+    avg_conf = sum(float(r[0]) for r in conf_rows) / len(conf_rows) if conf_rows else 0
+    avg_wr   = sum(1 for r in conf_rows if r[1]) / len(conf_rows) if conf_rows else 0
+    gap      = avg_conf - avg_wr
+
+    # ── 3. Adaptive thresholds (reuse cached values) ──
+    try:
+        from prediction_service import _adaptive_thresh_cache as _atc
+        at = _atc or {}
+    except Exception:
+        at = {}
+    consec   = at.get('consecutive_excess', 0)
+    tune_k   = at.get('tune_k', 0.0)
+    excess   = at.get('pred_lon_excess', 0.0)
+    nho_min  = at.get('nho_share_min', 0.0)
+    hoa_sup  = at.get('hoa_suppress', 0.0)
+
+    # ── Format ──
+    BASELINE = 0.375
+    now_str  = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+
+    wr_lines = []
+    for draw_lo, draw_hi, wins, total, wr in windows:
+        bar   = '🟢' if wr >= 0.40 else ('🟡' if wr >= BASELINE else '🔴')
+        diff  = (wr - BASELINE) * 100
+        wr_lines.append(f"{bar} #{draw_lo}–{draw_hi}: {wins}/{total} = <b>{wr*100:.0f}%</b> ({diff:+.0f}%)")
+
+    conf_icon  = '🟡' if abs(gap) < 0.05 else ('🔴' if gap > 0.05 else '🟢')
+    excess_icon = '🔴' if consec >= 3 else ('🟡' if consec >= 1 else '🟢')
+    tune_icon   = '🔴' if tune_k >= 0.85 else ('🟡' if tune_k >= 0.55 else '🟢')
+
+    msg = (
+        f"📈 <b>TREND REPORT</b> · {now_str}\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"<b>Rolling Win Rate (20 kỳ/cửa sổ):</b>\n"
+        + '\n'.join(wr_lines) + '\n'
+        f"━━━━━━━━━━━━━━━━\n"
+        f"<b>Confidence vs WR (50 kỳ gần nhất):</b>\n"
+        f"{conf_icon} avg conf: <b>{avg_conf*100:.1f}%</b> · actual WR: <b>{avg_wr*100:.1f}%</b>\n"
+        f"   gap: <b>{gap*100:+.1f}%</b> {'(over-confident)' if gap > 0.05 else ('(under-confident)' if gap < -0.05 else '(calibrated ✓)')}\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"<b>LON Excess / Auto-Tune:</b>\n"
+        f"{excess_icon} consecutive excess: <b>{consec}</b> chu kỳ\n"
+        f"{tune_icon} TUNE_K: <b>{tune_k}</b> · pred_lon_excess: <b>{excess*100:+.1f}%</b>\n"
+        f"   nho_share_min: <b>{nho_min:.0%}</b> · hoa_suppress: <b>{hoa_sup:.0%}</b>"
+    )
+    reply(msg)
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -3355,7 +3448,7 @@ def telegram_webhook():
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -3379,6 +3472,8 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 100
                     _tg_cmd_compare(conn2, reply, n)
+                elif cmd == "/trend":
+                    _tg_cmd_trend(conn2, reply)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
