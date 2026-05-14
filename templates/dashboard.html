@@ -1841,7 +1841,7 @@
     <!-- P72: HOA BY HOUR -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">HOA BY HOUR · win rate HOA theo giờ VN</div>
+        <div class="tc-title" style="margin-bottom:0">HOA HOUR HEATMAP · win rate HOA theo giờ VN</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab hbh-n active" onclick="loadHoaByHour(500)">500</button>
           <button class="sd-tab hbh-n" onclick="loadHoaByHour(1000)">1000</button>
@@ -3719,7 +3719,7 @@
     body.innerHTML = html;
   }
 
-  // ── P72: HOA By Hour ──────────────────────────────────────
+  // ── P105: HOA Hour Heatmap ────────────────────────────────
   let _hbhN = 500;
   async function loadHoaByHour(n) {
     if (n != null) { _hbhN = n; document.querySelectorAll('.sd-tab.hbh-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
@@ -3732,64 +3732,80 @@
     const hours = data.hours || [];
     if (!hours.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
 
-    // Find best/worst HOA WR hours
-    const rated = hours.filter(h => h.hoa_win_rate != null && h.pred_hoa >= 5);
+    const rated  = hours.filter(h => h.hoa_win_rate != null && h.pred_hoa >= 5);
     const bestH  = rated.length ? rated.reduce((a, b) => b.hoa_win_rate > a.hoa_win_rate ? b : a) : null;
     const worstH = rated.length ? rated.reduce((a, b) => b.hoa_win_rate < a.hoa_win_rate ? b : a) : null;
+    const nowH   = new Date().getHours();
 
     sub.innerHTML = `${data.n} kỳ · `
-      + (bestH  ? `Tốt nhất: <b style="color:var(--green)">${bestH.hour}h (${(bestH.hoa_win_rate*100).toFixed(0)}%)</b> · ` : '')
-      + (worstH ? `Yếu nhất: <b style="color:var(--red)">${worstH.hour}h (${(worstH.hoa_win_rate*100).toFixed(0)}%)</b>` : '');
+      + (bestH  ? `Tốt nhất: <b style="color:#34d399">${bestH.hour}h (${(bestH.hoa_win_rate*100).toFixed(0)}%)</b> · ` : '')
+      + (worstH ? `Yếu nhất: <b style="color:#f87171">${worstH.hour}h (${(worstH.hoa_win_rate*100).toFixed(0)}%)</b>` : '');
 
-    // Table: one row per hour
-    let html = `<div style="overflow-x:auto">
-    <table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
-      <thead><tr style="color:var(--text-dim)">
-        <th style="text-align:left;padding:3px 6px">Giờ</th>
-        <th style="text-align:right;padding:3px 6px">HOA dự</th>
-        <th style="text-align:right;padding:3px 6px">HOA WR%</th>
-        <th style="text-align:right;padding:3px 6px">Actual HOA%</th>
-        <th style="padding:3px 8px 3px 12px">Bar (WR vs actual)</th>
-      </tr></thead><tbody>`;
+    // Color scale: WR → background color
+    function wrColor(wr) {
+      if (wr == null) return { bg: 'rgba(255,255,255,0.04)', text: '#475569' };
+      if (wr >= 0.50) return { bg: 'rgba(34,197,94,0.35)',  text: '#86efac' };
+      if (wr >= 0.42) return { bg: 'rgba(34,197,94,0.20)',  text: '#6ee7b7' };
+      if (wr >= 0.375)return { bg: 'rgba(251,191,36,0.20)', text: '#fde68a' };
+      if (wr >= 0.30) return { bg: 'rgba(251,146,60,0.25)', text: '#fdba74' };
+      if (wr >= 0.20) return { bg: 'rgba(248,113,113,0.25)',text: '#fca5a5' };
+      return            { bg: 'rgba(239,68,68,0.35)',        text: '#f87171' };
+    }
 
-    const BAR_W = 120;
+    // Heatmap grid
+    let cells = '';
     hours.forEach(h => {
-      if (h.total < 5) return;
-      const wr     = h.hoa_win_rate;
-      const aRate  = h.actual_hoa_rate;
-      const pRate  = h.pred_hoa_rate;
-      const wrPct  = wr != null ? (wr * 100).toFixed(0) + '%' : '—';
-      const aPct   = aRate != null ? (aRate * 100).toFixed(0) + '%' : '—';
-      const pPct   = pRate != null ? (pRate * 100).toFixed(0) + '%' : '—';
-      const wrColor = wr == null ? 'var(--text-dim)' : wr >= 0.40 ? 'var(--green)' : wr >= 0.30 ? 'var(--gold)' : 'var(--red)';
-      const wrBarW  = wr != null ? Math.round(wr * BAR_W) : 0;
-      const aBarW   = aRate != null ? Math.round(aRate * BAR_W) : 0;
-      const isHour  = new Date().getHours() === h.hour;
-      const rowBg   = isHour ? 'background:rgba(0,245,255,0.04)' : '';
-
-      html += `<tr style="${rowBg}">
-        <td style="padding:3px 6px;color:${isHour ? 'var(--cyan)' : 'var(--text-soft)'}"><b>${h.hour}h</b>${isHour ? ' ◀' : ''}</td>
-        <td style="text-align:right;padding:3px 6px;color:var(--text-dim)">${pPct} <span style="color:var(--text-faint)">(${h.pred_hoa}/${h.total})</span></td>
-        <td style="text-align:right;padding:3px 6px"><span style="color:${wrColor};font-weight:700">${wrPct}</span></td>
-        <td style="text-align:right;padding:3px 6px;color:var(--text-dim)">${aPct}</td>
-        <td style="padding:3px 8px 3px 12px">
-          <div style="position:relative;height:14px;width:${BAR_W}px;background:rgba(255,255,255,0.05);border-radius:2px">
-            ${wr != null ? `<div style="position:absolute;left:0;top:2px;bottom:2px;width:${wrBarW}px;background:${wrColor};border-radius:2px;opacity:0.85"></div>` : ''}
-            ${aRate != null ? `<div style="position:absolute;top:0;bottom:0;left:${aBarW}px;width:2px;background:rgba(160,196,255,0.7);border-radius:1px" title="actual HOA rate ${aPct}"></div>` : ''}
+      const wr      = h.hoa_win_rate;
+      const pRate   = h.pred_hoa_rate;
+      const isNow   = h.hour === nowH;
+      const isBest  = bestH  && h.hour === bestH.hour;
+      const isWorst = worstH && h.hour === worstH.hour;
+      const { bg, text } = wrColor(wr);
+      const wrStr   = wr != null ? (wr*100).toFixed(0)+'%' : '—';
+      const nStr    = h.pred_hoa > 0 ? `n=${h.pred_hoa}` : 'no data';
+      const border  = isNow  ? '2px solid #06b6d4'
+                    : isBest  ? '2px solid #34d399'
+                    : isWorst ? '2px solid #f87171'
+                    : '1px solid rgba(255,255,255,0.07)';
+      const badge   = isBest ? '<div style="position:absolute;top:2px;right:3px;font-size:8px;color:#34d399">★</div>'
+                    : isWorst? '<div style="position:absolute;top:2px;right:3px;font-size:8px;color:#f87171">▼</div>'
+                    : isNow  ? '<div style="position:absolute;top:2px;right:3px;font-size:8px;color:#06b6d4">◀</div>'
+                    : '';
+      // pred rate mini bar (0–40% range mapped to 0–100%)
+      const barW = pRate != null ? Math.min(100, Math.round(pRate / 0.40 * 100)) : 0;
+      cells += `
+        <div style="position:relative;width:56px;height:76px;border-radius:8px;background:${bg};border:${border};
+                    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+                    flex-shrink:0;cursor:default" title="h${h.hour}: HOA WR ${wrStr} (${nStr})">
+          ${badge}
+          <div style="font-size:11px;color:#94a3b8;font-weight:600">${h.hour}h</div>
+          <div style="font-size:15px;font-weight:700;color:${text}">${wrStr}</div>
+          <div style="font-size:9px;color:#475569">${nStr}</div>
+          <div style="width:38px;height:3px;background:rgba(255,255,255,0.07);border-radius:2px;margin-top:2px">
+            <div style="width:${barW}%;height:100%;background:rgba(167,139,250,0.6);border-radius:2px"></div>
           </div>
-        </td>
-      </tr>`;
+          <div style="font-size:8px;color:#475569">pred ${pRate!=null?(pRate*100).toFixed(0)+'%':'—'}</div>
+        </div>`;
     });
 
-    html += `</tbody></table></div>`;
-    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
-      <span><span style="display:inline-block;width:10px;height:10px;background:var(--green);vertical-align:middle;margin-right:4px"></span>WR ≥ 40%</span>
-      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);vertical-align:middle;margin-right:4px"></span>WR 30–40%</span>
-      <span><span style="display:inline-block;width:10px;height:10px;background:var(--red);vertical-align:middle;margin-right:4px"></span>WR &lt; 30%</span>
-      <span><span style="display:inline-block;width:2px;height:10px;background:rgba(160,196,255,0.7);vertical-align:middle;margin-right:4px"></span>actual HOA rate tick</span>
-    </div>`;
+    // Legend
+    const legend = [
+      { bg:'rgba(34,197,94,0.35)',   label:'≥50%'  },
+      { bg:'rgba(34,197,94,0.20)',   label:'42–50%' },
+      { bg:'rgba(251,191,36,0.20)',  label:'37–42%' },
+      { bg:'rgba(251,146,60,0.25)',  label:'30–37%' },
+      { bg:'rgba(248,113,113,0.25)', label:'20–30%' },
+      { bg:'rgba(239,68,68,0.35)',   label:'<20%'   },
+    ].map(l => `<span style="display:flex;align-items:center;gap:4px;font-size:10px;color:#64748b">
+      <span style="display:inline-block;width:12px;height:12px;background:${l.bg};border-radius:3px"></span>${l.label}
+    </span>`).join('');
 
-    body.innerHTML = html;
+    body.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${cells}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        ${legend}
+        <span style="font-size:10px;color:#64748b">▪ purple bar = pred HOA rate</span>
+      </div>`;
   }
 
   // ── P82: Number Frequency Comparison ────────────────────
