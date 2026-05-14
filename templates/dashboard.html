@@ -1686,6 +1686,20 @@
       <div id="hoa-trend-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P73: WR BY DAY OF WEEK -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">WR BY DAY · win rate theo thứ trong tuần</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab dow-n active" onclick="loadWrByDow(500)">500</button>
+          <button class="sd-tab dow-n" onclick="loadWrByDow(1000)">1000</button>
+          <button class="sd-tab dow-n" onclick="loadWrByDow(2000)">2000</button>
+        </div>
+      </div>
+      <div id="dow-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="dow-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P72: HOA BY HOUR -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2878,6 +2892,71 @@
     body.innerHTML = html;
   }
 
+  // ── P73: WR By Day-of-Week ────────────────────────────────
+  let _dowN = 500;
+  async function loadWrByDow(n) {
+    if (n != null) { _dowN = n; document.querySelectorAll('.sd-tab.dow-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/wr-by-dow?n=${_dowN}`);
+    const sub  = document.getElementById('dow-sub');
+    const body = document.getElementById('dow-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const days = data.days || [];
+    if (!days.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+    const BASELINE = data.baseline || 0.375;
+
+    const rated  = days.filter(d => d.win_rate != null);
+    const bestD  = rated.length ? rated.reduce((a, b) => b.win_rate > a.win_rate ? b : a) : null;
+    const worstD = rated.length ? rated.reduce((a, b) => b.win_rate < a.win_rate ? b : a) : null;
+    const todayDow = new Date().getDay(); // 0=Sun JS
+
+    sub.innerHTML = `${data.n} kỳ · `
+      + (bestD  ? `Tốt nhất: <b style="color:var(--green)">${bestD.label} (${(bestD.win_rate*100).toFixed(1)}%)</b> · ` : '')
+      + (worstD ? `Yếu nhất: <b style="color:var(--red)">${worstD.label} (${(worstD.win_rate*100).toFixed(1)}%)</b>` : '');
+
+    const BAR_MAX = 160; // px width at 60% WR
+    const WR_SCALE = BAR_MAX / 0.60;
+    const BASE_PX  = Math.round(BASELINE * WR_SCALE);
+
+    let html = `<div style="display:flex;flex-direction:column;gap:5px;margin-top:4px">`;
+    days.forEach(d => {
+      if (d.total < 5) return;
+      const wr     = d.win_rate;
+      const wrPct  = wr != null ? (wr * 100).toFixed(1) + '%' : '—';
+      const diff   = wr != null ? ((wr - BASELINE) * 100).toFixed(1) : null;
+      const col    = wr == null ? 'var(--text-dim)' : wr >= 0.40 ? 'var(--green)' : wr >= BASELINE ? 'var(--gold)' : 'var(--red)';
+      const barW   = wr != null ? Math.round(wr * WR_SCALE) : 0;
+      const isToday = d.dow === todayDow;
+
+      html += `<div style="display:flex;align-items:center;gap:8px">
+        <div style="width:28px;text-align:right;font-size:var(--fs-xs);color:${isToday ? 'var(--cyan)' : 'var(--text-soft)'};font-weight:${isToday ? '700' : '400'}">${d.label}${isToday ? '◀' : ''}</div>
+        <div style="position:relative;width:${BAR_MAX}px;height:16px;background:rgba(255,255,255,0.05);border-radius:3px;flex-shrink:0">
+          ${wr != null ? `<div style="position:absolute;left:0;top:0;bottom:0;width:${barW}px;background:${col};opacity:0.8;border-radius:3px"></div>` : ''}
+          <!-- baseline tick -->
+          <div style="position:absolute;top:0;bottom:0;left:${BASE_PX}px;width:1px;background:rgba(255,184,0,0.5)"></div>
+        </div>
+        <div style="font-size:var(--fs-xs);min-width:42px"><span style="color:${col};font-weight:700">${wrPct}</span></div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">${diff != null ? `<span style="color:${parseFloat(diff)>=0?'var(--green)':'var(--red)'}">${parseFloat(diff)>=0?'+':''}${diff}%</span>` : ''} · ${d.wins}/${d.total}</div>
+        <div style="font-size:9px;color:var(--text-faint);display:flex;gap:3px">
+          <span style="color:var(--cyan)">${d.nho_pct}%N</span>
+          <span style="color:var(--gold)">${d.hoa_pct}%H</span>
+          <span style="color:#f87171">${d.lon_pct}%L</span>
+        </div>
+      </div>`;
+    });
+
+    html += `</div>`;
+    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--green);vertical-align:middle;margin-right:4px"></span>≥ 40%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);vertical-align:middle;margin-right:4px"></span>37.5–40%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--red);vertical-align:middle;margin-right:4px"></span>&lt; 37.5%</span>
+      <span><span style="display:inline-block;width:1px;height:10px;background:rgba(255,184,0,0.5);vertical-align:middle;margin-right:4px"></span>baseline 37.5%</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P72: HOA By Hour ──────────────────────────────────────
   let _hbhN = 500;
   async function loadHoaByHour(n) {
@@ -3211,6 +3290,7 @@
       loadCalibrationReport(),
       loadConfHist(),
       loadVoterCompare(),
+      loadWrByDow(),
       loadHoaByHour(),
       loadHoaTrend(),
       loadConfTrend(),

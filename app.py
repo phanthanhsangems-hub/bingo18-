@@ -1101,6 +1101,83 @@ def hoa_trend():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/wr-by-dow')
+@limiter.limit("20 per minute")
+def wr_by_dow():
+    """P73: Win rate (SIZE) per day-of-week in VN time."""
+    try:
+        n    = min(int(request.args.get('n', 1000)), 5000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    EXTRACT(DOW FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS dow,
+                    COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE pr.actual_numbers IS NOT NULL AND p.predicted_numbers IS NOT NULL
+                ORDER BY pr.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT
+                    CAST(strftime('%w', dh.draw_time) AS INTEGER) AS dow,
+                    COALESCE(pr.is_win_size, pr.is_win, 0) AS is_win,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE pr.actual_numbers IS NOT NULL AND p.predicted_numbers IS NOT NULL
+                ORDER BY pr.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        # dow: 0=Sun,1=Mon,...,6=Sat
+        dow_data: dict = defaultdict(lambda: {'total': 0, 'wins': 0, 'nho': 0, 'hoa': 0, 'lon': 0})
+        for dow, is_win, pred_sz in rows:
+            d = dow_data[int(dow)]
+            d['total'] += 1
+            if is_win: d['wins'] += 1
+            if pred_sz == 'NHO': d['nho'] += 1
+            elif pred_sz == 'HOA': d['hoa'] += 1
+            elif pred_sz == 'LON': d['lon'] += 1
+
+        # Vietnamese day order: Mon(1)..Sat(6), Sun(0) → display T2..T7,CN
+        DOW_LABELS = {0: 'CN', 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7'}
+        DOW_ORDER  = [1, 2, 3, 4, 5, 6, 0]  # Mon→Sun
+
+        days_out = []
+        for d in DOW_ORDER:
+            dd = dow_data.get(d, {'total': 0, 'wins': 0, 'nho': 0, 'hoa': 0, 'lon': 0})
+            t  = dd['total']
+            w  = dd['wins']
+            days_out.append({
+                'dow':       d,
+                'label':     DOW_LABELS[d],
+                'total':     t,
+                'wins':      w,
+                'win_rate':  round(w / t, 4) if t >= 5 else None,
+                'nho_pct':   round(dd['nho'] / t * 100, 1) if t else 0,
+                'hoa_pct':   round(dd['hoa'] / t * 100, 1) if t else 0,
+                'lon_pct':   round(dd['lon'] / t * 100, 1) if t else 0,
+            })
+
+        return jsonify({'days': days_out, 'n': len(rows), 'baseline': 0.375})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/hoa-by-hour')
 @limiter.limit("20 per minute")
 def hoa_by_hour():
