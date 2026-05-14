@@ -1258,6 +1258,75 @@ def hoa_trend():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/prediction-heatmap')
+@limiter.limit("20 per minute")
+def prediction_heatmap():
+    """P81: Prediction count heatmap — (day-of-week) × (hour-of-day) grid."""
+    try:
+        n    = min(int(request.args.get('n', 2000)), 10000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    EXTRACT(DOW FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS dow,
+                    EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                    COUNT(*) AS cnt
+                FROM predictions p
+                JOIN draw_history dh ON dh.draw_number = p.draw_number
+                WHERE p.draw_number IS NOT NULL
+                GROUP BY dow, vn_hour
+                ORDER BY dow, vn_hour
+            """)
+        else:
+            cur.execute("""
+                SELECT
+                    CAST(strftime('%w', dh.draw_time) AS INTEGER) AS dow,
+                    CAST(strftime('%H', dh.draw_time) AS INTEGER) AS vn_hour,
+                    COUNT(*) AS cnt
+                FROM predictions p
+                JOIN draw_history dh ON dh.draw_number = p.draw_number
+                GROUP BY dow, vn_hour
+                ORDER BY dow, vn_hour
+            """)
+
+        rows = cur.fetchall()
+        conn.close()
+
+        # Build grid: dow 0–6, hour 6–22
+        from collections import defaultdict
+        grid = defaultdict(int)  # (dow, hour) -> count
+        total = 0
+        for dow, hour, cnt in rows:
+            grid[(int(dow), int(hour))] += int(cnt)
+            total += int(cnt)
+
+        max_val = max(grid.values()) if grid else 1
+
+        # Serialize as list of {dow, hour, count, intensity}
+        cells = []
+        for dow in range(7):
+            for hour in range(6, 23):
+                cnt = grid.get((dow, hour), 0)
+                cells.append({
+                    'dow':       dow,
+                    'hour':      hour,
+                    'count':     cnt,
+                    'intensity': round(cnt / max_val, 3) if max_val else 0,
+                })
+
+        DOW_LABELS = {0: 'CN', 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7'}
+        return jsonify({
+            'cells':      cells,
+            'total':      total,
+            'max_count':  max_val,
+            'dow_labels': DOW_LABELS,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/wr-by-dow')
 @limiter.limit("20 per minute")
 def wr_by_dow():

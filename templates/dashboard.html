@@ -1676,6 +1676,15 @@
       <div id="voter-compare-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P81: PREDICTION FREQUENCY HEATMAP -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">PREDICTION HEATMAP · tần suất dự đoán (giờ × thứ)</div>
+      </div>
+      <div id="phm-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="phm-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P79: SIZE ACCURACY TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -3166,6 +3175,78 @@
     body.innerHTML = html;
   }
 
+  // ── P81: Prediction Frequency Heatmap ────────────────────
+  async function loadPredHeatmap() {
+    const data = await fetchJSON('/api/prediction-heatmap');
+    const sub  = document.getElementById('phm-sub');
+    const body = document.getElementById('phm-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const cells   = data.cells || [];
+    const maxVal  = data.max_count || 1;
+    const dowLbls = data.dow_labels || {0:'CN',1:'T2',2:'T3',3:'T4',4:'T5',5:'T6',6:'T7'};
+    const DOW_ORDER = [1,2,3,4,5,6,0]; // Mon→Sun
+    const HOURS = Array.from({length:17}, (_,i) => i+6); // 6..22
+
+    sub.innerHTML = `Tổng ${(data.total||0).toLocaleString()} kỳ · max ${maxVal} kỳ/ô · màu đậm = nhiều hơn`;
+
+    // Build lookup: (dow, hour) -> count
+    const lookup = {};
+    cells.forEach(c => { lookup[`${c.dow}_${c.hour}`] = c; });
+
+    const nowDow  = new Date().getDay();
+    const nowHour = new Date().getHours();
+    const CELL_W  = 36, CELL_H = 18;
+
+    // Color: cyan tint with intensity
+    const cellColor = (intensity) => {
+      if (!intensity) return 'rgba(255,255,255,0.03)';
+      const alpha = Math.round(0.12 + intensity * 0.75 * 100) / 100;
+      return `rgba(0,245,255,${alpha.toFixed(2)})`;
+    };
+
+    let html = `<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:9px">`;
+
+    // Header row: day labels
+    html += `<tr><th style="width:28px;color:var(--text-dim);padding:2px 4px;text-align:right">h\\th</th>`;
+    DOW_ORDER.forEach(dow => {
+      const isToday = dow === nowDow;
+      html += `<th style="width:${CELL_W}px;padding:2px 3px;text-align:center;color:${isToday ? 'var(--cyan)' : 'var(--text-dim)'}${isToday ? ';font-weight:700' : ''}">${dowLbls[dow]}${isToday ? '▾' : ''}</th>`;
+    });
+    html += `</tr>`;
+
+    // Hour rows
+    HOURS.forEach(hour => {
+      const isNowHour = hour === nowHour;
+      html += `<tr>`;
+      html += `<td style="padding:1px 4px;text-align:right;color:${isNowHour ? 'var(--gold)' : 'var(--text-faint)'}${isNowHour ? ';font-weight:700' : ''}">${hour}h</td>`;
+      DOW_ORDER.forEach(dow => {
+        const c   = lookup[`${dow}_${hour}`];
+        const cnt = c ? c.count : 0;
+        const ins = c ? c.intensity : 0;
+        const bg  = cellColor(ins);
+        const isNow = dow === nowDow && hour === nowHour;
+        const border = isNow ? '1px solid var(--gold)' : '1px solid rgba(255,255,255,0.04)';
+        const txtCol = ins > 0.6 ? 'rgba(0,0,0,0.8)' : (ins > 0.2 ? 'var(--text-soft)' : 'var(--text-faint)');
+        html += `<td style="width:${CELL_W}px;height:${CELL_H}px;background:${bg};border:${border};text-align:center;vertical-align:middle;cursor:default;border-radius:2px" title="${dowLbls[dow]} ${hour}h: ${cnt} kỳ">
+          <span style="color:${txtCol}">${cnt || ''}</span>
+        </td>`;
+      });
+      html += `</tr>`;
+    });
+
+    html += `</table></div>`;
+    html += `<div style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span>Ít</span>
+      ${[0.05,0.2,0.4,0.6,0.8,1.0].map(v => `<span style="display:inline-block;width:16px;height:10px;background:${cellColor(v)};border-radius:1px;border:1px solid rgba(255,255,255,0.06)"></span>`).join('')}
+      <span>Nhiều</span>
+      <span style="margin-left:8px;color:var(--gold)">▾/◀ = hôm nay</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P79: SIZE Accuracy Trend ──────────────────────────────
   let _satN = 500, _satBatch = 25;
   async function loadSizeAccTrend(n, batch) {
@@ -3495,6 +3576,7 @@
       loadCalBySize(),
       loadConfHist(),
       loadVoterCompare(),
+      loadPredHeatmap(),
       loadSizeAccTrend(),
       loadWrByDow(),
       loadHoaByHour(),
