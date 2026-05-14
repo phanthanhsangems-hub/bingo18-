@@ -1570,6 +1570,72 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/voter-conf-trend')
+@limiter.limit("20 per minute")
+def voter_conf_trend():
+    """P96: Average confidence per voter per batch (from all_votes_detail in vote_breakdown)."""
+    try:
+        n          = min(int(request.args.get('n', 500)), 2000)
+        batch_size = min(int(request.args.get('batch', 25)), 100)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number, p.vote_breakdown
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("SELECT NULL, NULL WHERE 0=1")
+        rows = cur.fetchall()
+        conn.close()
+
+        if not rows:
+            return jsonify({'error': 'no data'}), 404
+
+        # Oldest first for chronological batches
+        rows = list(reversed(rows))
+        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+
+        batches = []
+        for i in range(0, len(rows), batch_size):
+            chunk = rows[i:i + batch_size]
+            voter_sums: dict = {v: {'conf': 0.0, 'n': 0} for v in VOTER_ORDER}
+            for draw_num, vb_raw in chunk:
+                try:
+                    vb     = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+                    detail = (vb or {}).get('all_votes_detail') or {}
+                    for vname, d in detail.items():
+                        if vname in voter_sums and d.get('conf') is not None:
+                            voter_sums[vname]['conf'] += float(d['conf'])
+                            voter_sums[vname]['n']    += 1
+                except Exception:
+                    continue
+            voter_avgs = {}
+            for vname, s in voter_sums.items():
+                if s['n'] >= max(1, batch_size // 4):
+                    voter_avgs[vname] = round(s['conf'] / s['n'], 4)
+            if voter_avgs:
+                batches.append({
+                    'batch':      i // batch_size + 1,
+                    'draw_start': chunk[0][0],
+                    'draw_end':   chunk[-1][0],
+                    'n':          len(chunk),
+                    'voters':     voter_avgs,
+                })
+
+        return jsonify({
+            'batches':    batches,
+            'batch_size': batch_size,
+            'n_draws':    len(rows),
+            'voters':     VOTER_ORDER,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/daily-card')
 @limiter.limit("30 per minute")
 def daily_card():

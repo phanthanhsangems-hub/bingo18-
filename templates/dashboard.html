@@ -1668,6 +1668,27 @@
       <div id="cbs-body" style="margin-top:8px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P96: VOTER CONFIDENCE TREND -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">VOTER CONFIDENCE TREND · avg conf từng voter theo lô</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab vct-b active" onclick="loadVoterConfTrend(null,25)">25</button>
+            <button class="sd-tab vct-b" onclick="loadVoterConfTrend(null,50)">50</button>
+          </div>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">N:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab vct-n active" onclick="loadVoterConfTrend(500)">500</button>
+            <button class="sd-tab vct-n" onclick="loadVoterConfTrend(1000)">1000</button>
+          </div>
+        </div>
+      </div>
+      <div id="vct-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="vct-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P62: CONFIDENCE HISTOGRAM -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -3309,6 +3330,83 @@
     body.innerHTML = html;
   }
 
+  // ── P96: Voter Confidence Trend ──────────────────────────────
+  let _vctN = 500, _vctB = 25;
+  async function loadVoterConfTrend(n, batch) {
+    if (n    != null) { _vctN = n;     document.querySelectorAll('.vct-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    if (batch!= null) { _vctB = batch; document.querySelectorAll('.vct-b').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === batch)); }
+    const data = await fetchJSON(`/api/voter-conf-trend?n=${_vctN}&batch=${_vctB}`);
+    const sub  = document.getElementById('vct-sub');
+    const body = document.getElementById('vct-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const batches = data.batches || [];
+    if (batches.length < 2) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+
+    sub.innerHTML = `${data.n_draws} kỳ · lô ${data.batch_size} · ${batches.length} lô`;
+
+    const VOTER_COLORS = {
+      ml:         'var(--cyan)',
+      markov:     'var(--gold)',
+      prior_nho:  'var(--green)',
+      prior_hoa:  'var(--magenta)',
+      prior_lon:  'var(--red)',
+    };
+    const voters = data.voters || [];
+
+    // Collect all conf values for Y scale
+    const allConfs = batches.flatMap(b => Object.values(b.voters));
+    const minC = Math.min(...allConfs) * 0.95;
+    const maxC = Math.max(...allConfs) * 1.05;
+
+    const W = 420, H = 100, PAD_L = 32, PAD_B = 18;
+    const plotW = W - PAD_L - 8, plotH = H - PAD_B - 8;
+    const xStep = plotW / Math.max(batches.length - 1, 1);
+    const yScale = (v) => plotH - ((v - minC) / (maxC - minC || 0.01)) * plotH + 8;
+    const xPos   = (i) => PAD_L + i * xStep;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:${H}px;overflow:visible">`;
+
+    // Y grid lines + labels
+    for (let pct = 30; pct <= 65; pct += 5) {
+      const yy = yScale(pct / 100);
+      if (yy < 4 || yy > H - PAD_B) continue;
+      svg += `<line x1="${PAD_L}" y1="${yy}" x2="${W-4}" y2="${yy}" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>`;
+      svg += `<text x="${PAD_L-3}" y="${yy+3}" text-anchor="end" font-size="8" fill="rgba(255,255,255,0.3)">${pct}%</text>`;
+    }
+
+    // Draw one polyline per voter
+    for (const vname of voters) {
+      const color  = VOTER_COLORS[vname] || 'rgba(255,255,255,0.5)';
+      const points = batches
+        .map((b, i) => b.voters[vname] != null ? `${xPos(i).toFixed(1)},${yScale(b.voters[vname]).toFixed(1)}` : null)
+        .filter(Boolean);
+      if (points.length < 2) continue;
+      svg += `<polyline points="${points.join(' ')}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" opacity="0.85"/>`;
+      // End dot
+      const last = batches[batches.length - 1];
+      if (last.voters[vname] != null) {
+        const lx = xPos(batches.length - 1), ly = yScale(last.voters[vname]);
+        svg += `<circle cx="${lx}" cy="${ly}" r="2.5" fill="${color}"/>`;
+        svg += `<text x="${lx+4}" y="${ly+3}" font-size="7" fill="${color}">${(last.voters[vname]*100).toFixed(0)}%</text>`;
+      }
+    }
+
+    // X axis ticks (first + last draw numbers)
+    svg += `<text x="${PAD_L}" y="${H-2}" font-size="8" fill="rgba(255,255,255,0.3)">#${batches[0].draw_start}</text>`;
+    svg += `<text x="${W-4}" y="${H-2}" text-anchor="end" font-size="8" fill="rgba(255,255,255,0.3)">#${batches[batches.length-1].draw_end}</text>`;
+    svg += `</svg>`;
+
+    // Legend
+    const legend = voters.map(v => {
+      const col = VOTER_COLORS[v] || 'white';
+      return `<span style="display:flex;align-items:center;gap:4px;font-size:var(--fs-xs);color:${col}"><span style="display:inline-block;width:14px;height:2px;background:${col}"></span>${v}</span>`;
+    }).join('');
+
+    body.innerHTML = svg + `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${legend}</div>`;
+  }
+
   // ── P67: Voter Comparison Chart ──────────────────────────────
   let _vcN = 50;
   async function loadVoterCompare(n) {
@@ -3982,6 +4080,7 @@
       loadConfTrend(),
       loadSizeConfusion(),
       loadRollingWinRate(),
+      loadVoterConfTrend(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }
