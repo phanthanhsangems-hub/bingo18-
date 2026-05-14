@@ -2092,6 +2092,72 @@ def daily_summary():
             ORDER BY pr.draw_number ASC
         """)
         wl_seq = [r[0] for r in cur.fetchall()]
+
+        # ── P76: HOA stats hôm nay ────────────────────────────────
+        hoa_pred = hoa_wins = 0
+        if _USE_PG:
+            cur.execute(f"""
+                SELECT
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) BETWEEN 10 AND 11 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) BETWEEN 10 AND 11
+                             AND  (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) BETWEEN 10 AND 11
+                             THEN 1 ELSE 0 END)
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE {_TODAY_FILTER}
+            """)
+            hr = cur.fetchone()
+            hoa_pred = hr[0] or 0
+            hoa_wins = hr[1] or 0
+
+        # ── P76: Confidence gap hôm nay ───────────────────────────
+        avg_conf_today = None
+        if _USE_PG:
+            cur.execute(f"""
+                SELECT AVG(p.confidence)
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE {_TODAY_FILTER} AND p.confidence IS NOT NULL
+            """)
+            cr = cur.fetchone()
+            if cr and cr[0]: avg_conf_today = float(cr[0])
+
+        # ── P76: Best/worst voter hôm nay ─────────────────────────
+        best_voter = worst_voter = None
+        if _USE_PG:
+            cur.execute(f"""
+                SELECT p.vote_breakdown,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE {_TODAY_FILTER} AND p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            """)
+            vrows = cur.fetchall()
+            from collections import defaultdict as _dd
+            vacc = _dd(lambda: {'w': 0, 't': 0})
+            for vb_raw, act_sz in vrows:
+                try:
+                    vb  = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+                    avs = (vb or {}).get('all_votes') or {}
+                    for vname, vsz in avs.items():
+                        vacc[vname]['t'] += 1
+                        if vsz == act_sz: vacc[vname]['w'] += 1
+                except Exception:
+                    continue
+            rated_voters = [(n, d['w']/d['t'], d['t']) for n, d in vacc.items() if d['t'] >= 5]
+            if rated_voters:
+                best_voter  = max(rated_voters, key=lambda x: x[1])
+                worst_voter = min(rated_voters, key=lambda x: x[1])
+
+        # ── P76: LON excess từ adaptive cache ─────────────────────
+        try:
+            from prediction_service import _adaptive_thresh_cache as _atc
+            _at = _atc or {}
+        except Exception:
+            _at = {}
+
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -2130,6 +2196,35 @@ def daily_summary():
         # Rolling context
         wr100_line = f"📈 Rolling 100 kỳ: <b>{wr100*100:.1f}%</b>  {('✅' if wr100 >= BASELINE else '⚠️')}\n" if wr100 else ""
 
+        # ── P76: Build extra lines ─────────────────────────────────
+        hoa_line = ""
+        if hoa_pred > 0:
+            hoa_wr_str = f"{hoa_wins/hoa_pred*100:.0f}%" if hoa_pred >= 5 else "n<5"
+            hoa_icon   = '🟢' if hoa_pred >= 5 and hoa_wins/hoa_pred >= 0.35 else '🔴'
+            hoa_line   = f"{hoa_icon} HOA hôm nay: dự {hoa_pred} lần · thắng {hoa_wins} ({hoa_wr_str})\n"
+
+        conf_line = ""
+        if avg_conf_today is not None:
+            gap      = avg_conf_today - win_rate
+            gap_icon = '🟡' if abs(gap) < 0.05 else ('🔴' if gap > 0.05 else '🟢')
+            conf_line = (f"{gap_icon} Confidence gap: avg conf {avg_conf_today*100:.1f}% "
+                         f"vs WR {win_rate*100:.1f}% → gap <b>{gap*100:+.1f}%</b>\n")
+
+        voter_line = ""
+        if best_voter and worst_voter:
+            bn, bwr, bt = best_voter
+            wn, wwr, wt = worst_voter
+            voter_line = (f"🏆 Best voter: <b>{bn}</b> {bwr*100:.0f}% ({bt} kỳ)\n"
+                          f"📉 Worst voter: <b>{wn}</b> {wwr*100:.0f}% ({wt} kỳ)\n")
+
+        excess_line = ""
+        consec = _at.get('consecutive_excess', 0)
+        tune_k = _at.get('tune_k', 0.0)
+        if consec > 0 or tune_k > 0.4:
+            ex_icon    = '🔴' if consec >= 3 else ('🟡' if consec >= 1 else '🟢')
+            excess_line = (f"{ex_icon} LON excess: {consec} chu kỳ liên tiếp · "
+                           f"TUNE_K={tune_k}\n")
+
         msg = (
             f"{status_icon} <b>TỔNG KẾT {now_vn.strftime('%d/%m/%Y')}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
@@ -2139,9 +2234,13 @@ def daily_summary():
             f"🎲 Đúng tổng: {sum_wins}/{total} ({sum_win_rate*100:.1f}%)\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"{size_line}"
+            f"{hoa_line}"
             f"{wr100_line}"
             f"🔥 Win streak max: <b>{max_win}</b>  ❄️ Loss streak max: <b>{max_loss}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
+            f"{conf_line}"
+            f"{voter_line}"
+            f"{excess_line}"
             f"20 kỳ cuối: {trail}\n"
             f"🕐 {now_vn.strftime('%H:%M')} VN"
         )
