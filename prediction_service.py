@@ -229,6 +229,11 @@ _MOMENTUM_THRESHOLD    = 8     # alert when same SIZE predicted this many times 
 _MOMENTUM_COOLDOWN_SEC = 3600  # 1h cooldown per SIZE
 _last_momentum_alert: dict = {}  # {size: last_alert_ts}
 
+# ── P94: Prediction gap alert ────────────────────────────────
+_GAP_THRESHOLD_MIN     = 12    # alert when last draw is >12 min old during active hours
+_GAP_COOLDOWN_SEC      = 1800  # 30 min between alerts
+_last_gap_alert_ts: float = 0.0
+
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
 _adaptive_thresh_ts: int = 0
@@ -1140,8 +1145,45 @@ def _send_explain_breakdown(db, telegram, draw_number: int):
 
 # ── Main: 1 chu kỳ dự đoán ───────────────────────────────────
 def run_prediction_cycle() -> dict:
+    import time as _time
     db       = DatabaseManager()
     telegram = TelegramBot()
+
+    # ── P94: Prediction gap alert — check at cycle start ─────
+    try:
+        global _last_gap_alert_ts
+        vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
+        if 6 <= vn_hour < 22:  # active hours only
+            _now_ts = _time.time()
+            if (_now_ts - _last_gap_alert_ts) >= _GAP_COOLDOWN_SEC:
+                conn_g = db.get_connection()
+                cur_g  = conn_g.cursor()
+                if config.DATABASE_URL:
+                    cur_g.execute("""
+                        SELECT draw_time FROM draw_history
+                        ORDER BY draw_number DESC LIMIT 1
+                    """)
+                    row_g = cur_g.fetchone()
+                    if row_g and row_g[0]:
+                        last_draw_time = row_g[0]
+                        if hasattr(last_draw_time, 'tzinfo') and last_draw_time.tzinfo is None:
+                            last_draw_time = last_draw_time.replace(tzinfo=timezone.utc)
+                        age_min = (datetime.now(timezone.utc) - last_draw_time.astimezone(timezone.utc)).total_seconds() / 60
+                        if age_min > _GAP_THRESHOLD_MIN:
+                            _last_gap_alert_ts = _now_ts
+                            telegram.send_message(
+                                f"⏰ <b>PREDICTION GAP ALERT · P94</b>\n"
+                                f"━━━━━━━━━━━━━━━━\n"
+                                f"Kỳ cuối cách đây <b>{age_min:.0f} phút</b> (ngưỡng {_GAP_THRESHOLD_MIN}p)\n"
+                                f"Giờ VN: {vn_hour}h — đang trong active hours\n"
+                                f"━━━━━━━━━━━━━━━━\n"
+                                f"⚠️ Sync có thể bị lỗi. Kiểm tra sync_to_supabase.py.\n"
+                                f"🔕 Alert tắt 30 phút."
+                            )
+                            logger.warning("P94 gap alert: last draw %.0f min ago", age_min)
+                conn_g.close()
+    except Exception as _ge:
+        logger.debug("P94 gap alert error: %s", _ge)
 
     # ── Bước 1: Auto-process các kết quả còn pending ─────────
     conn = db.get_connection()
