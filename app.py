@@ -2800,6 +2800,7 @@ def _tg_main_keyboard():
             ],
             [
                 {"text": "📈 Trend", "callback_data": "/trend"},
+                {"text": "📅 Day/Hour", "callback_data": "/dow"},
             ],
         ]
     }
@@ -3321,6 +3322,114 @@ def _tg_cmd_trend(conn, reply):
     reply(msg)
 
 
+# ── Telegram /dow ─────────────────────────────────────────────
+def _tg_cmd_dow(conn, reply, n: int = 500):
+    """P74: WR by day-of-week + HOA by hour summary."""
+    from zoneinfo import ZoneInfo
+    from collections import defaultdict
+    cur = conn.cursor()
+    n   = max(200, min(n, 2000))
+
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    # ── 1. WR by DOW ──
+    cur.execute("""
+        SELECT
+            EXTRACT(DOW FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS dow,
+            COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win
+        FROM prediction_results pr
+        JOIN draw_history dh ON dh.draw_number = pr.draw_number
+        WHERE pr.actual_numbers IS NOT NULL
+        ORDER BY pr.draw_number DESC LIMIT %s
+    """, (n,))
+    dow_rows = cur.fetchall()
+
+    dow_data: dict = defaultdict(lambda: {'total': 0, 'wins': 0})
+    for dow, is_win in dow_rows:
+        d = dow_data[int(dow)]
+        d['total'] += 1
+        if is_win: d['wins'] += 1
+
+    DOW_LABELS = {0: 'CN', 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7'}
+    DOW_ORDER  = [1, 2, 3, 4, 5, 6, 0]
+    BASELINE   = 0.375
+    today_dow  = int(datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%w'))
+
+    dow_lines = []
+    for d in DOW_ORDER:
+        dd   = dow_data.get(d, {'total': 0, 'wins': 0})
+        t, w = dd['total'], dd['wins']
+        if t < 5:
+            continue
+        wr   = w / t
+        diff = (wr - BASELINE) * 100
+        icon = '🟢' if wr >= 0.40 else ('🟡' if wr >= BASELINE else '🔴')
+        today_mark = ' ◀ hôm nay' if d == today_dow else ''
+        dow_lines.append(
+            f"{icon} <b>{DOW_LABELS[d]}</b>: {wr*100:.1f}% ({diff:+.1f}%) · {w}/{t}{today_mark}"
+        )
+
+    # ── 2. HOA WR by hour — top 3 best + top 3 worst ──
+    cur.execute("""
+        SELECT
+            EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+            CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11
+                 AND  (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) >= 10
+                 THEN TRUE ELSE FALSE END AS pred_hoa,
+            CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11
+                 AND  (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) >= 10
+                 THEN TRUE ELSE FALSE END AS actual_hoa
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        JOIN draw_history dh ON dh.draw_number = p.draw_number
+        WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    hour_rows = cur.fetchall()
+
+    hour_data: dict = defaultdict(lambda: {'pred_hoa': 0, 'hoa_wins': 0})
+    for vn_hour, pred_hoa, actual_hoa in hour_rows:
+        h = hour_data[int(vn_hour)]
+        if pred_hoa:
+            h['pred_hoa'] += 1
+            if actual_hoa: h['hoa_wins'] += 1
+
+    # Compute HOA WR per hour, filter ≥ 5 predictions
+    hour_rated = []
+    for h in range(6, 23):
+        hd = hour_data.get(h, {'pred_hoa': 0, 'hoa_wins': 0})
+        p  = hd['pred_hoa']
+        if p < 5: continue
+        wr = hd['hoa_wins'] / p
+        hour_rated.append((h, p, wr))
+
+    hour_rated.sort(key=lambda x: x[2], reverse=True)
+    top3_best  = hour_rated[:3]
+    top3_worst = hour_rated[-3:][::-1]  # lowest WR first when reversed
+
+    def fmt_hour(hr_list, icon):
+        lines = []
+        for h, p, wr in hr_list:
+            lines.append(f"  {icon} {h}h: <b>{wr*100:.0f}%</b> ({p} lần dự HOA)")
+        return lines
+
+    now_str = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+    msg = (
+        f"📅 <b>WR BY DAY · HOA BY HOUR</b> · {now_str}\n"
+        f"<i>n={n} kỳ · baseline {BASELINE*100:.0f}%</i>\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"<b>Win rate theo thứ:</b>\n"
+        + '\n'.join(dow_lines) + '\n'
+        + f"━━━━━━━━━━━━━━━━\n"
+        + f"<b>HOA WR theo giờ:</b>\n"
+        + (f"Top tốt:\n" + '\n'.join(fmt_hour(top3_best, '🟢')) + '\n' if top3_best else '')
+        + (f"Top yếu:\n" + '\n'.join(fmt_hour(top3_worst, '🔴')) if top3_worst else '')
+    )
+    reply(msg)
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -3602,7 +3711,7 @@ def telegram_webhook():
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -3628,6 +3737,10 @@ def telegram_webhook():
                     _tg_cmd_compare(conn2, reply, n)
                 elif cmd == "/trend":
                     _tg_cmd_trend(conn2, reply)
+                elif cmd == "/dow":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
+                    _tg_cmd_dow(conn2, reply, n)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
