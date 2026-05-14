@@ -3216,6 +3216,7 @@ def _tg_main_keyboard():
                 {"text": "📈 Trend", "callback_data": "/trend"},
                 {"text": "📅 Day/Hour", "callback_data": "/dow"},
                 {"text": "📐 Calibration", "callback_data": "/calibration"},
+                {"text": "🔍 Explain", "callback_data": "/explain"},
             ],
         ]
     }
@@ -3845,6 +3846,127 @@ def _tg_cmd_dow(conn, reply, n: int = 500):
     reply(msg)
 
 
+# ── Telegram /explain ─────────────────────────────────────────
+def _tg_cmd_explain(conn, reply):
+    """P84: Detailed vote breakdown for the latest prediction."""
+    import json as _json, ast as _ast
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT p.draw_number, p.predicted_numbers, p.confidence,
+               p.vote_breakdown, pr.is_win, pr.actual_numbers
+        FROM predictions p
+        LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+        ORDER BY p.draw_number DESC LIMIT 1
+    """)
+    row = cur.fetchone()
+    if not row:
+        reply("⚠️ Chưa có dự đoán nào.")
+        return
+
+    draw_num, pred_nums, conf, vb_raw, is_win, actual = row
+
+    try:
+        vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+    except Exception:
+        vb = {}
+
+    if isinstance(pred_nums, str):
+        pred_nums = _ast.literal_eval(pred_nums)
+
+    pred_sum = sum(pred_nums)
+    pred_size = 'NHO' if pred_sum <= 9 else ('HOA' if pred_sum <= 11 else 'LON')
+    SIZE_VI   = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+    SIZE_EMJ  = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
+
+    conf_str   = f"{conf:.1%}" if conf else "N/A"
+    nums_str   = " · ".join(str(n) for n in pred_nums)
+    vote_share = vb.get('vote_share', 0)
+    majority   = vb.get('majority_size', pred_size)
+    size_w     = vb.get('size_weights', {})
+    sw_total   = sum(size_w.values()) or 1
+
+    # ── Result line ──
+    if is_win is None:
+        result_line = "⏳ Chưa có kết quả"
+    else:
+        if isinstance(actual, str):
+            actual = _ast.literal_eval(actual or "[]")
+        act_str  = " · ".join(str(n) for n in actual)
+        act_size = 'NHO' if sum(actual) <= 9 else ('HOA' if sum(actual) <= 11 else 'LON')
+        result_line = (f"✅ THẮNG — thực tế: <b>{act_str}</b> ({SIZE_VI.get(act_size, act_size)})"
+                       if is_win else
+                       f"❌ THUA — thực tế: <b>{act_str}</b> ({SIZE_VI.get(act_size, act_size)})")
+
+    # ── Per-voter detail ──
+    detail = vb.get('all_votes_detail', {})
+    VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+    voter_lines = []
+    for vname in VOTER_ORDER:
+        d = detail.get(vname)
+        if d is None:
+            continue
+        sz       = d.get('size', '?')
+        c        = d.get('conf', 0)
+        mult     = d.get('mult', 1.0)
+        eff_pct  = d.get('eff_w_pct', 0)
+        streak   = d.get('streak', 0)
+        decay    = d.get('decay', 1.0)
+        won      = d.get('winner', False)
+        icon     = '✅' if won else '❌'
+        s_emj    = SIZE_EMJ.get(sz, '⚪')
+        decay_str = f" decay {decay:.2f}×" if decay < 1.0 else ""
+        streak_str = f" {streak}L" if streak > 0 else ""
+        voter_lines.append(
+            f"{icon} <b>{vname}</b>: {s_emj}{sz}  conf {c:.0%}  ×{mult:.2f}{decay_str}{streak_str}  → <b>{eff_pct:.1f}%</b> tổng weight"
+        )
+
+    if vb.get('markov_abstained'):
+        voter_lines.append("⏸ <i>markov abstained (low confidence)</i>")
+
+    # ── SIZE weight bar ──
+    sw_parts = []
+    for sz in ['NHO', 'HOA', 'LON']:
+        w = size_w.get(sz, 0)
+        pct = round(w / sw_total * 100)
+        bar = '█' * max(1, pct // 10)
+        emj = SIZE_EMJ.get(sz, '⚪')
+        bold_open  = '<b>' if sz == majority else ''
+        bold_close = '</b>' if sz == majority else ''
+        sw_parts.append(f"{emj}{bold_open}{sz} {pct}%{bold_close} {bar}")
+
+    # ── Adaptive thresholds ──
+    adaptive = vb.get('adaptive', {})
+    adapt_parts = []
+    if adaptive:
+        if 'tune_k' in adaptive:
+            adapt_parts.append(f"tune_k={adaptive['tune_k']:.2f}")
+        if 'nho_share_min' in adaptive:
+            adapt_parts.append(f"nho_min={adaptive['nho_share_min']:.2f}")
+        if 'hoa_suppress' in adaptive:
+            adapt_parts.append(f"hoa_sup={adaptive['hoa_suppress']:.2f}")
+        if 'consecutive_excess' in adaptive:
+            adapt_parts.append(f"excess={int(adaptive['consecutive_excess'])}")
+
+    lines = [
+        f"🔍 <b>EXPLAIN KỲ #{draw_num}</b>",
+        f"━━━━━━━━━━━━━━━━━━",
+        f"🔢 Số: <b>{nums_str}</b>  Tổng: {pred_sum}",
+        f"{SIZE_EMJ.get(majority,'⚪')} SIZE: <b>{SIZE_VI.get(majority, majority)}</b>  conf <b>{conf_str}</b>  consensus <b>{vote_share:.0%}</b>",
+        "",
+        "📊 <b>SIZE weights:</b>",
+        "  " + "  ".join(sw_parts),
+        "",
+        "🗳 <b>Voters:</b>",
+    ] + [f"  {l}" for l in voter_lines]
+
+    if adapt_parts:
+        lines += ["", f"⚙️ <b>Adaptive:</b> {' · '.join(adapt_parts)}"]
+
+    lines += ["━━━━━━━━━━━━━━━━━━", result_line]
+
+    reply("\n".join(lines))
+
+
 # ── Telegram /calibration ─────────────────────────────────────
 def _tg_cmd_calibration(conn, reply, n: int = 500):
     """P83: Brier score, ECE, confidence vs WR gap per SIZE for last N draws."""
@@ -4222,12 +4344,13 @@ def telegram_webhook():
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
                 "/calibration [N] — Brier score, ECE, confidence gap theo SIZE\n"
+                "/explain  — Giải thích vote breakdown kỳ gần nhất\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -4261,6 +4384,8 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
                     _tg_cmd_calibration(conn2, reply, n)
+                elif cmd == "/explain":
+                    _tg_cmd_explain(conn2, reply)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
