@@ -1570,6 +1570,56 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/prediction-timeline')
+@limiter.limit("30 per minute")
+def prediction_timeline():
+    """P89: Last N predictions with predicted/actual SIZE and win/loss for timeline strip."""
+    try:
+        n    = min(int(request.args.get('n', 40)), 100)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number, p.confidence,
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS pred_size,
+                    CASE
+                        WHEN pr.actual_numbers IS NULL THEN NULL
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS actual_size,
+                    COALESCE(pr.is_win_size, pr.is_win) AS is_win
+                FROM predictions p
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.predicted_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("SELECT NULL, NULL, NULL, NULL, NULL WHERE 0=1")
+        rows = cur.fetchall()
+        conn.close()
+
+        draws = []
+        for draw_num, conf, pred_sz, act_sz, is_win in rows:
+            draws.append({
+                'draw_number': draw_num,
+                'confidence':  round(float(conf), 3) if conf else None,
+                'pred_size':   pred_sz,
+                'actual_size': act_sz,
+                'is_win':      bool(is_win) if is_win is not None else None,
+            })
+
+        # Reverse so oldest is first (left → right = older → newer)
+        draws.reverse()
+        return jsonify({'draws': draws, 'n': len(draws)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/adaptive-state')
 @limiter.limit("30 per minute")
 def adaptive_state():
