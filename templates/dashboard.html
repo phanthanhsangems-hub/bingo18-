@@ -1634,6 +1634,19 @@
       <div id="cal-report-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P80: CALIBRATION BY SIZE -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">CALIBRATION BY SIZE · Brier + confidence gap per NHO/HOA/LON</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab cbs-n active" onclick="loadCalBySize(300)">300</button>
+          <button class="sd-tab cbs-n" onclick="loadCalBySize(500)">500</button>
+          <button class="sd-tab cbs-n" onclick="loadCalBySize(1000)">1000</button>
+        </div>
+      </div>
+      <div id="cbs-body" style="margin-top:8px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P62: CONFIDENCE HISTOGRAM -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2793,6 +2806,76 @@
     body.innerHTML = html;
   }
 
+  // ── P80: Calibration By SIZE ──────────────────────────────
+  let _cbsN = 300;
+  async function loadCalBySize(n) {
+    if (n != null) { _cbsN = n; document.querySelectorAll('.sd-tab.cbs-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/calibration-by-size?n=${_cbsN}`);
+    const body = document.getElementById('cbs-body');
+    if (!body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const sizes  = data.sizes  || {};
+    const LABELS = { NHO: 'NHỎ', HOA: 'HÒA', LON: 'LỚN' };
+    const COLORS = { NHO: 'var(--cyan)', HOA: 'var(--gold)', LON: '#f87171' };
+
+    let html = `<div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:2px">`;
+
+    ['NHO','HOA','LON'].forEach(sz => {
+      const d = sizes[sz];
+      if (!d) return;
+      if (d.error) {
+        html += `<div style="flex:1;min-width:160px;padding:10px 12px;border:1px solid rgba(255,255,255,0.07);border-radius:6px;color:var(--text-dim)"><b>${LABELS[sz]}</b>: ${d.error}</div>`;
+        return;
+      }
+      const gap     = d.gap;
+      const gapCol  = Math.abs(gap) < 0.04 ? 'var(--green)' : (gap > 0 ? 'var(--red)' : 'var(--cyan)');
+      const gapTxt  = (gap > 0 ? '+' : '') + (gap * 100).toFixed(1) + '%';
+      const bsCol   = d.brier_skill != null ? (d.brier_skill >= 0.05 ? 'var(--green)' : (d.brier_skill >= 0 ? 'var(--gold)' : 'var(--red)')) : 'var(--text-dim)';
+      const bsTxt   = d.brier_skill != null ? (d.brier_skill >= 0 ? '+' : '') + (d.brier_skill * 100).toFixed(1) + '%' : '—';
+      const col     = COLORS[sz];
+
+      // Mini reliability bars (5 bins)
+      const BAR_W = 80;
+      let binsHtml = `<div style="margin-top:6px;font-size:9px;color:var(--text-dim)">Reliability bins:</div><div style="display:flex;gap:2px;align-items:flex-end;height:32px;margin-top:2px">`;
+      (d.bins || []).forEach(b => {
+        if (!b.count) { binsHtml += `<div style="width:${BAR_W/5}px;height:2px;background:rgba(255,255,255,0.1);border-radius:1px"></div>`; return; }
+        const aH  = Math.round(b.actual_wr  * 32);
+        const cH  = Math.round(b.mean_conf  * 32);
+        const over = b.mean_conf - b.actual_wr;
+        const bc  = Math.abs(over) < 0.05 ? 'var(--green)' : (over > 0 ? 'var(--red)' : 'var(--cyan)');
+        binsHtml += `<div style="width:${Math.floor(BAR_W/5) - 1}px;position:relative;height:32px" title="${(b.conf_lo*100).toFixed(0)}–${(b.conf_hi*100).toFixed(0)}%: conf=${(b.mean_conf*100).toFixed(0)}% WR=${b.actual_wr!=null?(b.actual_wr*100).toFixed(0)+'%':'—'}">
+          <div style="position:absolute;bottom:0;width:100%;height:${aH}px;background:${col};opacity:0.6;border-radius:1px"></div>
+          <div style="position:absolute;bottom:${cH - 1}px;width:100%;height:2px;background:${bc};border-radius:1px"></div>
+        </div>`;
+      });
+      binsHtml += `</div>`;
+
+      html += `<div style="flex:1;min-width:180px;padding:10px 14px;border:1px solid rgba(255,255,255,0.07);border-radius:6px;background:rgba(255,255,255,0.02)">
+        <div style="font-size:var(--fs-sm);font-weight:700;color:${col};margin-bottom:6px">${LABELS[sz]} <span style="color:var(--text-dim);font-weight:400;font-size:var(--fs-xs)">(n=${d.n})</span></div>
+        <div style="display:flex;flex-direction:column;gap:3px;font-size:var(--fs-xs)">
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--text-dim)">Avg conf</span><b>${(d.avg_conf*100).toFixed(1)}%</b>
+          </div>
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--text-dim)">Actual WR</span><b>${(d.actual_wr*100).toFixed(1)}%</b>
+          </div>
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--text-dim)">Gap</span><b style="color:${gapCol}">${gapTxt}</b>
+          </div>
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--text-dim)">Brier skill</span><b style="color:${bsCol}">${bsTxt}</b>
+          </div>
+        </div>
+        ${binsHtml}
+      </div>`;
+    });
+
+    html += `</div>`;
+    html += `<div style="margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">Bar = actual WR · line = avg conf per bin · gap &lt; ±4% = 🟢 calibrated</div>`;
+    body.innerHTML = html;
+  }
+
   // ── P62: Confidence Histogram ──
   let _chN = 200;
   async function loadConfHist(n) {
@@ -3409,6 +3492,7 @@
       loadVoterStats(),
       loadCalibration(),
       loadCalibrationReport(),
+      loadCalBySize(),
       loadConfHist(),
       loadVoterCompare(),
       loadSizeAccTrend(),

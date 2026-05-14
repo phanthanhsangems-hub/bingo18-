@@ -945,6 +945,95 @@ def calibration_report():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/calibration-by-size')
+@limiter.limit("20 per minute")
+def calibration_by_size():
+    """P80: Per-SIZE Brier score, avg confidence vs actual WR, calibration gap."""
+    try:
+        n    = min(int(request.args.get('n', 500)), 2000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    p.confidence,
+                    COALESCE(pr.is_win_size, FALSE) AS is_win
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    p.confidence,
+                    COALESCE(pr.is_win_size, 0) AS is_win
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.confidence IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        buckets = defaultdict(list)  # {pred_size: [(conf, is_win), ...]}
+        for pred_sz, conf, is_win in rows:
+            if pred_sz in ('NHO', 'HOA', 'LON'):
+                buckets[pred_sz].append((float(conf), bool(is_win)))
+
+        result = {}
+        for sz, pairs in buckets.items():
+            if len(pairs) < 5:
+                result[sz] = {'n': len(pairs), 'error': 'insufficient data'}
+                continue
+            confs   = [p[0] for p in pairs]
+            wins    = [p[1] for p in pairs]
+            t       = len(pairs)
+            avg_conf = sum(confs) / t
+            actual_wr = sum(wins) / t
+            brier    = sum((c - int(w)) ** 2 for c, w in pairs) / t
+            baseline_brier = actual_wr * (1 - actual_wr)
+            brier_skill = round(1 - brier / baseline_brier, 3) if baseline_brier > 0 else None
+            gap = round(avg_conf - actual_wr, 4)
+
+            # 5-bin reliability (20% width each)
+            bins = [{'conf_lo': i/5, 'conf_hi': (i+1)/5, 'count': 0, 'wins': 0,
+                     'mean_conf': 0.0, 'actual_wr': None} for i in range(5)]
+            for c, w in pairs:
+                bi = min(int(c * 5), 4)
+                bins[bi]['count'] += 1
+                bins[bi]['wins']  += int(w)
+                bins[bi]['mean_conf'] += c
+            for b in bins:
+                if b['count'] > 0:
+                    b['mean_conf'] = round(b['mean_conf'] / b['count'], 3)
+                    b['actual_wr'] = round(b['wins'] / b['count'], 3)
+
+            result[sz] = {
+                'n':             t,
+                'avg_conf':      round(avg_conf, 4),
+                'actual_wr':     round(actual_wr, 4),
+                'gap':           gap,
+                'brier':         round(brier, 4),
+                'brier_skill':   brier_skill,
+                'baseline_brier': round(baseline_brier, 4),
+                'bins':          bins,
+            }
+
+        return jsonify({'sizes': result, 'n': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/confidence-histogram')
 @limiter.limit("20 per minute")
 def confidence_histogram():
