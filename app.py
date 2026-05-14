@@ -4008,90 +4008,158 @@ def _tg_cmd_voters(conn, reply):
 
 # ── Telegram /trend ───────────────────────────────────────────
 def _tg_cmd_trend(conn, reply):
-    """P71: Hiển thị confidence trend, LON excess, adaptive status, rolling WR."""
+    """P97: WR trend (200/100/50), SIZE bias delta, voter conf shift, verdict."""
+    import json as _json
     from zoneinfo import ZoneInfo
+    from collections import defaultdict
     cur = conn.cursor()
+    BASELINE = 0.375
 
-    # ── 1. Rolling WR: 3 windows × 20 draws ──
+    # ── 1. WR trend: windows 200 / 100 / 50 ──
     cur.execute(
         "SELECT draw_number, COALESCE(is_win_size, is_win, FALSE) "
-        "FROM prediction_results ORDER BY draw_number DESC LIMIT 60"
+        "FROM prediction_results ORDER BY draw_number DESC LIMIT 200"
     )
-    pr_rows = cur.fetchall()
-    windows = []
-    for i in range(0, min(60, len(pr_rows)), 20):
-        chunk = pr_rows[i:i + 20]
-        if len(chunk) < 10:
-            continue
-        wins  = sum(1 for _, w in chunk if w)
-        total = len(chunk)
-        draw_lo = chunk[-1][0]
-        draw_hi = chunk[0][0]
-        windows.append((draw_lo, draw_hi, wins, total, wins / total))
-    windows.reverse()  # oldest first
+    pr_rows = cur.fetchall()  # newest first
 
-    # ── 2. Avg confidence vs actual SIZE WR (last 50 evaluated) ──
+    def _wr_window(rows, n):
+        chunk = rows[:n]
+        if not chunk:
+            return None
+        wins = sum(1 for _, w in chunk if w)
+        return wins, len(chunk), wins / len(chunk)
+
+    wr200 = _wr_window(pr_rows, 200)
+    wr100 = _wr_window(pr_rows, 100)
+    wr50  = _wr_window(pr_rows, 50)
+
+    def _wr_icon(wr):
+        return '🟢' if wr >= 0.40 else ('🟡' if wr >= BASELINE else '🔴')
+
+    def _trend_arrow(a, b):
+        if a is None or b is None:
+            return ''
+        diff = b[2] - a[2]
+        return ' ↑↑' if diff > 0.04 else (' ↑' if diff > 0.01 else (' ↓↓' if diff < -0.04 else (' ↓' if diff < -0.01 else ' →')))
+
+    wr_lines = []
+    for label, w in [('200', wr200), ('100', wr100), ('50', wr50)]:
+        if w:
+            icon = _wr_icon(w[2])
+            diff = (w[2] - BASELINE) * 100
+            wr_lines.append(f"{icon} {label:>3} kỳ: <b>{w[2]*100:.1f}%</b> ({diff:+.0f}%){_trend_arrow({'200':None,'100':wr200,'50':wr100}[label], w)}")
+
+    # ── 2. SIZE bias: predicted vs actual (last 100 evaluated) ──
     if USE_POSTGRES:
         cur.execute("""
-            SELECT p.confidence, pr.is_win_size
+            SELECT p.predicted_size, pr.actual_size
             FROM predictions p
             JOIN prediction_results pr ON pr.prediction_id = p.id
-            WHERE p.confidence IS NOT NULL AND pr.is_win_size IS NOT NULL
+            WHERE p.predicted_size IS NOT NULL AND pr.actual_size IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 100
+        """)
+    else:
+        cur.execute("""
+            SELECT p.predicted_size, pr.actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.predicted_size IS NOT NULL AND pr.actual_size IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 100
+        """)
+    size_rows = cur.fetchall()
+    pred_counts: dict = defaultdict(int)
+    act_counts:  dict = defaultdict(int)
+    for ps, as_ in size_rows:
+        pred_counts[ps] += 1
+        act_counts[as_]  += 1
+    n_size = len(size_rows) or 1
+    bias_lines = []
+    for sz, color in [('NHO', '🔵'), ('HOA', '🟡'), ('LON', '🔴')]:
+        p_pct = pred_counts[sz] / n_size * 100
+        a_pct = act_counts[sz]  / n_size * 100
+        delta = p_pct - a_pct
+        arrow = '↑' if delta > 2 else ('↓' if delta < -2 else '→')
+        bias_lines.append(f"{color} {sz}: pred <b>{p_pct:.0f}%</b> vs act <b>{a_pct:.0f}%</b>  Δ<b>{delta:+.0f}%</b>{arrow}")
+
+    # ── 3. Voter conf shift: last 50 preds split into 2 batches of 25 ──
+    if USE_POSTGRES:
+        cur.execute("""
+            SELECT p.vote_breakdown
+            FROM predictions p
+            WHERE p.vote_breakdown IS NOT NULL
             ORDER BY p.draw_number DESC LIMIT 50
         """)
     else:
         cur.execute("""
-            SELECT p.confidence, pr.is_win_size
+            SELECT p.vote_breakdown
             FROM predictions p
-            JOIN prediction_results pr ON pr.prediction_id = p.id
-            WHERE p.confidence IS NOT NULL AND pr.is_win_size IS NOT NULL
+            WHERE p.vote_breakdown IS NOT NULL
             ORDER BY p.draw_number DESC LIMIT 50
         """)
-    conf_rows = cur.fetchall()
-    avg_conf = sum(float(r[0]) for r in conf_rows) / len(conf_rows) if conf_rows else 0
-    avg_wr   = sum(1 for r in conf_rows if r[1]) / len(conf_rows) if conf_rows else 0
-    gap      = avg_conf - avg_wr
+    vb_rows = cur.fetchall()  # newest first
+    voter_confs: dict = defaultdict(lambda: [[], []])  # {voter: [[recent_25], [prior_25]]}
+    for idx, (vb_raw,) in enumerate(vb_rows):
+        try:
+            vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            detail = vb.get('all_votes_detail', {})
+            bucket = 0 if idx < 25 else 1
+            for voter, info in detail.items():
+                c = info.get('conf', 0)
+                if c:
+                    voter_confs[voter][bucket].append(float(c))
+        except Exception:
+            pass
 
-    # ── 3. Adaptive thresholds (reuse cached values) ──
-    try:
-        from prediction_service import _adaptive_thresh_cache as _atc
-        at = _atc or {}
-    except Exception:
-        at = {}
-    consec   = at.get('consecutive_excess', 0)
-    tune_k   = at.get('tune_k', 0.0)
-    excess   = at.get('pred_lon_excess', 0.0)
-    nho_min  = at.get('nho_share_min', 0.0)
-    hoa_sup  = at.get('hoa_suppress', 0.0)
+    VOTER_ORDER = ['ml_ensemble', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+    conf_lines = []
+    for voter in VOTER_ORDER:
+        buckets = voter_confs.get(voter)
+        if not buckets or not buckets[0]:
+            continue
+        rec  = sum(buckets[0]) / len(buckets[0])
+        pri  = sum(buckets[1]) / len(buckets[1]) if buckets[1] else None
+        if pri is not None:
+            delta = rec - pri
+            arrow = '↑' if delta > 0.01 else ('↓' if delta < -0.01 else '→')
+            badge = '🔴' if rec < 0.45 else ('🟡' if rec < 0.55 else '🟢')
+            conf_lines.append(f"{badge} {voter:<13} {pri*100:.0f}%→<b>{rec*100:.0f}%</b> {arrow}")
+        else:
+            badge = '🔴' if rec < 0.45 else ('🟡' if rec < 0.55 else '🟢')
+            conf_lines.append(f"{badge} {voter:<13} <b>{rec*100:.0f}%</b>")
 
-    # ── Format ──
-    BASELINE = 0.375
-    now_str  = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+    # ── 4. Verdict ──
+    wr_now  = wr50[2] if wr50 else BASELINE
+    wr_prev = wr100[2] if wr100 else BASELINE
+    wr_trend_up = wr_now > wr_prev + 0.01
+    wr_trend_dn = wr_now < wr_prev - 0.01
+    nho_delta = pred_counts['NHO'] / n_size - act_counts['NHO'] / n_size
+    lon_delta = pred_counts['LON'] / n_size - act_counts['LON'] / n_size
+    bias_ok   = abs(nho_delta) < 0.05 and abs(lon_delta) < 0.05
 
-    wr_lines = []
-    for draw_lo, draw_hi, wins, total, wr in windows:
-        bar   = '🟢' if wr >= 0.40 else ('🟡' if wr >= BASELINE else '🔴')
-        diff  = (wr - BASELINE) * 100
-        wr_lines.append(f"{bar} #{draw_lo}–{draw_hi}: {wins}/{total} = <b>{wr*100:.0f}%</b> ({diff:+.0f}%)")
+    if wr_now >= 0.42 and wr_trend_up:
+        verdict = "✅ Hệ thống đang TĂNG — tiếp tục theo dõi"
+    elif wr_now < BASELINE and wr_trend_dn:
+        verdict = "⚠️ Hệ thống đang SUY — xem xét /calibration"
+    elif not bias_ok:
+        worst = 'LON' if abs(lon_delta) > abs(nho_delta) else 'NHO'
+        verdict = f"🔶 WR ổn nhưng SIZE BIAS {worst} — adaptive đang xử lý"
+    else:
+        verdict = "🔵 Hệ thống BÌNH THƯỜNG — không có cảnh báo"
 
-    conf_icon  = '🟡' if abs(gap) < 0.05 else ('🔴' if gap > 0.05 else '🟢')
-    excess_icon = '🔴' if consec >= 3 else ('🟡' if consec >= 1 else '🟢')
-    tune_icon   = '🔴' if tune_k >= 0.85 else ('🟡' if tune_k >= 0.55 else '🟢')
-
+    now_str = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
     msg = (
-        f"📈 <b>TREND REPORT</b> · {now_str}\n"
+        f"📈 <b>TREND</b> · {now_str}\n"
         f"━━━━━━━━━━━━━━━━\n"
-        f"<b>Rolling Win Rate (20 kỳ/cửa sổ):</b>\n"
+        f"<b>Win Rate (cửa sổ):</b>\n"
         + '\n'.join(wr_lines) + '\n'
-        f"━━━━━━━━━━━━━━━━\n"
-        f"<b>Confidence vs WR (50 kỳ gần nhất):</b>\n"
-        f"{conf_icon} avg conf: <b>{avg_conf*100:.1f}%</b> · actual WR: <b>{avg_wr*100:.1f}%</b>\n"
-        f"   gap: <b>{gap*100:+.1f}%</b> {'(over-confident)' if gap > 0.05 else ('(under-confident)' if gap < -0.05 else '(calibrated ✓)')}\n"
-        f"━━━━━━━━━━━━━━━━\n"
-        f"<b>LON Excess / Auto-Tune:</b>\n"
-        f"{excess_icon} consecutive excess: <b>{consec}</b> chu kỳ\n"
-        f"{tune_icon} TUNE_K: <b>{tune_k}</b> · pred_lon_excess: <b>{excess*100:+.1f}%</b>\n"
-        f"   nho_share_min: <b>{nho_min:.0%}</b> · hoa_suppress: <b>{hoa_sup:.0%}</b>"
+        + f"━━━━━━━━━━━━━━━━\n"
+        f"<b>SIZE Bias (100 kỳ):</b>\n"
+        + '\n'.join(bias_lines) + '\n'
+        + f"━━━━━━━━━━━━━━━━\n"
+        f"<b>Voter Conf (25→25 kỳ):</b>\n"
+        + '\n'.join(conf_lines) + '\n'
+        + f"━━━━━━━━━━━━━━━━\n"
+        + verdict
     )
     reply(msg)
 
