@@ -3635,6 +3635,7 @@ def _tg_main_keyboard():
                 {"text": "🏥 Health", "callback_data": "/health"},
                 {"text": "🏆 Top", "callback_data": "/top"},
                 {"text": "📋 Recap 100", "callback_data": "/recap 100"},
+                {"text": "⚙️ AutoTune", "callback_data": "/autotune"},
             ],
         ]
     }
@@ -4256,6 +4257,127 @@ def _tg_cmd_trend(conn, reply):
         + verdict
     )
     reply(msg)
+
+
+# ── Telegram /autotune ────────────────────────────────────────
+def _tg_cmd_autotune(conn, reply):
+    """P101: Current adaptive state + 3-batch trend + commentary."""
+    import json as _json
+    from zoneinfo import ZoneInfo
+    cur = conn.cursor()
+
+    # ── 1. Current state from cache ──
+    try:
+        from prediction_service import _adaptive_thresh_cache as _atc
+        cur_state = dict(_atc or {})
+    except Exception:
+        cur_state = {}
+
+    # ── 2. Batch trend: last 75 predictions → 3 batches of 25 ──
+    cur.execute(
+        "SELECT draw_number, vote_breakdown FROM predictions "
+        "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 75"
+        if USE_POSTGRES else
+        "SELECT draw_number, vote_breakdown FROM predictions "
+        "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 75"
+    )
+    vb_rows = list(reversed(cur.fetchall()))  # oldest first
+
+    FIELDS  = ['tune_k', 'hoa_suppress', 'nho_share_min', 'pred_lon_excess', 'consecutive_excess']
+    batches = []
+    for i in range(0, len(vb_rows), 25):
+        chunk = vb_rows[i:i + 25]
+        if len(chunk) < 10:
+            continue
+        sums  = {f: 0.0 for f in FIELDS}
+        count = 0
+        for dn, vb_raw in chunk:
+            try:
+                vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                at = vb.get('adaptive') or {}
+                for f in FIELDS:
+                    v = at.get(f)
+                    if v is not None:
+                        sums[f] += float(v)
+                count += 1
+            except Exception:
+                pass
+        if count:
+            batches.append({f: sums[f] / count for f in FIELDS} | {'draw_start': chunk[0][0], 'draw_end': chunk[-1][0]})
+
+    # ── 3. Format ──
+    now_str = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+
+    # Current state block
+    tk   = cur_state.get('tune_k', 0)
+    hs   = cur_state.get('hoa_suppress', 0)
+    nm   = cur_state.get('nho_share_min', 0)
+    lx   = cur_state.get('pred_lon_excess', 0)
+    nx   = cur_state.get('pred_nho_excess', 0)
+    ce   = cur_state.get('consecutive_excess', 0)
+    hour = cur_state.get('tod_hour')
+    hr_s = f" (h{hour:02d})" if hour is not None else ""
+
+    tk_icon  = '🔴' if tk >= 0.80 else ('🟡' if tk >= 0.40 else '🟢')
+    ce_icon  = '🔴' if ce >= 3 else ('🟡' if ce >= 1 else '🟢')
+    lx_icon  = '🔴' if lx > 0.08 else ('🟡' if lx > 0.03 else '🟢')
+
+    cur_lines = [
+        f"⚙️ <b>AUTO-TUNE</b>{hr_s} · {now_str}",
+        "━━━━━━━━━━━━━━━━",
+        "<b>Trạng thái hiện tại:</b>",
+        f"  {tk_icon} tune_k:      <b>{tk:.2f}</b>",
+        f"  📊 hoa_sup:    <b>{hs:.1%}</b>",
+        f"  📊 nho_min:    <b>{nm:.1%}</b>",
+        f"  {lx_icon} LON Δ:      <b>{lx*100:+.1f}%</b>",
+        f"  📊 NHO Δ:     <b>{nx*100:+.1f}%</b>",
+        f"  {ce_icon} consec:     <b>{ce}</b> chu kỳ excess",
+    ]
+
+    # Trend table (up to 3 batches)
+    if len(batches) >= 2:
+        cur_lines += ["━━━━━━━━━━━━━━━━", "<b>Xu hướng (lô 25 kỳ):</b>"]
+        labels = [f"#{b['draw_start']}" for b in batches[-3:]]
+        hdr    = "  " + "  ".join(f"{l:>8}" for l in labels)
+        cur_lines.append(hdr)
+
+        ROWS = [
+            ('tune_k',         'tune_k',   lambda v: f"{v:.2f}"),
+            ('hoa_suppress',   'hoa_sup',  lambda v: f"{v:.0%}"),
+            ('nho_share_min',  'nho_min',  lambda v: f"{v:.0%}"),
+            ('pred_lon_excess','LON Δ',    lambda v: f"{v*100:+.1f}%"),
+            ('consecutive_excess','consec',lambda v: f"{v:.0f}"),
+        ]
+        for key, label, fmt in ROWS:
+            vals = [b.get(key, 0) for b in batches[-3:]]
+            # pad to 3 if fewer batches
+            while len(vals) < 3:
+                vals.insert(0, None)
+            cells = [f"{fmt(v):>8}" if v is not None else "       –" for v in vals]
+            # trend arrow between last two
+            if vals[-1] is not None and vals[-2] is not None:
+                diff = vals[-1] - vals[-2]
+                arrow = '↑' if diff > 0.005 else ('↓' if diff < -0.005 else '→')
+            else:
+                arrow = ''
+            cur_lines.append(f"  {label:<9} {'  '.join(cells)} {arrow}")
+
+    # ── 4. Commentary ──
+    if not cur_state:
+        verdict = "⚪ Chưa có dữ liệu — chạy ít nhất 1 prediction cycle."
+    elif ce >= 3 and tk >= 0.70:
+        verdict = "🔴 Hệ thống đang tích cực chống LON bias — tune_k cao."
+    elif ce >= 1 and lx > 0.05:
+        verdict = "🟡 LON excess đang được xử lý — theo dõi vài kỳ nữa."
+    elif nx > 0.15:
+        verdict = "🟡 NHO đang được predict quá nhiều so với thực tế."
+    elif tk < 0.10 and ce == 0:
+        verdict = "✅ Hệ thống ổn định — không có bias đáng kể."
+    else:
+        verdict = "🔵 Adaptive bình thường — không có cảnh báo."
+
+    cur_lines += ["━━━━━━━━━━━━━━━━", verdict]
+    reply("\n".join(cur_lines))
 
 
 # ── Telegram /dow ─────────────────────────────────────────────
@@ -5238,12 +5360,13 @@ def telegram_webhook():
                 "/health   — Tóm tắt sức khỏe hệ thống + voter + adaptive\n"
                 "/top [N]  — Top 5 high-conf wins + losses (mặc định 500 kỳ)\n"
                 "/recap [N] — Tóm tắt N kỳ: WR, SIZE dist, giờ tốt, voter dẫn đầu\n"
+                "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -5291,6 +5414,8 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 100
                     _tg_cmd_recap(conn2, reply, n)
+                elif cmd == "/autotune":
+                    _tg_cmd_autotune(conn2, reply)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
