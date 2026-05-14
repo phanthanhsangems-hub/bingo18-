@@ -1258,6 +1258,95 @@ def hoa_trend():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/number-frequency')
+@limiter.limit("20 per minute")
+def number_frequency():
+    """P82: Actual vs predicted frequency per number (1-6) for last N draws."""
+    try:
+        n    = min(int(request.args.get('n', 500)), 5000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            # Actual draws
+            cur.execute("""
+                WITH recent AS (
+                    SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT %s
+                )
+                SELECT CAST(v AS INTEGER) AS num, COUNT(*) AS cnt
+                FROM recent, json_array_elements_text(numbers::json) AS v
+                GROUP BY num ORDER BY num
+            """, (n,))
+            actual_rows = cur.fetchall()
+
+            # Predicted numbers (last N predictions with results)
+            cur.execute("""
+                WITH recent AS (
+                    SELECT p.predicted_numbers
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.predicted_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC LIMIT %s
+                )
+                SELECT CAST(v AS INTEGER) AS num, COUNT(*) AS cnt
+                FROM recent, json_array_elements_text(predicted_numbers::json) AS v
+                GROUP BY num ORDER BY num
+            """, (n,))
+            pred_rows = cur.fetchall()
+        else:
+            cur.execute("""
+                SELECT CAST(value AS INTEGER) AS num, COUNT(*) AS cnt
+                FROM (SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT ?)
+                     AS recent, json_each(numbers)
+                GROUP BY num ORDER BY num
+            """, (n,))
+            actual_rows = cur.fetchall()
+            cur.execute("""
+                SELECT CAST(value AS INTEGER) AS num, COUNT(*) AS cnt
+                FROM (SELECT p.predicted_numbers FROM predictions p
+                      JOIN prediction_results pr ON pr.prediction_id = p.id
+                      WHERE p.predicted_numbers IS NOT NULL
+                      ORDER BY p.draw_number DESC LIMIT ?) AS recent,
+                     json_each(predicted_numbers)
+                GROUP BY num ORDER BY num
+            """, (n,))
+            pred_rows = cur.fetchall()
+
+        conn.close()
+
+        actual = {int(r[0]): int(r[1]) for r in actual_rows}
+        pred   = {int(r[0]): int(r[1]) for r in pred_rows}
+
+        act_total  = sum(actual.values()) or 1
+        pred_total = sum(pred.values())   or 1
+        baseline   = round(1 / 6, 4)  # uniform expected frequency per number
+
+        numbers_out = []
+        for num in range(1, 7):
+            a_cnt = actual.get(num, 0)
+            p_cnt = pred.get(num, 0)
+            a_pct = round(a_cnt / act_total, 4)
+            p_pct = round(p_cnt / pred_total, 4)
+            numbers_out.append({
+                'num':          num,
+                'actual_count': a_cnt,
+                'pred_count':   p_cnt,
+                'actual_pct':   a_pct,
+                'pred_pct':     p_pct,
+                'diff':         round(p_pct - a_pct, 4),  # + = over-predict, - = under-predict
+            })
+
+        return jsonify({
+            'numbers':    numbers_out,
+            'n_draws':    n,
+            'act_total':  act_total,
+            'pred_total': pred_total,
+            'baseline':   baseline,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/prediction-heatmap')
 @limiter.limit("20 per minute")
 def prediction_heatmap():

@@ -1685,6 +1685,20 @@
       <div id="phm-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P82: NUMBER FREQUENCY -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">NUMBER FREQUENCY · tần suất số thực tế vs dự đoán</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab nf-n active" onclick="loadNumFreq(200)">200</button>
+          <button class="sd-tab nf-n" onclick="loadNumFreq(500)">500</button>
+          <button class="sd-tab nf-n" onclick="loadNumFreq(1000)">1000</button>
+        </div>
+      </div>
+      <div id="nf-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="nf-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P79: SIZE ACCURACY TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -3175,6 +3189,65 @@
     body.innerHTML = html;
   }
 
+  // ── P82: Number Frequency Comparison ────────────────────
+  let _nfN = 200;
+  async function loadNumFreq(n) {
+    if (n) {
+      _nfN = n;
+      document.querySelectorAll('.nf-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n));
+    }
+    const data = await fetchJSON(`/api/number-frequency?n=${_nfN}`);
+    const sub  = document.getElementById('nf-sub');
+    const body = document.getElementById('nf-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const nums     = data.numbers || [];
+    const baseline = data.baseline || (1/6);
+    const basePct  = (baseline * 100).toFixed(1);
+    sub.innerHTML  = `${(data.n_draws || 0).toLocaleString()} kỳ gần nhất · đường ngang = baseline ${basePct}%`;
+
+    const BAR_MAX_H = 80; // px max bar height
+    const maxPct = Math.max(...nums.map(d => Math.max(d.actual_pct, d.pred_pct)), baseline) * 1.1;
+
+    const barH = (pct) => Math.max(2, Math.round((pct / maxPct) * BAR_MAX_H));
+    const diffColor = (d) => Math.abs(d) < 0.01 ? 'var(--text-dim)' : (d > 0 ? 'var(--red)' : 'var(--cyan)');
+    const diffLabel = (d) => (d >= 0 ? '+' : '') + (d * 100).toFixed(1) + '%';
+
+    const baseH = Math.round((baseline / maxPct) * BAR_MAX_H);
+
+    let html = `<div style="display:flex;gap:12px;align-items:flex-end;justify-content:center;padding:10px 0;position:relative">`;
+
+    nums.forEach(d => {
+      const aH = barH(d.actual_pct);
+      const pH = barH(d.pred_pct);
+      const dCol = diffColor(d.diff);
+      html += `
+        <div style="display:flex;flex-direction:column;align-items:center;gap:2px;min-width:52px">
+          <span style="font-size:var(--fs-xs);color:${dCol};font-weight:600">${diffLabel(d.diff)}</span>
+          <div style="display:flex;gap:3px;align-items:flex-end;height:${BAR_MAX_H}px;position:relative">
+            <div style="width:16px;height:${aH}px;background:var(--cyan);opacity:0.85;border-radius:2px 2px 0 0" title="Thực tế ${(d.actual_pct*100).toFixed(1)}% (${d.actual_count})"></div>
+            <div style="width:16px;height:${pH}px;background:var(--gold);opacity:0.85;border-radius:2px 2px 0 0" title="Dự đoán ${(d.pred_pct*100).toFixed(1)}% (${d.pred_count})"></div>
+            <div style="position:absolute;left:-2px;right:-2px;bottom:${baseH}px;height:1px;background:rgba(160,196,255,0.5);pointer-events:none"></div>
+          </div>
+          <span style="font-size:13px;font-weight:700;color:var(--text-soft)">${d.num}</span>
+          <span style="font-size:var(--fs-xs);color:var(--cyan)">${(d.actual_pct*100).toFixed(1)}%</span>
+          <span style="font-size:var(--fs-xs);color:var(--gold)">${(d.pred_pct*100).toFixed(1)}%</span>
+        </div>`;
+    });
+
+    html += `</div>`;
+    html += `<div style="display:flex;gap:16px;justify-content:center;font-size:var(--fs-xs);color:var(--text-dim);margin-top:4px">
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--cyan);opacity:0.85;vertical-align:middle;margin-right:4px;border-radius:2px"></span>Thực tế</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);opacity:0.85;vertical-align:middle;margin-right:4px;border-radius:2px"></span>Dự đoán</span>
+      <span><span style="display:inline-block;width:10px;height:2px;background:rgba(160,196,255,0.5);vertical-align:middle;margin-right:4px"></span>Baseline ${basePct}%</span>
+      <span style="color:var(--red)">+diff = over-predict</span>
+      <span style="color:var(--cyan)">−diff = under-predict</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P81: Prediction Frequency Heatmap ────────────────────
   async function loadPredHeatmap() {
     const data = await fetchJSON('/api/prediction-heatmap');
@@ -3576,6 +3649,7 @@
       loadCalBySize(),
       loadConfHist(),
       loadVoterCompare(),
+      loadNumFreq(),
       loadPredHeatmap(),
       loadSizeAccTrend(),
       loadWrByDow(),
