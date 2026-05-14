@@ -2987,6 +2987,67 @@ def daily_summary():
         except Exception:
             _at = {}
 
+        # ── P106: SIZE bias delta (pred vs actual today) ───────────
+        size_actual_rows = {}
+        if _USE_PG:
+            cur.execute(f"""
+                SELECT
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size,
+                    COUNT(*) AS cnt
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE {_TODAY_FILTER} AND pr.actual_numbers IS NOT NULL
+                GROUP BY actual_size
+            """)
+            size_actual_rows = {r[0]: r[1] for r in cur.fetchall()}
+
+        # ── P106: Voter conf drift today (last 50 vote_breakdowns) ─
+        voter_drift_lines = []
+        if _USE_PG:
+            cur.execute("""
+                SELECT vote_breakdown FROM predictions
+                WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 50
+            """)
+            vb_drift_rows = cur.fetchall()
+            from collections import defaultdict as _ddd
+            _vc_d = _ddd(lambda: [[], []])
+            for _idx, (vb_raw,) in enumerate(vb_drift_rows):
+                try:
+                    vb = json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                    _det = vb.get('all_votes_detail') or {}
+                    _bkt = 0 if _idx < 25 else 1
+                    for _vn, _vi in _det.items():
+                        _c = _vi.get('conf', 0)
+                        if _c: _vc_d[_vn][_bkt].append(float(_c))
+                except Exception:
+                    pass
+            for _voter, (_rec, _pri) in _vc_d.items():
+                if len(_rec) < 10 or len(_pri) < 10:
+                    continue
+                _rec_avg = sum(_rec) / len(_rec)
+                _pri_avg = sum(_pri) / len(_pri)
+                _drop = _pri_avg - _rec_avg
+                if abs(_drop) >= 0.05:
+                    arrow = '↓' if _drop > 0 else '↑'
+                    badge = '🔴' if _drop > 0.10 else '🟡'
+                    voter_drift_lines.append(f"  {badge} {_voter}: {_pri_avg*100:.0f}%→{_rec_avg*100:.0f}% {arrow}{abs(_drop)*100:.0f}pp")
+
+        # ── P106: Alert digest today ────────────────────────────────
+        alert_today_count = 0
+        alert_recent_msg  = None
+        if _USE_PG:
+            cur.execute("""
+                SELECT COUNT(*), MAX(message), MAX(fired_at)
+                FROM alert_log
+                WHERE fired_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' >= NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh' - INTERVAL '24 hours'
+            """)
+            ar = cur.fetchone()
+            if ar:
+                alert_today_count = ar[0] or 0
+                alert_recent_msg  = ar[1]
+
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -3011,16 +3072,27 @@ def daily_summary():
             yd = (win_rate - ywr) * 100
             yest_line = f"📅 Hôm qua: {ywr*100:.1f}%  →  {('↑' if yd>=0 else '↓')}{abs(yd):.1f}%\n"
 
-        # SIZE breakdown
-        _SL = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}
+        # SIZE breakdown + bias delta
+        _SL = {'NHO': '🔵NHỎ', 'HOA': '🟡HÒA', 'LON': '🔴LỚN'}
         size_line = ""
         if size_rows:
             parts = []
-            for sz in ['LON', 'NHO', 'HOA']:
+            for sz in ['NHO', 'HOA', 'LON']:
                 if sz in size_rows:
                     t, w = size_rows[sz]
                     parts.append(f"{_SL[sz]} {w}/{t}({w/t*100:.0f}%)" if t else f"{_SL[sz]} 0")
             size_line = "📐 SIZE: " + "  ".join(parts) + "\n"
+            # Bias delta
+            bias_parts = []
+            act_total = sum(size_actual_rows.values()) or 1
+            pred_total = sum(t for t, _ in size_rows.values()) or 1
+            for sz in ['NHO', 'HOA', 'LON']:
+                pred_pct = (size_rows.get(sz, (0, 0))[0] / pred_total * 100) if sz in size_rows else 0
+                act_pct  = (size_actual_rows.get(sz, 0) / act_total * 100)
+                delta    = pred_pct - act_pct
+                arrow    = '↑' if delta > 2 else ('↓' if delta < -2 else '→')
+                bias_parts.append(f"{_SL[sz]} Δ{delta:+.0f}%{arrow}")
+            size_line += "  Δ bias: " + "  ".join(bias_parts) + "\n"
 
         # Rolling context
         wr100_line = f"📈 Rolling 100 kỳ: <b>{wr100*100:.1f}%</b>  {('✅' if wr100 >= BASELINE else '⚠️')}\n" if wr100 else ""
@@ -3049,10 +3121,25 @@ def daily_summary():
         excess_line = ""
         consec = _at.get('consecutive_excess', 0)
         tune_k = _at.get('tune_k', 0.0)
-        if consec > 0 or tune_k > 0.4:
-            ex_icon    = '🔴' if consec >= 3 else ('🟡' if consec >= 1 else '🟢')
-            excess_line = (f"{ex_icon} LON excess: {consec} chu kỳ liên tiếp · "
-                           f"TUNE_K={tune_k}\n")
+        lon_ex = _at.get('pred_lon_excess', 0.0)
+        if consec > 0 or tune_k > 0.3:
+            ex_icon     = '🔴' if consec >= 3 else ('🟡' if consec >= 1 else '🟢')
+            excess_line = (f"{ex_icon} AutoTune: tune_k={tune_k:.2f} · "
+                           f"LON Δ={lon_ex*100:+.1f}% · consec={consec}\n")
+
+        # Voter drift digest
+        drift_section = ""
+        if voter_drift_lines:
+            drift_section = "📉 <b>Voter conf drift (25→25 kỳ):</b>\n" + "\n".join(voter_drift_lines) + "\n"
+
+        # Alert digest
+        alert_section = ""
+        if alert_today_count > 0:
+            al_icon = '🔴' if alert_today_count >= 5 else ('🟡' if alert_today_count >= 2 else '🔵')
+            alert_section = f"{al_icon} Alerts hôm nay: <b>{alert_today_count}</b>"
+            if alert_recent_msg:
+                alert_section += f" · Gần nhất: {alert_recent_msg[:60]}"
+            alert_section += "\n"
 
         msg = (
             f"{status_icon} <b>TỔNG KẾT {now_vn.strftime('%d/%m/%Y')}</b>\n"
@@ -3069,7 +3156,10 @@ def daily_summary():
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"{conf_line}"
             f"{voter_line}"
+            f"{drift_section}"
             f"{excess_line}"
+            f"{alert_section}"
+            f"━━━━━━━━━━━━━━━━━━━\n"
             f"20 kỳ cuối: {trail}\n"
             f"🕐 {now_vn.strftime('%H:%M')} VN"
         )
