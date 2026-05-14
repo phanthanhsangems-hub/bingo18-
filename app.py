@@ -3508,6 +3508,7 @@ def _tg_main_keyboard():
             [
                 {"text": "🏥 Health", "callback_data": "/health"},
                 {"text": "🏆 Top", "callback_data": "/top"},
+                {"text": "📋 Recap 100", "callback_data": "/recap 100"},
             ],
         ]
     }
@@ -4551,6 +4552,169 @@ def _tg_cmd_top(conn, reply, n: int = 500):
     reply("\n".join(lines))
 
 
+# ── Telegram /recap ───────────────────────────────────────────
+def _tg_cmd_recap(conn, reply, n: int = 100):
+    """P92: Compact recap of last N draws — WR, SIZE dist, best hour, top voter, streak."""
+    from collections import defaultdict
+    cur = conn.cursor()
+    n   = max(20, min(n, 500))
+
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    # ── 1. WR + SIZE distribution + best hour ──
+    cur.execute("""
+        SELECT
+            COALESCE(pr.is_win_size, pr.is_win, FALSE)   AS is_win,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS pred_size,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS act_size,
+            EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+            p.confidence
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        JOIN draw_history dh        ON dh.draw_number  = pr.draw_number
+        WHERE pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    rows = cur.fetchall()
+
+    if not rows:
+        reply("⚠️ Không đủ dữ liệu.")
+        return
+
+    total  = len(rows)
+    wins   = sum(1 for r in rows if r[0])
+    wr     = wins / total
+
+    pred_sz: dict = defaultdict(int)
+    act_sz:  dict = defaultdict(int)
+    hour_w:  dict = defaultdict(int)
+    hour_t:  dict = defaultdict(int)
+    conf_sum = 0.0; conf_n = 0
+
+    for is_win, ps, as_, hour, conf in rows:
+        pred_sz[ps] += 1
+        act_sz[as_]  += 1
+        hour_t[hour] += 1
+        if is_win: hour_w[hour] += 1
+        if conf:
+            conf_sum += float(conf); conf_n += 1
+
+    avg_conf = conf_sum / conf_n if conf_n else None
+
+    # Best + worst hour (min 5 draws)
+    hour_wr = {h: hour_w[h] / hour_t[h] for h in hour_t if hour_t[h] >= 5}
+    best_h  = max(hour_wr, key=hour_wr.get) if hour_wr else None
+    worst_h = min(hour_wr, key=hour_wr.get) if hour_wr else None
+
+    # ── 2. Current streak ──
+    streak_val = 0; streak_type = None
+    for is_win, *_ in rows:
+        if streak_type is None:
+            streak_type = is_win; streak_val = 1
+        elif is_win == streak_type:
+            streak_val += 1
+        else:
+            break
+
+    # ── 3. Top voter from vote_breakdown ──
+    cur.execute("""
+        SELECT p.vote_breakdown,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS actual_size
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    vb_rows = cur.fetchall()
+
+    voter_acc: dict = defaultdict(lambda: {'correct': 0, 'total': 0})
+    for vb_raw, actual_size in vb_rows:
+        try:
+            vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            for vname, vsize in ((vb or {}).get('all_votes') or {}).items():
+                voter_acc[vname]['total'] += 1
+                if vsize == actual_size:
+                    voter_acc[vname]['correct'] += 1
+        except Exception:
+            continue
+
+    top_voter = None
+    if voter_acc:
+        top_voter = max(
+            ((name, a) for name, a in voter_acc.items() if a['total'] >= 10),
+            key=lambda x: x[1]['correct'] / x[1]['total'],
+            default=None
+        )
+
+    # ── Build message ──
+    BASELINE  = 0.375
+    SIZE_VI   = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+    wr_icon   = '🟢' if wr >= 0.40 else ('🟡' if wr >= BASELINE else '🔴')
+    wr_delta  = (wr - BASELINE) * 100
+
+    streak_str = ''
+    if streak_type is True:
+        streak_str = f"🔥 Win streak {streak_val} kỳ"
+    elif streak_type is False:
+        streak_str = f"❄️ Loss streak {streak_val} kỳ"
+
+    conf_str = f"{avg_conf*100:.1f}%" if avg_conf else "—"
+
+    # SIZE distribution lines
+    size_lines = []
+    for sz in ['NHO', 'HOA', 'LON']:
+        p_pct = pred_sz.get(sz, 0) / total * 100
+        a_pct = act_sz.get(sz,  0) / total * 100
+        diff  = p_pct - a_pct
+        d_str = f"{diff:+.1f}%"
+        d_col = '' if abs(diff) < 3 else ('📈' if diff > 0 else '📉')
+        size_lines.append(
+            f"  {SIZE_VI[sz]}: pred {p_pct:.1f}% / actual {a_pct:.1f}% {d_col}{d_str}"
+        )
+
+    lines = [
+        f"📋 <b>RECAP · {total} kỳ gần nhất</b>",
+        "━━━━━━━━━━━━━━━━━━",
+        f"{wr_icon} WR: <b>{wr*100:.1f}%</b> ({wins}/{total})"
+        + (f"  {wr_delta:+.1f}% vs baseline" if True else ""),
+        f"📊 Conf trung bình: <b>{conf_str}</b>",
+        f"{('  ' + streak_str) if streak_str else ''}",
+        "",
+        "📐 <b>SIZE distribution:</b>",
+    ] + size_lines
+
+    if best_h is not None:
+        lines += [
+            "",
+            f"⏰ <b>Giờ tốt nhất:</b> {best_h}h → WR {hour_wr[best_h]*100:.1f}% ({hour_w[best_h]}/{hour_t[best_h]})",
+            f"⏰ <b>Giờ tệ nhất:</b> {worst_h}h → WR {hour_wr[worst_h]*100:.1f}% ({hour_w[worst_h]}/{hour_t[worst_h]})",
+        ]
+
+    if top_voter:
+        vname, va = top_voter
+        vwr = va['correct'] / va['total']
+        lines += [
+            "",
+            f"🥇 <b>Voter dẫn đầu:</b> {vname} → WR {vwr*100:.1f}% ({va['correct']}/{va['total']})",
+        ]
+
+    reply("\n".join(l for l in lines if l is not None))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -4831,12 +4995,13 @@ def telegram_webhook():
                 "/explain  — Giải thích vote breakdown kỳ gần nhất\n"
                 "/health   — Tóm tắt sức khỏe hệ thống + voter + adaptive\n"
                 "/top [N]  — Top 5 high-conf wins + losses (mặc định 500 kỳ)\n"
+                "/recap [N] — Tóm tắt N kỳ: WR, SIZE dist, giờ tốt, voter dẫn đầu\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -4878,6 +5043,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
                     _tg_cmd_top(conn2, reply, n)
+                elif cmd == "/recap":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 100
+                    _tg_cmd_recap(conn2, reply, n)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
