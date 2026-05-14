@@ -1570,6 +1570,87 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/daily-card')
+@limiter.limit("30 per minute")
+def daily_card():
+    """P90: Today's detailed stats — WR per SIZE, confidence avg, streak today, vs yesterday."""
+    from zoneinfo import ZoneInfo
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if not USE_POSTGRES:
+            conn.close()
+            return jsonify({'error': 'PostgreSQL only'}), 400
+
+        cur.execute("""
+            WITH today AS (
+                SELECT
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS pred_size,
+                    COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win,
+                    p.confidence
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  AND pr.actual_numbers IS NOT NULL
+            ),
+            yesterday AS (
+                SELECT COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - INTERVAL '1 day'
+                  AND pr.actual_numbers IS NOT NULL
+            )
+            SELECT
+                COUNT(*)                                                        AS total,
+                SUM(CASE WHEN is_win THEN 1 ELSE 0 END)                       AS wins,
+                AVG(confidence)                                                 AS avg_conf,
+                SUM(CASE WHEN pred_size = 'NHO' AND is_win THEN 1 ELSE 0 END) AS nho_w,
+                SUM(CASE WHEN pred_size = 'NHO' THEN 1 ELSE 0 END)            AS nho_t,
+                SUM(CASE WHEN pred_size = 'HOA' AND is_win THEN 1 ELSE 0 END) AS hoa_w,
+                SUM(CASE WHEN pred_size = 'HOA' THEN 1 ELSE 0 END)            AS hoa_t,
+                SUM(CASE WHEN pred_size = 'LON' AND is_win THEN 1 ELSE 0 END) AS lon_w,
+                SUM(CASE WHEN pred_size = 'LON' THEN 1 ELSE 0 END)            AS lon_t,
+                (SELECT COUNT(*) FROM yesterday)                               AS yest_total,
+                (SELECT SUM(CASE WHEN is_win THEN 1 ELSE 0 END) FROM yesterday) AS yest_wins
+            FROM today
+        """)
+        row = cur.fetchone()
+        conn.close()
+
+        total, wins, avg_conf, nho_w, nho_t, hoa_w, hoa_t, lon_w, lon_t, yt, yw = [
+            (int(x) if isinstance(x, float) and x == int(x) else x) if x is not None else 0
+            for x in row
+        ]
+        wr      = wins / total if total else 0
+        wr_yest = yw / yt if yt else None
+
+        sizes = []
+        for sz, w, t in [('NHO', nho_w, nho_t), ('HOA', hoa_w, hoa_t), ('LON', lon_w, lon_t)]:
+            if t:
+                sizes.append({'size': sz, 'wins': w, 'total': t, 'wr': round(w / t, 4)})
+
+        best_size = max(sizes, key=lambda s: s['wr']) if sizes else None
+
+        return jsonify({
+            'total':     total,
+            'wins':      wins,
+            'wr':        round(wr, 4),
+            'avg_conf':  round(float(avg_conf), 4) if avg_conf else None,
+            'sizes':     sizes,
+            'best_size': best_size,
+            'wr_yest':   round(wr_yest, 4) if wr_yest is not None else None,
+            'yt':        yt,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/prediction-timeline')
 @limiter.limit("30 per minute")
 def prediction_timeline():
@@ -3426,6 +3507,7 @@ def _tg_main_keyboard():
             ],
             [
                 {"text": "🏥 Health", "callback_data": "/health"},
+                {"text": "🏆 Top", "callback_data": "/top"},
             ],
         ]
     }
@@ -4416,6 +4498,59 @@ def _tg_cmd_health(conn, reply):
     reply("\n".join(lines))
 
 
+# ── Telegram /top ─────────────────────────────────────────────
+def _tg_cmd_top(conn, reply, n: int = 500):
+    """P90: Top 5 high-confidence wins + top 5 high-confidence losses."""
+    cur = conn.cursor()
+    n   = max(100, min(n, 2000))
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    cur.execute("""
+        SELECT p.draw_number, p.confidence,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS pred_size,
+            CASE
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                ELSE 'LON'
+            END AS actual_size,
+            COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.confidence IS NOT NULL AND pr.actual_numbers IS NOT NULL
+        ORDER BY p.draw_number DESC LIMIT %s
+    """, (n,))
+    rows = cur.fetchall()
+
+    SIZE_VI  = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+    wins     = sorted([r for r in rows if r[4]],     key=lambda r: -r[1])[:5]
+    losses   = sorted([r for r in rows if not r[4]], key=lambda r: -r[1])[:5]
+
+    def fmt_row(i, r):
+        dn, conf, pred, actual, _ = r
+        match = '✅' if pred == actual else '❌'
+        return (f"  {i+1}. #{dn}  conf <b>{conf:.0%}</b>  "
+                f"{SIZE_VI.get(pred, pred)} → {SIZE_VI.get(actual, actual)} {match}")
+
+    lines = [
+        f"🏆 <b>TOP · {n} kỳ gần nhất</b>",
+        "━━━━━━━━━━━━━━━━━━",
+        "✅ <b>Top 5 confident WINS</b>",
+    ] + [fmt_row(i, r) for i, r in enumerate(wins)] + [
+        "",
+        "❌ <b>Top 5 confident LOSSES</b>",
+    ] + [fmt_row(i, r) for i, r in enumerate(losses)] + [
+        "",
+        "<i>Kỳ thua confidence cao = model tự tin nhưng sai → nên review /explain</i>",
+    ]
+    reply("\n".join(lines))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -4695,12 +4830,13 @@ def telegram_webhook():
                 "/calibration [N] — Brier score, ECE, confidence gap theo SIZE\n"
                 "/explain  — Giải thích vote breakdown kỳ gần nhất\n"
                 "/health   — Tóm tắt sức khỏe hệ thống + voter + adaptive\n"
+                "/top [N]  — Top 5 high-conf wins + losses (mặc định 500 kỳ)\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -4738,6 +4874,10 @@ def telegram_webhook():
                     _tg_cmd_explain(conn2, reply)
                 elif cmd == "/health":
                     _tg_cmd_health(conn2, reply)
+                elif cmd == "/top":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
+                    _tg_cmd_top(conn2, reply, n)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")

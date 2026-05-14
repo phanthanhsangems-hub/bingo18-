@@ -1513,6 +1513,15 @@
       </div>
     </section>
 
+    <!-- P90: DAILY BREAKDOWN CARD -->
+    <section class="glass glass-neon" style="padding:12px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <div class="tc-title" style="margin-bottom:0">HÔM NAY · WR theo SIZE</div>
+        <div id="dc-meta" style="font-size:var(--fs-xs);color:var(--text-dim)"></div>
+      </div>
+      <div id="dc-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- CHARTS ROW -->
     <section class="charts-row">
       <!-- Freq chart -->
@@ -3015,6 +3024,59 @@
     el.innerHTML = html;
   }
 
+  // ── P90: Daily Breakdown Card ────────────────────────────────
+  async function loadDailyCard() {
+    const data = await fetchJSON('/api/daily-card');
+    const meta = document.getElementById('dc-meta');
+    const body = document.getElementById('dc-body');
+    if (!meta || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--text-dim)">${data?.error || 'Chưa có dữ liệu hôm nay'}</span>`; return; }
+
+    const wr     = data.wr || 0;
+    const wrPct  = (wr * 100).toFixed(1);
+    const wrCol  = wr >= 0.40 ? 'var(--green)' : wr >= 0.30 ? 'var(--gold)' : 'var(--red)';
+    const conf   = data.avg_conf ? `${(data.avg_conf * 100).toFixed(1)}%` : '—';
+    const delta  = data.wr_yest != null ? (wr - data.wr_yest) * 100 : null;
+    const deltaStr = delta != null ? `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}% vs hôm qua` : '';
+    const deltaCol = delta == null ? '' : delta >= 0 ? 'var(--green)' : 'var(--red)';
+
+    meta.innerHTML = `${data.total} kỳ · avg conf ${conf}${deltaStr ? ` · <span style="color:${deltaCol}">${deltaStr}</span>` : ''}`;
+
+    const SIZE_COLOR = { NHO: 'var(--cyan)', HOA: 'var(--gold)', LON: 'var(--red)' };
+    const SIZE_VI    = { NHO: 'NHỎ', HOA: 'HÒA', LON: 'LỚN' };
+    const BASELINE   = 0.375;
+
+    const sizes = data.sizes || [];
+    const best  = data.best_size;
+
+    let html = `<div style="display:flex;gap:10px;align-items:stretch;flex-wrap:wrap">`;
+
+    // Overall WR card
+    html += `<div style="min-width:80px;padding:8px 12px;background:rgba(255,255,255,0.04);border-radius:6px;border:1px solid rgba(255,255,255,0.08);text-align:center">
+      <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:4px">Tổng WR</div>
+      <div style="font-size:1.3rem;font-weight:700;color:${wrCol}">${wrPct}%</div>
+      <div style="font-size:var(--fs-xs);color:var(--text-dim)">${data.wins}/${data.total}</div>
+    </div>`;
+
+    // Per-SIZE cards
+    for (const s of sizes) {
+      const sz     = s.size;
+      const szWr   = (s.wr * 100).toFixed(1);
+      const szCol  = s.wr >= BASELINE ? 'var(--green)' : s.wr >= 0.28 ? 'var(--gold)' : 'var(--red)';
+      const isBest = best && best.size === sz;
+      html += `<div style="min-width:80px;padding:8px 12px;background:rgba(255,255,255,0.04);border-radius:6px;border:1px solid ${isBest ? SIZE_COLOR[sz] : 'rgba(255,255,255,0.08)'};text-align:center;position:relative">
+        ${isBest ? `<div style="position:absolute;top:4px;right:6px;font-size:9px;color:${SIZE_COLOR[sz]}">BEST</div>` : ''}
+        <div style="font-size:var(--fs-xs);color:${SIZE_COLOR[sz]};font-weight:600;margin-bottom:4px">${SIZE_VI[sz]}</div>
+        <div style="font-size:1.1rem;font-weight:700;color:${szCol}">${szWr}%</div>
+        <div style="font-size:var(--fs-xs);color:var(--text-dim)">${s.wins}/${s.total}</div>
+      </div>`;
+    }
+
+    html += `</div>`;
+    if (!data.total) html = `<span style="color:var(--text-dim);font-size:var(--fs-sm)">Hôm nay chưa có kỳ nào.</span>`;
+    body.innerHTML = html;
+  }
+
   // ── P89: Prediction Timeline Strip ──────────────────────────
   async function loadPredTimeline() {
     const data = await fetchJSON('/api/prediction-timeline?n=40');
@@ -3905,6 +3967,7 @@
       loadVoterHealth(),
       loadAdaptiveState(),
       loadPredTimeline(),
+      loadDailyCard(),
       loadCalibration(),
       loadCalibrationReport(),
       loadCalBySize(),
