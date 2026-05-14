@@ -1349,6 +1349,10 @@
         </div>
       </div>
       <div class="status-cluster">
+        <div class="status-item" id="sys-badge-wrap" style="display:none">
+          <span class="k">Hệ thống</span>
+          <span class="v" id="sys-badge" style="font-weight:700;letter-spacing:.04em">…</span>
+        </div>
         <div class="status-item">
           <span class="k">Trạng thái</span>
           <span class="v live">ĐANG CHẠY</span>
@@ -3351,6 +3355,31 @@
     body.innerHTML = html;
   }
 
+  // ── P103: System Health Badge ────────────────────────────────
+  async function loadHealthBadge() {
+    const data = await fetchJSON('/api/system-health-badge');
+    const wrap  = document.getElementById('sys-badge-wrap');
+    const badge = document.getElementById('sys-badge');
+    if (!data || data.error) return;
+
+    const STATUS = {
+      good:    { icon: '🟢', label: 'OK',    color: '#34d399' },
+      warn:    { icon: '🟡', label: 'CẢNH BÁO', color: '#fbbf24' },
+      bad:     { icon: '🔴', label: 'NGUY',  color: '#f87171' },
+      unknown: { icon: '⚪', label: '???',   color: '#94a3b8' },
+    };
+    const s = STATUS[data.status] || STATUS.unknown;
+
+    const wr   = data.wr50   != null ? ` · WR ${(data.wr50*100).toFixed(0)}%` : '';
+    const dc   = data.worst_decay != null ? ` · decay ${data.worst_decay.toFixed(2)}` : '';
+    const gap  = data.gap_min != null && data.active
+               ? ` · sync ${data.gap_min.toFixed(0)}m` : '';
+
+    badge.style.color = s.color;
+    badge.textContent = `${s.icon} ${s.label}${wr}${dc}${gap}`;
+    wrap.style.display = '';
+  }
+
   // ── P100: Auto-tune History ──────────────────────────────────
   let _athN = 500, _athB = 25;
   async function loadAutotuneHistory(n, batch) {
@@ -4182,6 +4211,7 @@
       loadRollingWinRate(),
       loadVoterConfTrend(),
       loadAutotuneHistory(),
+      loadHealthBadge(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }

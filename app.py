@@ -1880,6 +1880,74 @@ def adaptive_state():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/system-health-badge')
+@limiter.limit("30 per minute")
+def system_health_badge():
+    """P103: WR50 + worst voter decay + draw gap → system status good/warn/bad."""
+    from zoneinfo import ZoneInfo
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        # WR50
+        cur.execute(
+            "SELECT COALESCE(is_win_size, is_win, FALSE) "
+            "FROM prediction_results ORDER BY draw_number DESC LIMIT 50"
+        )
+        wr_rows = cur.fetchall()
+        wr50 = sum(1 for (w,) in wr_rows if w) / len(wr_rows) if wr_rows else None
+
+        # Last draw gap
+        gap_min = None
+        active  = False
+        if USE_POSTGRES:
+            cur.execute("SELECT draw_time FROM draw_history ORDER BY draw_number DESC LIMIT 1")
+            row = cur.fetchone()
+            if row and row[0]:
+                dt = row[0]
+                if hasattr(dt, 'tzinfo') and dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=__import__('datetime').timezone.utc)
+                from datetime import timezone as _tz
+                gap_min = (datetime.now(_tz.utc) - dt.astimezone(_tz.utc)).total_seconds() / 60
+                active  = 6 <= datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).hour < 22
+
+        conn.close()
+
+        # Worst voter decay
+        worst_decay  = 1.0
+        worst_voter  = None
+        try:
+            from prediction_service import _voter_decay_cache as _vdc
+            for vname, info in (_vdc or {}).items():
+                d = info.get('decay', 1.0) if isinstance(info, dict) else 1.0
+                if d < worst_decay:
+                    worst_decay  = d
+                    worst_voter  = vname
+        except Exception:
+            pass
+
+        # Status
+        bad  = ((wr50  is not None and wr50 < 0.30)
+                or worst_decay < 0.55
+                or (active and gap_min is not None and gap_min > 20))
+        warn = ((wr50  is not None and wr50 < 0.375)
+                or worst_decay < 0.70
+                or (active and gap_min is not None and gap_min > 12))
+
+        status = 'bad' if bad else ('warn' if warn else 'good')
+
+        return jsonify({
+            'status':      status,
+            'wr50':        round(wr50, 4) if wr50 is not None else None,
+            'worst_decay': round(worst_decay, 3),
+            'worst_voter': worst_voter,
+            'gap_min':     round(gap_min, 1) if gap_min is not None else None,
+            'active':      active,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e), 'status': 'unknown'}), 500
+
+
 @app.route('/api/voter-health')
 @limiter.limit("30 per minute")
 def voter_health():
