@@ -2194,6 +2194,25 @@
       <div id="hbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P115: WR BY HOUR -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🕐</span> WIN RATE THEO GIỜ</div>
+    <div class="panel-sub-v2">WR tổng thể (mọi SIZE) từng giờ 6h–22h — ★ tốt nhất · ▼ yếu nhất · ◀ giờ hiện tại</div>
+  </div>
+</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab wbh-n active" onclick="loadWrByHour(500)">500</button>
+          <button class="sd-tab wbh-n" onclick="loadWrByHour(1000)">1000</button>
+          <button class="sd-tab wbh-n" onclick="loadWrByHour(2000)">2000</button>
+        </div>
+      </div>
+      <div id="wbh-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="wbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -4157,6 +4176,90 @@
     body.innerHTML = html;
   }
 
+  // ── P115: WR By Hour ──────────────────────────────────────
+  let _wbhN = 500;
+  async function loadWrByHour(n) {
+    if (n != null) { _wbhN = n; document.querySelectorAll('.sd-tab.wbh-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/wr-by-hour?n=${_wbhN}`);
+    const sub  = document.getElementById('wbh-sub');
+    const body = document.getElementById('wbh-body');
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+    sub.textContent = `${data.n} kỳ gần nhất`;
+
+    const hours  = data.hours || [];
+    const BASELINE = 0.375;
+    const now_h  = new Date().getHours(); // local browser hour (VN if running in VN)
+
+    const valid   = hours.filter(h => h.total >= 5 && h.wr != null);
+    if (!valid.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+    const bestWr  = Math.max(...valid.map(h => h.wr));
+    const worstWr = Math.min(...valid.map(h => h.wr));
+    const bestH   = valid.find(h => h.wr === bestWr);
+    const worstH  = valid.find(h => h.wr === worstWr);
+
+    // ── Heatmap strip ──
+    let cells = '';
+    hours.forEach(d => {
+      const wr  = d.wr;
+      const dim = d.total < 5;
+      let bg, col;
+      if (dim) { bg = 'rgba(255,255,255,0.03)'; col = '#334155'; }
+      else if (wr >= 0.42) { bg = 'rgba(52,211,153,0.22)'; col = '#34d399'; }
+      else if (wr >= BASELINE) { bg = 'rgba(96,165,250,0.18)'; col = '#60a5fa'; }
+      else if (wr >= 0.30) { bg = 'rgba(251,191,36,0.18)'; col = '#fbbf24'; }
+      else { bg = 'rgba(248,113,113,0.20)'; col = '#f87171'; }
+
+      const isBest   = !dim && d.hour === bestH.hour;
+      const isWorst  = !dim && d.hour === worstH.hour;
+      const isCur    = d.hour === now_h;
+      const border   = isCur ? '2px solid #00f5ff' : isBest ? '2px solid #34d399' : isWorst ? '2px solid #f87171' : '1px solid rgba(255,255,255,0.07)';
+      const mark     = isBest ? '★' : isWorst ? '▼' : isCur ? '◀' : '';
+      const pct      = dim ? '—' : `${(wr*100).toFixed(0)}%`;
+
+      cells += `<div style="flex:1;min-width:40px;max-width:64px;background:${bg};border:${border};border-radius:8px;padding:7px 4px;text-align:center;position:relative">
+        <div style="font-size:9px;color:#64748b;letter-spacing:.5px">${String(d.hour).padStart(2,'0')}h</div>
+        <div style="font-size:13px;font-weight:700;color:${col};margin:2px 0;font-family:'Orbitron',monospace">${pct}</div>
+        <div style="font-size:9px;color:#475569">${dim ? '' : `${d.wins}/${d.total}`}</div>
+        ${mark ? `<div style="position:absolute;top:3px;right:4px;font-size:9px;color:${col}">${mark}</div>` : ''}
+      </div>`;
+    });
+
+    // ── Block summary (Sáng/Trưa/Chiều/Tối) ──
+    const BLOCKS = [
+      {name:'☀️ Sáng', hrs:[6,7,8,9]},
+      {name:'🌤 Trưa',  hrs:[10,11,12,13]},
+      {name:'🌇 Chiều', hrs:[14,15,16,17]},
+      {name:'🌙 Tối',   hrs:[18,19,20,21,22]},
+    ];
+    let blockHtml = '';
+    const hrMap = {};
+    hours.forEach(h => { hrMap[h.hour] = h; });
+    BLOCKS.forEach(bl => {
+      let bt = 0, bw = 0;
+      bl.hrs.forEach(h => { const d = hrMap[h]; if (d) { bt += d.total; bw += d.wins; } });
+      if (bt < 10) return;
+      const bwr  = bw / bt;
+      const diff = ((bwr - BASELINE) * 100).toFixed(1);
+      const col  = bwr >= 0.42 ? '#34d399' : bwr >= BASELINE ? '#60a5fa' : bwr >= 0.30 ? '#fbbf24' : '#f87171';
+      blockHtml += `<div style="flex:1;min-width:90px;background:rgba(255,255,255,0.04);border-radius:8px;padding:8px 10px;border:1px solid rgba(255,255,255,0.07)">
+        <div style="font-size:10px;color:#64748b;margin-bottom:4px">${bl.name}</div>
+        <div style="font-size:16px;font-weight:700;color:${col};font-family:'Orbitron',monospace">${(bwr*100).toFixed(1)}%</div>
+        <div style="font-size:9px;color:#475569">${parseFloat(diff)>=0?'+':''}${diff}pp · ${bw}/${bt}</div>
+      </div>`;
+    });
+
+    body.innerHTML = `
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px">${cells}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">${blockHtml}</div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--text-dim)">
+        <span><span style="display:inline-block;width:10px;height:10px;background:#34d399;vertical-align:middle;margin-right:4px;border-radius:2px"></span>≥ 42%</span>
+        <span><span style="display:inline-block;width:10px;height:10px;background:#60a5fa;vertical-align:middle;margin-right:4px;border-radius:2px"></span>37.5–42%</span>
+        <span><span style="display:inline-block;width:10px;height:10px;background:#fbbf24;vertical-align:middle;margin-right:4px;border-radius:2px"></span>30–37.5%</span>
+        <span><span style="display:inline-block;width:10px;height:10px;background:#f87171;vertical-align:middle;margin-right:4px;border-radius:2px"></span>&lt;30%</span>
+        <span>★ tốt nhất · ▼ yếu nhất · ◀ hiện tại</span>
+      </div>`;
+  }
+
   // ── P105: HOA Hour Heatmap ────────────────────────────────
   let _hbhN = 500;
   async function loadHoaByHour(n) {
@@ -4715,6 +4818,7 @@
       loadSizeAccTrend(),
       loadWrByDow(),
       loadHoaByHour(),
+      loadWrByHour(),
       loadHoaTrend(),
       loadConfTrend(),
       loadSizeConfusion(),

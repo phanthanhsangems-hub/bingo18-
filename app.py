@@ -1630,6 +1630,92 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/wr-by-hour')
+@limiter.limit("20 per minute")
+def wr_by_hour():
+    """P115: Overall win rate (SIZE) by VN hour of day (6-22)."""
+    try:
+        n    = min(int(request.args.get('n', 1000)), 5000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                    COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE pr.actual_numbers IS NOT NULL AND p.predicted_numbers IS NOT NULL
+                ORDER BY pr.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT
+                    CAST(strftime('%H', dh.draw_time) AS INTEGER) AS vn_hour,
+                    COALESCE(pr.is_win_size, pr.is_win, 0) AS is_win,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                JOIN predictions p ON p.id = pr.prediction_id
+                WHERE pr.actual_numbers IS NOT NULL AND p.predicted_numbers IS NOT NULL
+                ORDER BY pr.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import defaultdict
+        hour_data: dict = defaultdict(lambda: {
+            'total': 0, 'wins': 0,
+            'NHO': {'total': 0, 'wins': 0},
+            'HOA': {'total': 0, 'wins': 0},
+            'LON': {'total': 0, 'wins': 0},
+        })
+
+        for vn_hour, is_win, pred_size in rows:
+            h = int(vn_hour)
+            w = bool(is_win)
+            hour_data[h]['total'] += 1
+            if w: hour_data[h]['wins'] += 1
+            if pred_size in ('NHO', 'HOA', 'LON'):
+                hour_data[h][pred_size]['total'] += 1
+                if w: hour_data[h][pred_size]['wins'] += 1
+
+        hours_out = []
+        for h in range(6, 23):
+            d = hour_data.get(h, {'total': 0, 'wins': 0,
+                                   'NHO': {'total': 0, 'wins': 0},
+                                   'HOA': {'total': 0, 'wins': 0},
+                                   'LON': {'total': 0, 'wins': 0}})
+            t, w = d['total'], d['wins']
+            entry = {
+                'hour':  h,
+                'total': t,
+                'wins':  w,
+                'wr':    round(w / t, 4) if t >= 5 else None,
+                'by_size': {},
+            }
+            for sz in ('NHO', 'HOA', 'LON'):
+                st = d[sz]['total']
+                sw = d[sz]['wins']
+                entry['by_size'][sz] = {
+                    'total': st,
+                    'wins':  sw,
+                    'wr':    round(sw / st, 4) if st >= 3 else None,
+                }
+            hours_out.append(entry)
+
+        return jsonify({'hours': hours_out, 'n': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/autotune-history')
 @limiter.limit("20 per minute")
@@ -3879,6 +3965,7 @@ def _tg_main_keyboard():
             [
                 {"text": "📈 Trend", "callback_data": "/trend"},
                 {"text": "📅 Day/Hour", "callback_data": "/dow"},
+                {"text": "🕐 Hourly WR", "callback_data": "/hourly"},
                 {"text": "📐 Calibration", "callback_data": "/calibration"},
                 {"text": "🔍 Explain", "callback_data": "/explain"},
             ],
@@ -4824,6 +4911,90 @@ def _tg_cmd_dow(conn, reply, n: int = 500):
     reply(msg)
 
 
+# ── Telegram /hourly ──────────────────────────────────────────
+def _tg_cmd_hourly(conn, reply, n: int = 1000):
+    """P115: WR by hour of day (6-22) with block summary."""
+    from zoneinfo import ZoneInfo
+    from collections import defaultdict
+
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    n = max(200, min(n, 3000))
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT
+            EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+            COALESCE(pr.is_win_size, pr.is_win, FALSE) AS is_win
+        FROM prediction_results pr
+        JOIN draw_history dh ON dh.draw_number = pr.draw_number
+        WHERE pr.actual_numbers IS NOT NULL
+        ORDER BY pr.draw_number DESC LIMIT %s
+    """, (n,))
+
+    rows = cur.fetchall()
+    hour_data: dict = defaultdict(lambda: {'total': 0, 'wins': 0})
+    for vn_hour, is_win in rows:
+        h = hour_data[int(vn_hour)]
+        h['total'] += 1
+        if is_win: h['wins'] += 1
+
+    BASELINE = 0.375
+    now_hour = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).hour
+
+    valid_hours = []
+    for h in range(6, 23):
+        d = hour_data.get(h, {'total': 0, 'wins': 0})
+        t, w = d['total'], d['wins']
+        if t >= 5:
+            valid_hours.append((h, t, w, w / t))
+
+    if not valid_hours:
+        reply("⚠️ Không đủ dữ liệu theo giờ.")
+        return
+
+    best_h  = max(valid_hours, key=lambda x: x[3])
+    worst_h = min(valid_hours, key=lambda x: x[3])
+
+    lines = []
+    for h, t, w, wr in valid_hours:
+        diff    = (wr - BASELINE) * 100
+        icon    = '🟢' if wr >= 0.42 else ('🟡' if wr >= BASELINE else '🔴')
+        bar_len = round(wr * 16)
+        bar     = '█' * bar_len + '░' * (16 - bar_len)
+        marks   = ''
+        if h == best_h[0]:  marks += ' ★'
+        if h == worst_h[0]: marks += ' ▼'
+        if h == now_hour:   marks += ' ◀'
+        lines.append(f"{icon} <b>{h:02d}h</b> {bar} <b>{wr*100:.1f}%</b> ({diff:+.0f}%) {w}/{t}{marks}")
+
+    BLOCKS = [('☀️ Sáng', range(6, 10)), ('🌤 Trưa', range(10, 14)),
+              ('🌇 Chiều', range(14, 18)), ('🌙 Tối', range(18, 23))]
+    block_lines = []
+    for name, hrs in BLOCKS:
+        bt = bw = 0
+        for h in hrs:
+            d = hour_data.get(h, {})
+            bt += d.get('total', 0); bw += d.get('wins', 0)
+        if bt >= 10:
+            bwr  = bw / bt
+            icon = '🟢' if bwr >= 0.42 else ('🟡' if bwr >= BASELINE else '🔴')
+            block_lines.append(f"  {icon} {name}: <b>{bwr*100:.1f}%</b> ({bw}/{bt})")
+
+    now_str = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+    msg = (
+        f"🕐 <b>WIN RATE THEO GIỜ</b> · {now_str}\n"
+        f"<i>n={len(rows)} kỳ · baseline {BASELINE*100:.0f}% · ★tốt nhất · ▼yếu nhất · ◀hiện tại</i>\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        + '\n'.join(lines) + '\n'
+        + f"━━━━━━━━━━━━━━━━\n"
+        + f"<b>Theo buổi:</b>\n"
+        + '\n'.join(block_lines)
+    )
+    reply(msg)
+
+
 # ── Telegram /explain ─────────────────────────────────────────
 def _tg_cmd_explain(conn, reply):
     """P84: Detailed vote breakdown for the latest prediction."""
@@ -5698,12 +5869,13 @@ def telegram_webhook():
                 "/recap [N] — Tóm tắt N kỳ: WR, SIZE dist, giờ tốt, voter dẫn đầu\n"
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
+                "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -5735,6 +5907,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
                     _tg_cmd_dow(conn2, reply, n)
+                elif cmd == "/hourly":
+                    parts = text_msg.split()
+                    n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1000
+                    _tg_cmd_hourly(conn2, reply, n)
                 elif cmd == "/calibration":
                     parts = text_msg.split()
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
