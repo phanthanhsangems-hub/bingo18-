@@ -3887,6 +3887,7 @@ def _tg_main_keyboard():
                 {"text": "🏆 Top", "callback_data": "/top"},
                 {"text": "📋 Recap 100", "callback_data": "/recap 100"},
                 {"text": "⚙️ AutoTune", "callback_data": "/autotune"},
+                {"text": "🚨 Alerts", "callback_data": "/alerts"},
             ],
         ]
     }
@@ -4508,6 +4509,90 @@ def _tg_cmd_trend(conn, reply):
         + verdict
     )
     reply(msg)
+
+
+# ── Telegram /alerts ──────────────────────────────────────────
+def _tg_cmd_alerts(conn, reply, n: int = 5):
+    """P108: Last N alerts from alert_log + 24h count summary."""
+    from zoneinfo import ZoneInfo
+    import json as _json
+    cur = conn.cursor()
+    n   = max(3, min(n, 20))
+
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    # Recent alerts
+    cur.execute(
+        "SELECT alert_key, fired_at, message, metadata "
+        "FROM alert_log ORDER BY fired_at DESC LIMIT %s",
+        (n,)
+    )
+    rows = cur.fetchall()
+
+    # 24h count
+    cur.execute("""
+        SELECT COUNT(*) FROM alert_log
+        WHERE fired_at >= NOW() - INTERVAL '24 hours'
+    """)
+    count_24h = (cur.fetchone() or [0])[0]
+
+    # 7d count
+    cur.execute("""
+        SELECT COUNT(*) FROM alert_log
+        WHERE fired_at >= NOW() - INTERVAL '7 days'
+    """)
+    count_7d = (cur.fetchone() or [0])[0]
+
+    KEY_ICON = {
+        'wr_drop':        ('📉', 'WR Drop'),
+        'gap':            ('⏰', 'Sync Gap'),
+        'momentum_NHO':   ('🔄', 'Bias NHO'),
+        'momentum_HOA':   ('🔄', 'Bias HOA'),
+        'momentum_LON':   ('🔄', 'Bias LON'),
+    }
+    def _icon_label(key):
+        if key in KEY_ICON:
+            return KEY_ICON[key]
+        if key.startswith('voter_drift_'):
+            return ('📉', f'Drift {key[12:]}')
+        if key.startswith('momentum_'):
+            return ('🔄', f'Bias {key[9:]}')
+        return ('⚠️', key)
+
+    now_str = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+    lines   = [f"🚨 <b>ALERT LOG</b> · {now_str}",
+               f"24h: <b>{count_24h}</b> · 7 ngày: <b>{count_7d}</b>",
+               "━━━━━━━━━━━━━━━━"]
+
+    if not rows:
+        lines.append("✅ Không có alert nào được ghi.")
+    else:
+        for key, fired_at, msg, meta in rows:
+            icon, label = _icon_label(key)
+            # Convert fired_at to VN time
+            try:
+                if hasattr(fired_at, 'astimezone'):
+                    vn_ts = fired_at.astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%d/%m %H:%M')
+                else:
+                    vn_ts = str(fired_at)[:16]
+            except Exception:
+                vn_ts = str(fired_at)[:16]
+
+            detail = (msg or '').strip()
+            if not detail and meta:
+                try:
+                    m = _json.loads(meta) if isinstance(meta, str) else meta
+                    detail = ', '.join(f"{k}={v}" for k, v in list(m.items())[:3])
+                except Exception:
+                    pass
+
+            lines.append(f"{icon} <b>{label}</b> · {vn_ts}\n   {detail or '—'}")
+
+    lines.append("━━━━━━━━━━━━━━━━")
+    lines.append("Dùng /alerts 10 để xem thêm")
+    reply("\n".join(lines))
 
 
 # ── Telegram /autotune ────────────────────────────────────────
@@ -5612,12 +5697,13 @@ def telegram_webhook():
                 "/top [N]  — Top 5 high-conf wins + losses (mặc định 500 kỳ)\n"
                 "/recap [N] — Tóm tắt N kỳ: WR, SIZE dist, giờ tốt, voter dẫn đầu\n"
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
+                "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -5667,6 +5753,10 @@ def telegram_webhook():
                     _tg_cmd_recap(conn2, reply, n)
                 elif cmd == "/autotune":
                     _tg_cmd_autotune(conn2, reply)
+                elif cmd == "/alerts":
+                    parts = text_msg.split()
+                    n_al = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 5
+                    _tg_cmd_alerts(conn2, reply, n_al)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
