@@ -1620,6 +1620,12 @@
       </div>
     </section>
 
+    <!-- P88: ADAPTIVE THRESHOLD STATE -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div class="tc-title" style="margin-bottom:6px">ADAPTIVE STATE · trạng thái tự điều chỉnh real-time</div>
+      <div id="at-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P86: VOTER HEALTH WIDGET -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div class="tc-title" style="margin-bottom:6px">VOTER HEALTH · trạng thái real-time từng voter</div>
@@ -2995,6 +3001,113 @@
     el.innerHTML = html;
   }
 
+  // ── P88: Adaptive Threshold State ───────────────────────────
+  async function loadAdaptiveState() {
+    const data = await fetchJSON('/api/adaptive-state');
+    const body = document.getElementById('at-body');
+    if (!body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const excess   = data.consecutive_excess || 0;
+    const tuneK    = data.tune_k || 0.40;
+    const nhoMin   = data.nho_share_min || 0.45;
+    const hoaSup   = data.hoa_suppress  || 0.70;
+    const lonEx    = (data.pred_lon_excess || 0) * 100;
+    const nhoEx    = (data.pred_nho_excess || 0) * 100;
+    const pNhoC    = data.prior_nho_conf || 0.44;
+    const pLonC    = data.prior_lon_conf || 0.40;
+    const pHoaC    = data.prior_hoa_conf || 0.30;
+
+    // Excess meter color
+    const excessColor = excess === 0 ? 'var(--green)' : excess < 3 ? 'var(--gold)' : 'var(--red)';
+    const excessBar   = Math.min(100, excess / 5 * 100);
+
+    // tune_k bar (0.40 base → 1.00 max)
+    const tkPct   = ((tuneK - 0.40) / 0.60) * 100;
+    const tkColor = tuneK <= 0.55 ? 'var(--cyan)' : tuneK <= 0.70 ? 'var(--gold)' : 'var(--red)';
+
+    // Excess bars
+    const lonExColor = lonEx > 5 ? 'var(--red)' : lonEx > 0 ? 'var(--gold)' : 'var(--green)';
+    const nhoExColor = nhoEx > 5 ? 'var(--red)' : nhoEx > 0 ? 'var(--gold)' : 'var(--green)';
+
+    const mkBar = (pct, color, w = 120) =>
+      `<span style="display:inline-block;width:${w}px;height:8px;background:rgba(255,255,255,0.08);border-radius:4px;vertical-align:middle;position:relative">
+        <span style="position:absolute;left:0;top:0;height:8px;width:${Math.max(2,pct)}%;background:${color};border-radius:4px;transition:width 0.4s"></span>
+      </span>`;
+
+    // SIZE distribution comparison (if available)
+    let distHtml = '';
+    if (data.dist_n) {
+      const sizes = [
+        { label: 'NHO', pred: data.dist_pred_nho, act: data.dist_act_nho, color: 'var(--cyan)' },
+        { label: 'HOA', pred: data.dist_pred_hoa, act: data.dist_act_hoa, color: 'var(--gold)' },
+        { label: 'LON', pred: data.dist_pred_lon, act: data.dist_act_lon, color: 'var(--red)'  },
+      ];
+      distHtml = `<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07)">
+        <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:6px">SIZE distribution · ${data.dist_n} kỳ gần nhất (pred vs actual)</div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap">`;
+      for (const s of sizes) {
+        const diff = ((s.pred - s.act) * 100).toFixed(1);
+        const diffCol = Math.abs(diff) < 3 ? 'var(--text-dim)' : diff > 0 ? 'var(--red)' : 'var(--cyan)';
+        distHtml += `<div style="min-width:90px">
+          <div style="font-size:var(--fs-xs);color:${s.color};font-weight:700;margin-bottom:3px">${s.label}</div>
+          <div style="font-size:var(--fs-xs);color:var(--text-soft)">Pred <b>${(s.pred*100).toFixed(1)}%</b></div>
+          <div style="font-size:var(--fs-xs);color:var(--text-soft)">Act  <b>${(s.act*100).toFixed(1)}%</b></div>
+          <div style="font-size:var(--fs-xs);color:${diffCol};font-weight:600">Δ ${diff > 0 ? '+' : ''}${diff}%</div>
+        </div>`;
+      }
+      distHtml += `</div></div>`;
+    }
+
+    body.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">LON Excess streak <span style="color:${excessColor};font-weight:700">${excess} chu kỳ</span></div>
+          ${mkBar(excessBar, excessColor)}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">0 → 5+ · đỏ = LON over-predict kéo dài</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">Tune K <span style="color:${tkColor};font-weight:700">${tuneK.toFixed(2)}</span></div>
+          ${mkBar(tkPct, tkColor)}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">base 0.40 → max 1.00 · mức điều chỉnh</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">NHO share min <span style="color:var(--cyan);font-weight:700">${(nhoMin*100).toFixed(1)}%</span></div>
+          ${mkBar((nhoMin - 0.22) / 0.26 * 100, 'var(--cyan)')}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">22% → 48% · ngưỡng để giữ NHO prediction</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">HOA suppress <span style="color:var(--gold);font-weight:700">${(hoaSup*100).toFixed(0)}%</span></div>
+          ${mkBar((hoaSup - 0.45) / 0.40 * 100, 'var(--gold)')}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">45% → 85% · weight HOA cần để thắng</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">LON excess <span style="color:${lonExColor};font-weight:700">${lonEx >= 0 ? '+' : ''}${lonEx.toFixed(1)}%</span></div>
+          ${mkBar(Math.min(100, Math.abs(lonEx) / 15 * 100), lonExColor)}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">pred LON% − actual LON% · dương = over-predict</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">Prior confs</div>
+          <div style="font-size:var(--fs-xs)">
+            <span style="color:var(--cyan)">NHO ${(pNhoC*100).toFixed(0)}%</span>
+            <span style="color:var(--text-dim);margin:0 4px">·</span>
+            <span style="color:var(--gold)">HOA ${(pHoaC*100).toFixed(0)}%</span>
+            <span style="color:var(--text-dim);margin:0 4px">·</span>
+            <span style="color:var(--red)">LON ${(pLonC*100).toFixed(0)}%</span>
+          </div>
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">confidence voters prior theo tần suất thực tế</div>
+        </div>
+
+      </div>
+      ${distHtml}`;
+  }
+
   // ── P86: Voter Health Widget ─────────────────────────────────
   async function loadVoterHealth() {
     const data = await fetchJSON('/api/voter-health');
@@ -3704,6 +3817,7 @@
       loadDailyTrend(),
       loadVoterStats(),
       loadVoterHealth(),
+      loadAdaptiveState(),
       loadCalibration(),
       loadCalibrationReport(),
       loadCalBySize(),

@@ -1570,6 +1570,59 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/adaptive-state')
+@limiter.limit("30 per minute")
+def adaptive_state():
+    """P88: Current adaptive threshold cache + recent predicted vs actual SIZE distribution."""
+    from prediction_service import _adaptive_thresh_cache as _atc
+    try:
+        at = dict(_atc) if _atc else {}
+
+        # Also fetch recent predicted vs actual SIZE distribution (last 100 majority_vote)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_nho,
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_hoa,
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_lon,
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS act_nho,
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_hoa,
+                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_lon,
+                    COUNT(*) AS n
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.model_name = 'majority_vote'
+                  AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC
+                LIMIT 100
+            """)
+            row = cur.fetchone()
+            if row and row[6] and int(row[6]) >= 10:
+                at['dist_pred_nho'] = round(float(row[0] or 0), 3)
+                at['dist_pred_hoa'] = round(float(row[1] or 0), 3)
+                at['dist_pred_lon'] = round(float(row[2] or 0), 3)
+                at['dist_act_nho']  = round(float(row[3] or 0), 3)
+                at['dist_act_hoa']  = round(float(row[4] or 0), 3)
+                at['dist_act_lon']  = round(float(row[5] or 0), 3)
+                at['dist_n']        = int(row[6])
+        conn.close()
+
+        # Defaults for display when cache is empty
+        defaults = {
+            'hoa_suppress':   0.70, 'nho_share_min': 0.45,
+            'prior_nho_conf': 0.44, 'prior_lon_conf': 0.40, 'prior_hoa_conf': 0.30,
+            'tune_k': 0.40, 'consecutive_excess': 0, 'pred_lon_excess': 0.0, 'pred_nho_excess': 0.0,
+        }
+        for k, v in defaults.items():
+            at.setdefault(k, v)
+
+        return jsonify(at)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-health')
 @limiter.limit("30 per minute")
 def voter_health():
