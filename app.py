@@ -4717,8 +4717,7 @@ def _tg_cmd_recap(conn, reply, n: int = 100):
 
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
-    """P66: Ranked voter win-rate table for last N evaluated draws.
-    /compare 100  → bảng so sánh WR từng voter trong 100 kỳ gần nhất."""
+    """P66+P95: Ranked voter WR table + per-SIZE WR breakdown for last N draws."""
     import json as _json
     n = max(20, min(n, 500))
     cur = conn.cursor()
@@ -4746,17 +4745,26 @@ def _tg_cmd_compare(conn, reply, n: int = 100):
         return
 
     from collections import defaultdict
-    acc = defaultdict(lambda: {'n': 0, 'win': 0, 'nho': 0, 'hoa': 0, 'lon': 0})
+    # acc[voter][size] = {'w': wins, 't': total} — P95: per-SIZE WR
+    acc = defaultdict(lambda: {
+        'total': 0, 'wins': 0,
+        'NHO': {'w': 0, 't': 0},
+        'HOA': {'w': 0, 't': 0},
+        'LON': {'w': 0, 't': 0},
+    })
 
     for vb_raw, actual_size in rows:
         try:
             vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
-            all_votes = (vb or {}).get('all_votes') or {}
-            for vname, vsize in all_votes.items():
+            for vname, vsize in ((vb or {}).get('all_votes') or {}).items():
                 a = acc[vname]
-                a['n']   += 1
-                a['win'] += (1 if vsize == actual_size else 0)
-                a[vsize.lower()] += 1
+                a['total'] += 1
+                is_win = vsize == actual_size
+                if is_win: a['wins'] += 1
+                sz = a.get(vsize, {'w': 0, 't': 0})
+                sz['t'] += 1
+                if is_win: sz['w'] += 1
+                a[vsize] = sz
         except Exception:
             continue
 
@@ -4764,35 +4772,41 @@ def _tg_cmd_compare(conn, reply, n: int = 100):
         reply("⚠️ Không tìm thấy vote nào.")
         return
 
-    baseline = 0.375
+    BASELINE = 0.375
+    SIZE_EMJ = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
     voters_sorted = sorted(acc.items(),
-                           key=lambda x: x[1]['win'] / max(x[1]['n'], 1), reverse=True)
+                           key=lambda x: x[1]['wins'] / max(x[1]['total'], 1), reverse=True)
 
-    # Header
     lines = [
-        f"📊 <b>COMPARE VOTER WR</b> (n={len(rows)} kỳ)",
+        f"📊 <b>COMPARE VOTER WR · P95</b> ({len(rows)} kỳ)",
         "━━━━━━━━━━━━━━━━━━",
-        "<code>Rank  Voter         W/L    WR%    Edge</code>",
     ]
 
     for rank, (name, a) in enumerate(voters_sorted, 1):
-        vn = a['n']
-        wr = a['win'] / vn if vn else 0
-        edge = wr - baseline
-        edge_str = f"{edge:+.1%}"
-        flag = "🟢" if edge > 0.02 else ("🟡" if edge > -0.02 else "🔴")
-        nho_p = round(a['nho'] / vn * 100) if vn else 0
-        hoa_p = round(a['hoa'] / vn * 100) if vn else 0
-        lon_p = round(a['lon'] / vn * 100) if vn else 0
+        vn  = a['total']
+        wr  = a['wins'] / vn if vn else 0
+        edge = wr - BASELINE
+        flag = '🟢' if edge > 0.02 else ('🟡' if edge > -0.02 else '🔴')
+
+        # Per-SIZE WR strings
+        sz_parts = []
+        for sz in ['NHO', 'HOA', 'LON']:
+            sd = a.get(sz, {'w': 0, 't': 0})
+            if sd['t'] >= 5:
+                sz_wr   = sd['w'] / sd['t']
+                sz_icon = '↑' if sz_wr >= BASELINE else '↓'
+                sz_parts.append(f"{SIZE_EMJ[sz]}{sz_wr*100:.0f}%{sz_icon}")
+            else:
+                sz_parts.append(f"{SIZE_EMJ[sz]}—")
+
         lines.append(
-            f"{flag} <b>#{rank} {name}</b>\n"
-            f"   {a['win']}/{vn} · <b>{wr:.1%}</b> · edge {edge_str}\n"
-            f"   <code>N{nho_p}% H{hoa_p}% L{lon_p}%</code>"
+            f"{flag} <b>#{rank} {name}</b>  {wr*100:.1f}% ({a['wins']}/{vn}) edge {edge:+.1%}\n"
+            f"   {'  '.join(sz_parts)}"
         )
 
     lines += [
         "━━━━━━━━━━━━━━━━━━",
-        f"Baseline SIZE = 37.5% · 🟢>+2% 🟡±2% 🔴<-2%",
+        "↑ ≥ baseline 37.5% · ↓ dưới baseline",
     ]
     reply("\n".join(lines))
 
