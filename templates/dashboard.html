@@ -1306,6 +1306,71 @@
   @keyframes dots { 0%, 20% { content: ""; } 40% { content: "."; } 60% { content: ".."; } 80%, 100% { content: "..."; } }
   .update-pulse { animation: pulse-update 0.6s ease; }
   @keyframes pulse-update { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); filter: brightness(1.2); } }
+
+/* ══ P109: DASHBOARD REDESIGN ══ */
+
+/* Section dividers */
+.section-divider {
+  display: flex; align-items: center; gap: 14px;
+  margin: 28px 0 14px;
+}
+.section-divider .sd-icon {
+  font-size: 20px; flex-shrink: 0;
+}
+.section-divider .sd-text { flex: 1; }
+.section-divider .sd-title {
+  font-family: 'Orbitron', monospace;
+  font-size: 11px; font-weight: 700; letter-spacing: 2px;
+  color: #94a3b8; text-transform: uppercase;
+}
+.section-divider .sd-desc {
+  font-size: 10px; color: #475569; margin-top: 1px;
+}
+.section-divider::after {
+  content: ''; flex: 1; height: 1px;
+  background: linear-gradient(90deg, rgba(148,163,184,0.25), transparent);
+}
+
+/* Panel header with status badge */
+.panel-head {
+  display: flex; align-items: flex-start;
+  justify-content: space-between; gap: 8px;
+  margin-bottom: 10px; flex-wrap: wrap;
+}
+.panel-head-left { flex: 1; }
+.panel-title-v2 {
+  font-size: 12px; font-weight: 700; letter-spacing: 1.5px;
+  color: #e2e8f0; text-transform: uppercase;
+  display: flex; align-items: center; gap: 6px;
+}
+.panel-title-v2 .pt-icon { font-size: 14px; }
+.panel-sub-v2 {
+  font-size: 10px; color: #475569; margin-top: 2px;
+  letter-spacing: 0.3px;
+}
+.panel-badge {
+  font-size: 10px; font-weight: 700; padding: 2px 8px;
+  border-radius: 999px; letter-spacing: 0.5px;
+  flex-shrink: 0; align-self: flex-start;
+}
+.panel-badge.good  { background: rgba(52,211,153,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.3); }
+.panel-badge.warn  { background: rgba(251,191,36,0.15);  color: #fbbf24; border: 1px solid rgba(251,191,36,0.3);  }
+.panel-badge.bad   { background: rgba(248,113,113,0.15); color: #f87171; border: 1px solid rgba(248,113,113,0.3); }
+.panel-badge.info  { background: rgba(96,165,250,0.15);  color: #60a5fa; border: 1px solid rgba(96,165,250,0.3);  }
+.panel-badge.dim   { background: rgba(148,163,184,0.1);  color: #64748b; border: 1px solid rgba(148,163,184,0.15); }
+
+/* Improved tc-title */
+.tc-title {
+  font-size: 11px; color: #94a3b8; font-weight: 700;
+  letter-spacing: 1.2px; margin-bottom: 10px; text-transform: uppercase;
+}
+
+/* Highlight current section on first load */
+@keyframes fadeInPanel {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.glass { animation: fadeInPanel 0.35s ease both; }
 </style>
 <!-- PWA -->
 <link rel="manifest" href="/static/manifest.json">
@@ -1355,7 +1420,7 @@
         </div>
         <div class="status-item">
           <span class="k">Trạng thái</span>
-          <span class="v live">ĐANG CHẠY</span>
+          <span class="v live" style="font-size:10px">🟢 ONLINE</span>
         </div>
         <div class="status-item">
           <span class="k">Thời gian</span>
@@ -1517,6 +1582,15 @@
       </div>
     </section>
 
+    <!-- ═══ SECTION: TỔNG QUAN ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">🎯</span>
+      <div class="sd-text">
+        <div class="sd-title">Tổng Quan Hệ Thống</div>
+        <div class="sd-desc">Kết quả hôm nay · dự đoán gần nhất · chuỗi thắng/thua</div>
+      </div>
+    </div>
+
     <!-- P90: DAILY BREAKDOWN CARD -->
     <section class="glass glass-neon" style="padding:12px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
@@ -1633,10 +1707,25 @@
       </div>
     </section>
 
+    <!-- ═══ SECTION: CẢNH BÁO ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">🚨</span>
+      <div class="sd-text">
+        <div class="sd-title">Cảnh Báo Tự Động</div>
+        <div class="sd-desc">Alert log · trạng thái adaptive · voter health</div>
+      </div>
+    </div>
+
     <!-- P104: ALERT LOG -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">ALERT LOG · lịch sử cảnh báo tự động</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🚨</span> ALERT LOG</div>
+    <div class="panel-sub-v2">Lịch sử cảnh báo tự động — 24h gần nhất nổi bật</div>
+  </div>
+  <span class="panel-badge info">auto</span>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab al-n active" onclick="loadAlertLog(20)">20</button>
           <button class="sd-tab al-n" onclick="loadAlertLog(50)">50</button>
@@ -1647,20 +1736,46 @@
 
     <!-- P88: ADAPTIVE THRESHOLD STATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
-      <div class="tc-title" style="margin-bottom:6px">ADAPTIVE STATE · trạng thái tự điều chỉnh real-time</div>
+      <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">⚙️</span> ADAPTIVE STATE</div>
+    <div class="panel-sub-v2">tune_k · hoa_suppress · NHO min — cập nhật mỗi 6 phút</div>
+  </div>
+  <span class="panel-badge info">live</span>
+</div>
       <div id="at-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
     <!-- P86: VOTER HEALTH WIDGET -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
-      <div class="tc-title" style="margin-bottom:6px">VOTER HEALTH · trạng thái real-time từng voter</div>
+      <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🗳️</span> VOTER HEALTH</div>
+    <div class="panel-sub-v2">WR · decay · streak từng voter — 🟢≥40% · 🟡30–40% · 🔴&lt;30%</div>
+  </div>
+  <span class="panel-badge info">live</span>
+</div>
       <div id="vh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
+
+    <!-- ═══ SECTION: CALIBRATION & TUNING ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">⚙️</span>
+      <div class="sd-text">
+        <div class="sd-title">Calibration & Auto-Tune</div>
+        <div class="sd-desc">Độ chính xác confidence · lịch sử điều chỉnh adaptive</div>
+      </div>
+    </div>
 
     <!-- P61: CALIBRATION REPORT -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">CALIBRATION REPORT · Brier / ECE</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🎯</span> CALIBRATION REPORT</div>
+    <div class="panel-sub-v2">Brier score · ECE · gap conf vs WR — skill &gt;0 = tốt hơn baseline</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab active" onclick="loadCalibrationReport(200)">200</button>
           <button class="sd-tab" onclick="loadCalibrationReport(500)">500</button>
@@ -1674,7 +1789,12 @@
     <!-- P80: CALIBRATION BY SIZE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">CALIBRATION BY SIZE · Brier + confidence gap per NHO/HOA/LON</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📊</span> CALIBRATION BY SIZE</div>
+    <div class="panel-sub-v2">Brier + confidence gap riêng từng SIZE — gap &gt;0 = over-confident</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab cbs-n active" onclick="loadCalBySize(300)">300</button>
           <button class="sd-tab cbs-n" onclick="loadCalBySize(500)">500</button>
@@ -1687,7 +1807,12 @@
     <!-- P100: AUTO-TUNE HISTORY -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">AUTO-TUNE HISTORY · tune_k · hoa_suppress · nho_min · LON excess</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📈</span> AUTO-TUNE HISTORY</div>
+    <div class="panel-sub-v2">tune_k tăng = đang chống LON bias · hoa_sup giảm = HOA được ưu tiên hơn</div>
+  </div>
+</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
           <div class="sd-tabs" style="margin:0">
@@ -1705,10 +1830,24 @@
       <div id="ath-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- ═══ SECTION: VOTER ANALYSIS ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">🗳️</span>
+      <div class="sd-text">
+        <div class="sd-title">Phân Tích Voter</div>
+        <div class="sd-desc">Xu hướng confidence · so sánh voter · hiệu suất từng voter</div>
+      </div>
+    </div>
+
     <!-- P96: VOTER CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">VOTER CONFIDENCE TREND · avg conf từng voter theo lô</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📉</span> VOTER CONFIDENCE TREND</div>
+    <div class="panel-sub-v2">Avg conf từng voter theo lô — đường dốc xuống = voter đang mất tin tưởng</div>
+  </div>
+</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
           <div class="sd-tabs" style="margin:0">
@@ -1726,10 +1865,24 @@
       <div id="vct-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- ═══ SECTION: PHÂN TÍCH SÂU ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">🔬</span>
+      <div class="sd-text">
+        <div class="sd-title">Phân Tích Sâu</div>
+        <div class="sd-desc">Histogram · heatmap · tần suất · trend dài hạn</div>
+      </div>
+    </div>
+
     <!-- P107: CONFIDENCE HISTOGRAM BY SIZE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">CONF HISTOGRAM BY SIZE · NHO / HOA / LON</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📊</span> CONF HISTOGRAM BY SIZE</div>
+    <div class="panel-sub-v2">Phân phối confidence khi predict NHO · HOA · LON — màu bar = win rate thực tế trong bucket đó</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab chs-n active" onclick="loadConfHistBySize(500)">500</button>
           <button class="sd-tab chs-n" onclick="loadConfHistBySize(1000)">1000</button>
@@ -1743,7 +1896,12 @@
     <!-- P62: CONFIDENCE HISTOGRAM -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">CONFIDENCE HISTOGRAM · phân phối conf score</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📊</span> CONFIDENCE HISTOGRAM</div>
+    <div class="panel-sub-v2">Phân phối tổng thể confidence score — lý tưởng: cột cao ở vùng conf cao có WR cao</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab active" onclick="loadConfHist(200)">200</button>
           <button class="sd-tab" onclick="loadConfHist(500)">500</button>
@@ -1757,7 +1915,12 @@
     <!-- P67: VOTER COMPARISON CHART -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">VOTER COMPARE · ranked by WR%</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🏆</span> VOTER COMPARE</div>
+    <div class="panel-sub-v2">Xếp hạng voter theo WR% — voter cao hơn baseline 37.5% = đang đóng góp tốt</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab active" onclick="loadVoterCompare(50)">50</button>
           <button class="sd-tab" onclick="loadVoterCompare(100)">100</button>
@@ -1772,7 +1935,12 @@
     <!-- P81: PREDICTION FREQUENCY HEATMAP -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">PREDICTION HEATMAP · tần suất dự đoán (giờ × thứ)</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🗓️</span> PREDICTION HEATMAP</div>
+    <div class="panel-sub-v2">Tần suất dự đoán theo giờ × thứ — ô sáng = nhiều kỳ, ô tối = ít</div>
+  </div>
+</div>
       </div>
       <div id="phm-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
       <div id="phm-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
@@ -1781,7 +1949,12 @@
     <!-- P82: NUMBER FREQUENCY -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">NUMBER FREQUENCY · tần suất số thực tế vs dự đoán</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🔢</span> NUMBER FREQUENCY</div>
+    <div class="panel-sub-v2">Số 1–6: cyan = thực tế · magenta = model dự đoán — lý tưởng: 2 bar bằng nhau</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab nf-n active" onclick="loadNumFreq(200)">200</button>
           <button class="sd-tab nf-n" onclick="loadNumFreq(500)">500</button>
@@ -1792,10 +1965,24 @@
       <div id="nf-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- ═══ SECTION: PHÂN TÍCH SIZE ═══ -->
+    <div class="section-divider">
+      <span class="sd-icon">📐</span>
+      <div class="sd-text">
+        <div class="sd-title">Phân Tích SIZE</div>
+        <div class="sd-desc">WR theo SIZE · HOA heatmap · trend theo giờ & thứ</div>
+      </div>
+    </div>
+
     <!-- P79: SIZE ACCURACY TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">SIZE ACCURACY TREND · WR% per SIZE theo lô</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📈</span> SIZE ACCURACY TREND</div>
+    <div class="panel-sub-v2">WR% từng SIZE (NHO · HOA · LON) theo lô thời gian — đường lên = cải thiện</div>
+  </div>
+</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
           <div class="sd-tabs" style="margin:0">
@@ -1818,7 +2005,12 @@
     <!-- P68: HOA TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">HOA TREND · predicted vs actual HOA% theo lô</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🟡</span> HOA TREND</div>
+    <div class="panel-sub-v2">% HOA dự đoán vs thực tế theo lô — khoảng cách lớn = đang bias HOA</div>
+  </div>
+</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
           <div class="sd-tabs" style="margin:0">
@@ -1841,7 +2033,12 @@
     <!-- P73: WR BY DAY OF WEEK -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">WR BY DAY · win rate theo thứ trong tuần</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📅</span> WIN RATE THEO THỨ</div>
+    <div class="panel-sub-v2">Thứ nào hệ thống perform tốt nhất — xanh &gt;40% · vàng baseline · đỏ &lt;30%</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab dow-n active" onclick="loadWrByDow(500)">500</button>
           <button class="sd-tab dow-n" onclick="loadWrByDow(1000)">1000</button>
@@ -1855,7 +2052,12 @@
     <!-- P72: HOA BY HOUR -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">HOA HOUR HEATMAP · win rate HOA theo giờ VN</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🕐</span> HOA HOUR HEATMAP</div>
+    <div class="panel-sub-v2">Win rate HOA khi predict theo từng giờ — ★ giờ tốt nhất · ▼ giờ yếu nhất</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab hbh-n active" onclick="loadHoaByHour(500)">500</button>
           <button class="sd-tab hbh-n" onclick="loadHoaByHour(1000)">1000</button>
@@ -1869,7 +2071,12 @@
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">CONFIDENCE TREND · avg conf vs WR% theo lô</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">📉</span> CONFIDENCE TREND</div>
+    <div class="panel-sub-v2">Avg confidence vs WR thực tế theo lô — khoảng cách = miscalibration</div>
+  </div>
+</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
           <div class="sd-tabs" style="margin:0">
@@ -1892,7 +2099,12 @@
     <!-- ROLLING WIN RATE -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">ROLLING WIN RATE · <span id="rwrr-label">7 × 30 KỲ</span></div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">🎲</span> ROLLING WIN RATE</div>
+    <div class="panel-sub-v2">WR% từng cửa sổ — <span id="rwrr-label">7 × 30 kỳ</span> · xanh ≥40% · vàng baseline · đỏ &lt;30%</div>
+  </div>
+</div>
         <div class="sd-tabs" style="margin:0">
           <button class="sd-tab active" onclick="loadRollingWinRate(30)">30</button>
           <button class="sd-tab" onclick="loadRollingWinRate(50)">50</button>
@@ -1907,7 +2119,12 @@
     <!-- P89: PREDICTION TIMELINE STRIP -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-        <div class="tc-title" style="margin-bottom:0">TIMELINE · 40 kỳ gần nhất</div>
+        <div class="panel-head" style="margin-bottom:8px">
+  <div class="panel-head-left">
+    <div class="panel-title-v2"><span class="pt-icon">⏱️</span> PREDICTION TIMELINE</div>
+    <div class="panel-sub-v2">40 kỳ gần nhất — ✅ thắng SIZE · ❌ thua · số = predicted SIZE · màu = WR</div>
+  </div>
+</div>
         <div style="display:flex;gap:12px;font-size:var(--fs-xs);color:var(--text-dim);align-items:center">
           <span><span style="display:inline-block;width:10px;height:10px;background:var(--cyan);opacity:0.85;border-radius:2px;vertical-align:middle;margin-right:3px"></span>NHO</span>
           <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);opacity:0.85;border-radius:2px;vertical-align:middle;margin-right:3px"></span>HOA</span>
