@@ -1620,6 +1620,12 @@
       </div>
     </section>
 
+    <!-- P86: VOTER HEALTH WIDGET -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div class="tc-title" style="margin-bottom:6px">VOTER HEALTH · trạng thái real-time từng voter</div>
+      <div id="vh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P61: CALIBRATION REPORT -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2989,6 +2995,59 @@
     el.innerHTML = html;
   }
 
+  // ── P86: Voter Health Widget ─────────────────────────────────
+  async function loadVoterHealth() {
+    const data = await fetchJSON('/api/voter-health');
+    const body = document.getElementById('vh-body');
+    if (!body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const voters   = data.voters || [];
+    const baseline = data.baseline || 0.375;
+    const STATUS_COLOR = { good: 'var(--green)', ok: 'var(--cyan)', warn: 'var(--gold)', bad: 'var(--red)' };
+    const STATUS_ICON  = { good: '🟢', ok: '🔵', warn: '🟡', bad: '🔴' };
+
+    let html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
+      <thead><tr style="color:var(--text-dim);border-bottom:1px solid rgba(255,255,255,0.08)">
+        <th style="text-align:left;padding:4px 6px">Voter</th>
+        <th style="text-align:right;padding:4px 6px">WR 200</th>
+        <th style="text-align:right;padding:4px 6px">WR 50</th>
+        <th style="text-align:right;padding:4px 6px">WR×</th>
+        <th style="text-align:right;padding:4px 6px">Streak</th>
+        <th style="text-align:right;padding:4px 6px">Decay</th>
+        <th style="text-align:right;padding:4px 6px">Eff×</th>
+        <th style="text-align:center;padding:4px 6px">Status</th>
+      </tr></thead><tbody>`;
+
+    for (const v of voters) {
+      const wr200 = v.wr200 != null ? (v.wr200 * 100).toFixed(1) + '%' : '—';
+      const wr50  = v.wr50  != null ? (v.wr50  * 100).toFixed(1) + '%' : '—';
+      const wr200col = v.wr200 == null ? 'var(--text-dim)' : v.wr200 >= baseline ? 'var(--green)' : v.wr200 >= baseline - 0.05 ? 'var(--gold)' : 'var(--red)';
+      const wr50col  = v.wr50  == null ? 'var(--text-dim)' : v.wr50  >= baseline ? 'var(--green)' : v.wr50  >= baseline - 0.05 ? 'var(--gold)' : 'var(--red)';
+      const effCol   = STATUS_COLOR[v.status] || 'var(--text-dim)';
+      const streakStr = v.streak > 0 ? `${v.streak}L` : '—';
+      const streakCol = v.streak >= 7 ? 'var(--red)' : v.streak >= 4 ? 'var(--gold)' : 'var(--text-dim)';
+      html += `<tr style="border-bottom:1px solid rgba(255,255,255,0.04)">
+        <td style="padding:5px 6px;font-weight:600;color:var(--text-soft)">${v.name}</td>
+        <td style="text-align:right;padding:5px 6px;color:${wr200col}">${wr200}</td>
+        <td style="text-align:right;padding:5px 6px;color:${wr50col}">${wr50}</td>
+        <td style="text-align:right;padding:5px 6px;color:var(--text-dim)">${v.wr_mult.toFixed(2)}×</td>
+        <td style="text-align:right;padding:5px 6px;color:${streakCol}">${streakStr}</td>
+        <td style="text-align:right;padding:5px 6px;color:var(--text-dim)">${v.decay.toFixed(2)}×</td>
+        <td style="text-align:right;padding:5px 6px;font-weight:700;color:${effCol}">${v.eff_mult.toFixed(2)}×</td>
+        <td style="text-align:center;padding:5px 6px">${STATUS_ICON[v.status] || '⚪'}</td>
+      </tr>`;
+    }
+
+    html += `</tbody></table></div>`;
+    html += `<div style="display:flex;gap:16px;margin-top:8px;font-size:var(--fs-xs);color:var(--text-dim);flex-wrap:wrap">
+      <span>🟢 Eff× ≥ 1.2</span><span>🔵 0.8–1.2</span><span>🟡 0.6–0.8</span><span>🔴 &lt; 0.6</span>
+      <span style="margin-left:8px">Eff× = WR× × decay | baseline WR ${(baseline*100).toFixed(1)}%</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P67: Voter Comparison Chart ──────────────────────────────
   let _vcN = 50;
   async function loadVoterCompare(n) {
@@ -3644,6 +3703,7 @@
       loadSizeAccuracy(),
       loadDailyTrend(),
       loadVoterStats(),
+      loadVoterHealth(),
       loadCalibration(),
       loadCalibrationReport(),
       loadCalBySize(),

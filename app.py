@@ -1570,6 +1570,109 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/voter-health')
+@limiter.limit("30 per minute")
+def voter_health():
+    """P86: Per-voter live health — WR (200 & 50 draws), streak, decay, effective multiplier."""
+    from prediction_service import _get_voter_decay
+    from collections import defaultdict
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.vote_breakdown,
+                    CASE
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                        ELSE 'LON'
+                    END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT 200
+            """)
+        else:
+            cur.execute("""
+                SELECT p.vote_breakdown, 'NHO' AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT 200
+            """)
+        rows = cur.fetchall()
+        conn.close()
+
+        acc200 = defaultdict(lambda: {'correct': 0, 'total': 0})
+        acc50  = defaultdict(lambda: {'correct': 0, 'total': 0})
+        for idx, (vb_raw, actual_size) in enumerate(rows):
+            try:
+                vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+                all_votes = (vb or {}).get('all_votes') or {}
+                for vname, vsize in all_votes.items():
+                    acc200[vname]['total']   += 1
+                    if vsize == actual_size:
+                        acc200[vname]['correct'] += 1
+                    if idx < 50:
+                        acc50[vname]['total']   += 1
+                        if vsize == actual_size:
+                            acc50[vname]['correct'] += 1
+            except Exception:
+                continue
+
+        decay_cache = _get_voter_decay()
+        BASELINE    = 0.375
+        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+
+        voters_out = []
+        for vname in VOTER_ORDER:
+            a200 = acc200.get(vname, {'correct': 0, 'total': 0})
+            a50  = acc50.get(vname,  {'correct': 0, 'total': 0})
+            t200, w200 = a200['total'], a200['correct']
+            t50,  w50  = a50['total'],  a50['correct']
+            wr200 = w200 / t200 if t200 else None
+            wr50  = w50  / t50  if t50  else None
+
+            # WR-based multiplier (same formula as prediction_service)
+            wr_mult = 1.0
+            if t200 >= 20:
+                wr_mult = round(max(0.4, min((wr200 or BASELINE) / BASELINE, 2.5)), 3)
+            elif t200 >= 10 and wr200 is not None and wr200 < BASELINE - 0.08:
+                wr_mult = round(max(0.4, wr200 / BASELINE), 3)
+
+            dk      = decay_cache.get(vname, {'streak': 0, 'decay': 1.0})
+            streak  = dk['streak']
+            decay   = dk['decay']
+            eff_mult = round(wr_mult * decay, 3)
+
+            # Health status
+            if eff_mult >= 1.2:
+                status = 'good'
+            elif eff_mult >= 0.8:
+                status = 'ok'
+            elif eff_mult >= 0.6:
+                status = 'warn'
+            else:
+                status = 'bad'
+
+            voters_out.append({
+                'name':     vname,
+                'wr200':    round(wr200, 4) if wr200 is not None else None,
+                'wr50':     round(wr50,  4) if wr50  is not None else None,
+                'n200':     t200,
+                'n50':      t50,
+                'wr_mult':  wr_mult,
+                'streak':   streak,
+                'decay':    decay,
+                'eff_mult': eff_mult,
+                'status':   status,
+            })
+
+        return jsonify({'voters': voters_out, 'baseline': BASELINE})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():
