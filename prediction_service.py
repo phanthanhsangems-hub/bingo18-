@@ -1039,6 +1039,95 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     return numbers, vote_share, vote_summary
 
 
+# ── P85: Auto-explain helper ─────────────────────────────────
+def _send_explain_breakdown(db, telegram, draw_number: int):
+    """Fetch prediction vote_breakdown for draw_number and send to Telegram."""
+    import json as _json, ast as _ast
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        ph = '%s' if USE_POSTGRES else '?'
+        cur.execute(f"""
+            SELECT p.draw_number, p.predicted_numbers, p.confidence,
+                   p.vote_breakdown, pr.is_win, pr.actual_numbers
+            FROM predictions p
+            LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.draw_number = {ph}
+            LIMIT 1
+        """, (draw_number,))
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return
+        dn, pred_nums, conf, vb_raw, is_win, actual = row
+        try:
+            vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+        except Exception:
+            vb = {}
+        if isinstance(pred_nums, str):
+            pred_nums = _ast.literal_eval(pred_nums)
+
+        pred_sum   = sum(pred_nums)
+        majority   = vb.get('majority_size') or ('NHO' if pred_sum <= 9 else ('HOA' if pred_sum <= 11 else 'LON'))
+        SIZE_EMJ   = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
+        SIZE_VI    = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+        conf_str   = f"{conf:.1%}" if conf else "N/A"
+        vote_share = vb.get('vote_share', 0)
+        size_w     = vb.get('size_weights', {})
+        sw_total   = sum(size_w.values()) or 1
+        detail     = vb.get('all_votes_detail', {})
+
+        voter_lines = []
+        for vname in ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']:
+            d = detail.get(vname)
+            if d is None:
+                continue
+            sz      = d.get('size', '?')
+            c       = d.get('conf', 0)
+            mult    = d.get('mult', 1.0)
+            eff_pct = d.get('eff_w_pct', 0)
+            decay   = d.get('decay', 1.0)
+            sk      = d.get('streak', 0)
+            won     = d.get('winner', False)
+            decay_str  = f" decay {decay:.2f}×" if decay < 1.0 else ""
+            streak_str = f" {sk}L" if sk > 0 else ""
+            voter_lines.append(
+                f"{'✅' if won else '❌'} <b>{vname}</b>: {SIZE_EMJ.get(sz,'⚪')}{sz} "
+                f"conf {c:.0%}  ×{mult:.2f}{decay_str}{streak_str}  → {eff_pct:.1f}%"
+            )
+        if vb.get('markov_abstained'):
+            voter_lines.append("⏸ <i>markov abstained</i>")
+
+        sw_parts = [
+            f"{SIZE_EMJ.get(sz,'')}{sz} {round(size_w.get(sz,0)/sw_total*100)}%"
+            for sz in ['NHO', 'HOA', 'LON']
+        ]
+
+        adaptive  = vb.get('adaptive', {})
+        adapt_parts = []
+        for k in ('tune_k', 'nho_share_min', 'hoa_suppress', 'consecutive_excess'):
+            if k in adaptive:
+                v = adaptive[k]
+                adapt_parts.append(f"{k}={int(v)}" if k == 'consecutive_excess' else f"{k}={v:.2f}")
+
+        msg_parts = [
+            f"🔍 <b>AUTO-EXPLAIN KỲ #{dn}</b> (thua liên tiếp)",
+            "━━━━━━━━━━━━━━━━━━",
+            f"{SIZE_EMJ.get(majority,'⚪')} Dự đoán: <b>{SIZE_VI.get(majority, majority)}</b>  "
+            f"conf <b>{conf_str}</b>  consensus <b>{vote_share:.0%}</b>",
+            f"📊 Weights: {' · '.join(sw_parts)}",
+            "",
+            "🗳 Voters:",
+        ] + [f"  {l}" for l in voter_lines]
+
+        if adapt_parts:
+            msg_parts.append(f"\n⚙️ Adaptive: {' · '.join(adapt_parts)}")
+
+        telegram.send_message("\n".join(msg_parts))
+    except Exception as ex:
+        logger.debug("Auto-explain error: %s", ex)
+
+
 # ── Main: 1 chu kỳ dự đoán ───────────────────────────────────
 def run_prediction_cycle() -> dict:
     db       = DatabaseManager()
@@ -1199,6 +1288,10 @@ def run_prediction_cycle() -> dict:
                     f"Hệ thống đang trong chuỗi thua. Theo dõi thêm."
                 )
                 logger.warning("Loss streak alert: %d in a row", loss_streak)
+                # P85: auto-explain at first trigger (loss_streak == 5) to debug
+                if loss_streak == 5:
+                    latest_dn = max(r['draw_number'] for r in processed_results)
+                    _send_explain_breakdown(db, telegram, latest_dn)
 
             # Low win rate alert (last 20 < 20%)
             if len(streak_seq) >= 20:
