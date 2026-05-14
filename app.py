@@ -3321,6 +3321,9 @@ def _tg_main_keyboard():
                 {"text": "📐 Calibration", "callback_data": "/calibration"},
                 {"text": "🔍 Explain", "callback_data": "/explain"},
             ],
+            [
+                {"text": "🏥 Health", "callback_data": "/health"},
+            ],
         ]
     }
 
@@ -4170,6 +4173,146 @@ def _tg_cmd_calibration(conn, reply, n: int = 500):
     reply("\n".join(lines))
 
 
+# ── Telegram /health ──────────────────────────────────────────
+def _tg_cmd_health(conn, reply):
+    """P87: System health digest — voter state, adaptive tune, rolling WR, streak."""
+    from zoneinfo import ZoneInfo
+    from collections import defaultdict
+    from prediction_service import _adaptive_thresh_cache as _atc, _get_voter_decay
+
+    cur    = conn.cursor()
+    vn_now = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh'))
+
+    # ── 1. Last draw + lag ──
+    cur.execute("SELECT draw_number, draw_time FROM draw_history ORDER BY draw_number DESC LIMIT 1")
+    row = cur.fetchone()
+    last_draw, last_time = (row[0], row[1]) if row else (0, None)
+    if last_time:
+        if hasattr(last_time, 'tzinfo') and last_time.tzinfo is None:
+            last_time = last_time.replace(tzinfo=timezone.utc)
+        lag_min = round((datetime.now(timezone.utc) - last_time.astimezone(timezone.utc)).total_seconds() / 60, 1)
+        last_vn = last_time.astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m')
+    else:
+        lag_min, last_vn = None, 'N/A'
+
+    # ── 2. Rolling WR last 50 + current streak ──
+    cur.execute("""
+        SELECT COALESCE(is_win_size, is_win, FALSE)
+        FROM prediction_results
+        ORDER BY draw_number DESC LIMIT 50
+    """)
+    seq = [r[0] for r in cur.fetchall()]
+    wr50 = sum(seq) / len(seq) if seq else None
+    streak_val = loss_streak = win_streak = 0
+    for w in seq:
+        if w:
+            if loss_streak > 0: break
+            win_streak += 1
+        else:
+            if win_streak > 0: break
+            loss_streak += 1
+    streak_val = win_streak if win_streak else -loss_streak  # pos=win, neg=loss
+
+    # ── 3. Voter health (last 200 vote_breakdowns) ──
+    if USE_POSTGRES:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT 200
+        """)
+    else:
+        cur.execute("SELECT NULL, NULL WHERE 0=1")
+    vb_rows = cur.fetchall()
+
+    acc = defaultdict(lambda: {'correct': 0, 'total': 0})
+    for vb_raw, actual_size in vb_rows:
+        try:
+            vb = json.loads(vb_raw) if isinstance(vb_raw, str) else vb_raw
+            for vname, vsize in ((vb or {}).get('all_votes') or {}).items():
+                acc[vname]['total'] += 1
+                if vsize == actual_size:
+                    acc[vname]['correct'] += 1
+        except Exception:
+            continue
+
+    BASELINE    = 0.375
+    decay_cache = _get_voter_decay()
+    voter_health = []
+    for vname, a in acc.items():
+        t, w = a['total'], a['correct']
+        if t < 10:
+            continue
+        wr      = w / t
+        wr_mult = round(max(0.4, min(wr / BASELINE, 2.5)), 3) if t >= 20 else 1.0
+        dk      = decay_cache.get(vname, {'streak': 0, 'decay': 1.0})
+        eff     = round(wr_mult * dk['decay'], 3)
+        voter_health.append({'name': vname, 'wr': wr, 'streak': dk['streak'], 'eff': eff})
+
+    voter_health.sort(key=lambda v: v['eff'])
+    worst = voter_health[0] if voter_health else None
+    alerted = [v for v in voter_health if v['streak'] >= 5 or v['eff'] < 0.6]
+
+    # ── 4. Adaptive thresholds ──
+    at = _atc or {}
+
+    # ── Build message ──
+    lag_str = f"{lag_min}p" if lag_min is not None else 'N/A'
+    sync_icon = '🟢' if lag_min and lag_min < 10 else ('🟡' if lag_min and lag_min < 20 else '🔴')
+
+    wr50_str = f"{wr50*100:.1f}%" if wr50 is not None else 'N/A'
+    wr50_icon = '🟢' if wr50 and wr50 >= 0.40 else ('🟡' if wr50 and wr50 >= BASELINE else '🔴')
+
+    if streak_val > 0:
+        streak_str = f"🔥 Win streak <b>{streak_val}</b> kỳ"
+    elif streak_val < 0:
+        streak_str = f"❄️ Loss streak <b>{abs(streak_val)}</b> kỳ"
+    else:
+        streak_str = "➖ Streak: 0"
+
+    voter_lines = []
+    for v in voter_health:
+        eff_icon = '🟢' if v['eff'] >= 1.2 else ('🔵' if v['eff'] >= 0.8 else ('🟡' if v['eff'] >= 0.6 else '🔴'))
+        sk_str   = f" {v['streak']}L" if v['streak'] > 0 else ""
+        voter_lines.append(
+            f"  {eff_icon} <b>{v['name']}</b>: WR {v['wr']*100:.1f}%  Eff {v['eff']:.2f}×{sk_str}"
+        )
+
+    adapt_parts = []
+    for k, label in [('consecutive_excess', 'excess'), ('tune_k', 'tune_k'),
+                     ('nho_share_min', 'nho_min'), ('hoa_suppress', 'hoa_sup'),
+                     ('pred_lon_excess', 'lon_ex')]:
+        if k in at:
+            v = at[k]
+            adapt_parts.append(f"{label}={'%d' % v if k == 'consecutive_excess' else '%.2f' % v}")
+
+    lines = [
+        f"🏥 <b>SYSTEM HEALTH</b> · {vn_now.strftime('%H:%M %d/%m')}",
+        "━━━━━━━━━━━━━━━━━━",
+        f"{sync_icon} Kỳ cuối: <b>#{last_draw}</b> ({last_vn}) · lag {lag_str}",
+        f"{wr50_icon} WR 50 kỳ: <b>{wr50_str}</b>  |  {streak_str}",
+        "",
+        "🗳 <b>Voter health:</b>",
+    ] + voter_lines
+
+    if alerted:
+        lines += ["", f"⚠️ Cần chú ý: {', '.join(v['name'] for v in alerted)}"]
+
+    if adapt_parts:
+        lines += ["", f"⚙️ Adaptive: {' · '.join(adapt_parts)}"]
+
+    if at.get('consecutive_excess', 0) >= 3:
+        lines.append(f"🔴 LON excess kéo dài {int(at['consecutive_excess'])} chu kỳ!")
+
+    reply("\n".join(lines))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66: Ranked voter win-rate table for last N evaluated draws.
@@ -4448,12 +4591,13 @@ def telegram_webhook():
                 "/status   — Trạng thái hệ thống\n"
                 "/calibration [N] — Brier score, ECE, confidence gap theo SIZE\n"
                 "/explain  — Giải thích vote breakdown kỳ gần nhất\n"
+                "/health   — Tóm tắt sức khỏe hệ thống + voter + adaptive\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/calibration", "/explain", "/health"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -4489,6 +4633,8 @@ def telegram_webhook():
                     _tg_cmd_calibration(conn2, reply, n)
                 elif cmd == "/explain":
                     _tg_cmd_explain(conn2, reply)
+                elif cmd == "/health":
+                    _tg_cmd_health(conn2, reply)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
