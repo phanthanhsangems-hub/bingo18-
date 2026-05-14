@@ -1686,6 +1686,20 @@
       <div id="hoa-trend-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P72: HOA BY HOUR -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">HOA BY HOUR · win rate HOA theo giờ VN</div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab hbh-n active" onclick="loadHoaByHour(500)">500</button>
+          <button class="sd-tab hbh-n" onclick="loadHoaByHour(1000)">1000</button>
+          <button class="sd-tab hbh-n" onclick="loadHoaByHour(2000)">2000</button>
+        </div>
+      </div>
+      <div id="hbh-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="hbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -2864,6 +2878,79 @@
     body.innerHTML = html;
   }
 
+  // ── P72: HOA By Hour ──────────────────────────────────────
+  let _hbhN = 500;
+  async function loadHoaByHour(n) {
+    if (n != null) { _hbhN = n; document.querySelectorAll('.sd-tab.hbh-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/hoa-by-hour?n=${_hbhN}`);
+    const sub  = document.getElementById('hbh-sub');
+    const body = document.getElementById('hbh-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const hours = data.hours || [];
+    if (!hours.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+
+    // Find best/worst HOA WR hours
+    const rated = hours.filter(h => h.hoa_win_rate != null && h.pred_hoa >= 5);
+    const bestH  = rated.length ? rated.reduce((a, b) => b.hoa_win_rate > a.hoa_win_rate ? b : a) : null;
+    const worstH = rated.length ? rated.reduce((a, b) => b.hoa_win_rate < a.hoa_win_rate ? b : a) : null;
+
+    sub.innerHTML = `${data.n} kỳ · `
+      + (bestH  ? `Tốt nhất: <b style="color:var(--green)">${bestH.hour}h (${(bestH.hoa_win_rate*100).toFixed(0)}%)</b> · ` : '')
+      + (worstH ? `Yếu nhất: <b style="color:var(--red)">${worstH.hour}h (${(worstH.hoa_win_rate*100).toFixed(0)}%)</b>` : '');
+
+    // Table: one row per hour
+    let html = `<div style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
+      <thead><tr style="color:var(--text-dim)">
+        <th style="text-align:left;padding:3px 6px">Giờ</th>
+        <th style="text-align:right;padding:3px 6px">HOA dự</th>
+        <th style="text-align:right;padding:3px 6px">HOA WR%</th>
+        <th style="text-align:right;padding:3px 6px">Actual HOA%</th>
+        <th style="padding:3px 8px 3px 12px">Bar (WR vs actual)</th>
+      </tr></thead><tbody>`;
+
+    const BAR_W = 120;
+    hours.forEach(h => {
+      if (h.total < 5) return;
+      const wr     = h.hoa_win_rate;
+      const aRate  = h.actual_hoa_rate;
+      const pRate  = h.pred_hoa_rate;
+      const wrPct  = wr != null ? (wr * 100).toFixed(0) + '%' : '—';
+      const aPct   = aRate != null ? (aRate * 100).toFixed(0) + '%' : '—';
+      const pPct   = pRate != null ? (pRate * 100).toFixed(0) + '%' : '—';
+      const wrColor = wr == null ? 'var(--text-dim)' : wr >= 0.40 ? 'var(--green)' : wr >= 0.30 ? 'var(--gold)' : 'var(--red)';
+      const wrBarW  = wr != null ? Math.round(wr * BAR_W) : 0;
+      const aBarW   = aRate != null ? Math.round(aRate * BAR_W) : 0;
+      const isHour  = new Date().getHours() === h.hour;
+      const rowBg   = isHour ? 'background:rgba(0,245,255,0.04)' : '';
+
+      html += `<tr style="${rowBg}">
+        <td style="padding:3px 6px;color:${isHour ? 'var(--cyan)' : 'var(--text-soft)'}"><b>${h.hour}h</b>${isHour ? ' ◀' : ''}</td>
+        <td style="text-align:right;padding:3px 6px;color:var(--text-dim)">${pPct} <span style="color:var(--text-faint)">(${h.pred_hoa}/${h.total})</span></td>
+        <td style="text-align:right;padding:3px 6px"><span style="color:${wrColor};font-weight:700">${wrPct}</span></td>
+        <td style="text-align:right;padding:3px 6px;color:var(--text-dim)">${aPct}</td>
+        <td style="padding:3px 8px 3px 12px">
+          <div style="position:relative;height:14px;width:${BAR_W}px;background:rgba(255,255,255,0.05);border-radius:2px">
+            ${wr != null ? `<div style="position:absolute;left:0;top:2px;bottom:2px;width:${wrBarW}px;background:${wrColor};border-radius:2px;opacity:0.85"></div>` : ''}
+            ${aRate != null ? `<div style="position:absolute;top:0;bottom:0;left:${aBarW}px;width:2px;background:rgba(160,196,255,0.7);border-radius:1px" title="actual HOA rate ${aPct}"></div>` : ''}
+          </div>
+        </td>
+      </tr>`;
+    });
+
+    html += `</tbody></table></div>`;
+    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--green);vertical-align:middle;margin-right:4px"></span>WR ≥ 40%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);vertical-align:middle;margin-right:4px"></span>WR 30–40%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--red);vertical-align:middle;margin-right:4px"></span>WR &lt; 30%</span>
+      <span><span style="display:inline-block;width:2px;height:10px;background:rgba(160,196,255,0.7);vertical-align:middle;margin-right:4px"></span>actual HOA rate tick</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P68: HOA Trend ────────────────────────────────────────
   let _htN = 500, _htBatch = 25;
   async function loadHoaTrend(n, batch) {
@@ -3124,6 +3211,7 @@
       loadCalibrationReport(),
       loadConfHist(),
       loadVoterCompare(),
+      loadHoaByHour(),
       loadHoaTrend(),
       loadConfTrend(),
       loadSizeConfusion(),

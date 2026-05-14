@@ -1101,6 +1101,83 @@ def hoa_trend():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/hoa-by-hour')
+@limiter.limit("20 per minute")
+def hoa_by_hour():
+    """P72: HOA predicted/win rate per VN hour-of-day (6–22)."""
+    try:
+        n    = min(int(request.args.get('n', 1000)), 5000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                JOIN draw_history dh ON dh.draw_number = p.draw_number
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT
+                    CAST(strftime('%H', dh.draw_time) AS INTEGER) AS vn_hour,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(pr.actual_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(pr.actual_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS actual_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                JOIN draw_history dh ON dh.draw_number = p.draw_number
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        # Aggregate per hour
+        from collections import defaultdict
+        hour_data: dict = defaultdict(lambda: {'total': 0, 'pred_hoa': 0, 'hoa_wins': 0, 'actual_hoa': 0})
+        for vn_hour, pred_sz, actual_sz in rows:
+            h = int(vn_hour)
+            hour_data[h]['total']      += 1
+            if pred_sz   == 'HOA': hour_data[h]['pred_hoa']   += 1
+            if actual_sz == 'HOA': hour_data[h]['actual_hoa'] += 1
+            if pred_sz == 'HOA' and actual_sz == 'HOA':
+                hour_data[h]['hoa_wins'] += 1
+
+        hours_out = []
+        for h in range(6, 23):
+            d = hour_data.get(h, {'total': 0, 'pred_hoa': 0, 'hoa_wins': 0, 'actual_hoa': 0})
+            t = d['total']
+            p = d['pred_hoa']
+            hours_out.append({
+                'hour':           h,
+                'total':          t,
+                'pred_hoa':       p,
+                'hoa_wins':       d['hoa_wins'],
+                'actual_hoa':     d['actual_hoa'],
+                'pred_hoa_rate':  round(p / t, 4) if t else None,
+                'actual_hoa_rate': round(d['actual_hoa'] / t, 4) if t else None,
+                'hoa_win_rate':   round(d['hoa_wins'] / p, 4) if p >= 5 else None,
+            })
+
+        return jsonify({'hours': hours_out, 'n': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():
