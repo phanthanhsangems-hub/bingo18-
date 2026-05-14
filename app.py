@@ -1570,6 +1570,66 @@ def hoa_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+
+@app.route('/api/autotune-history')
+@limiter.limit("20 per minute")
+def autotune_history():
+    """P100: Adaptive threshold history — extracted from vote_breakdown.adaptive per batch."""
+    import json as _json
+    try:
+        n          = min(int(request.args.get('n', 500)), 2000)
+        batch_size = min(int(request.args.get('batch', 25)), 100)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, vote_breakdown FROM predictions "
+            "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT %s" if USE_POSTGRES else
+            "SELECT draw_number, vote_breakdown FROM predictions "
+            "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT ?",
+            (n,)
+        )
+        rows = cur.fetchall()
+        conn.close()
+
+        FIELDS = ['tune_k', 'hoa_suppress', 'nho_share_min',
+                  'pred_lon_excess', 'pred_nho_excess', 'consecutive_excess']
+
+        rows = list(reversed(rows))  # oldest first
+        batches = []
+        for i in range(0, len(rows), batch_size):
+            chunk = rows[i:i + batch_size]
+            if len(chunk) < max(3, batch_size // 3):
+                continue
+            sums  = {f: 0.0 for f in FIELDS}
+            count = 0
+            for dn, vb_raw in chunk:
+                try:
+                    vb  = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                    at  = vb.get('adaptive') or {}
+                    for f in FIELDS:
+                        v = at.get(f)
+                        if v is not None:
+                            sums[f] += float(v)
+                    count += 1
+                except Exception:
+                    pass
+            if count == 0:
+                continue
+            entry = {
+                'batch':      len(batches) + 1,
+                'draw_start': chunk[0][0],
+                'draw_end':   chunk[-1][0],
+                'n':          count,
+            }
+            for f in FIELDS:
+                entry[f] = round(sums[f] / count, 4)
+            batches.append(entry)
+
+        return jsonify({'batches': batches, 'fields': FIELDS})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-conf-trend')
 @limiter.limit("20 per minute")
 def voter_conf_trend():

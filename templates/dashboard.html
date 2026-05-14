@@ -1668,6 +1668,27 @@
       <div id="cbs-body" style="margin-top:8px"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P100: AUTO-TUNE HISTORY -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">AUTO-TUNE HISTORY · tune_k · hoa_suppress · nho_min · LON excess</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab ath-b active" onclick="loadAutotuneHistory(null,25)">25</button>
+            <button class="sd-tab ath-b" onclick="loadAutotuneHistory(null,50)">50</button>
+          </div>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">N:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab ath-n active" onclick="loadAutotuneHistory(500)">500</button>
+            <button class="sd-tab ath-n" onclick="loadAutotuneHistory(1000)">1000</button>
+          </div>
+        </div>
+      </div>
+      <div id="ath-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="ath-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P96: VOTER CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -3330,6 +3351,85 @@
     body.innerHTML = html;
   }
 
+  // ── P100: Auto-tune History ──────────────────────────────────
+  let _athN = 500, _athB = 25;
+  async function loadAutotuneHistory(n, batch) {
+    if (n     != null) { _athN = n;     document.querySelectorAll('.ath-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    if (batch != null) { _athB = batch; document.querySelectorAll('.ath-b').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === batch)); }
+    const data = await fetchJSON(`/api/autotune-history?n=${_athN}&batch=${_athB}`);
+    const sub  = document.getElementById('ath-sub');
+    const body = document.getElementById('ath-body');
+    if (!data || !data.batches || data.batches.length < 2) {
+      body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu.</span>';
+      return;
+    }
+    const batches = data.batches;
+    sub.textContent = `${batches.length} lô · kỳ #${batches[0].draw_start}–#${batches[batches.length-1].draw_end}`;
+
+    // Chart config: which fields to plot and their display properties
+    const SERIES = [
+      { key: 'tune_k',          label: 'tune_k',      color: '#f59e0b', yMin: 0,    yMax: 1.0,  fmt: v => v.toFixed(2) },
+      { key: 'hoa_suppress',    label: 'hoa_sup',     color: '#a78bfa', yMin: 0.4,  yMax: 1.0,  fmt: v => (v*100).toFixed(0)+'%' },
+      { key: 'nho_share_min',   label: 'nho_min',     color: '#34d399', yMin: 0.2,  yMax: 0.7,  fmt: v => (v*100).toFixed(0)+'%' },
+      { key: 'pred_lon_excess', label: 'LON Δ',       color: '#f87171', yMin: -0.15, yMax: 0.25, fmt: v => (v*100).toFixed(1)+'%' },
+    ];
+
+    const W = 560, H = 110, PAD = { t: 10, r: 60, b: 22, l: 42 };
+    const cw = W - PAD.l - PAD.r;
+    const ch = H - PAD.t - PAD.b;
+    const xs = batches.length === 1 ? [PAD.l + cw / 2]
+             : batches.map((_, i) => PAD.l + (i / (batches.length - 1)) * cw);
+
+    function makeMiniChart(s) {
+      const vals = batches.map(b => b[s.key] ?? null);
+      const yMin = s.yMin, yMax = s.yMax, yRange = yMax - yMin;
+      const toY  = v => PAD.t + ch - ((v - yMin) / yRange) * ch;
+      const zero  = (yMin <= 0 && yMax >= 0) ? toY(0) : null;
+
+      // grid lines
+      const gridY = [yMin, (yMin + yMax) / 2, yMax];
+      const grids = gridY.map(v =>
+        `<line x1="${PAD.l}" x2="${PAD.l+cw}" y1="${toY(v)}" y2="${toY(v)}" stroke="#334155" stroke-width="1"/>`
+      ).join('');
+
+      // zero line
+      const zeroLine = zero != null
+        ? `<line x1="${PAD.l}" x2="${PAD.l+cw}" y1="${zero}" y2="${zero}" stroke="#64748b" stroke-width="1" stroke-dasharray="4,3"/>`
+        : '';
+
+      // polyline
+      const pts = vals.map((v, i) => v != null ? `${xs[i].toFixed(1)},${toY(v).toFixed(1)}` : null).filter(Boolean).join(' ');
+      const poly = pts ? `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>` : '';
+
+      // end dot + label
+      const lastValid = [...vals].reverse().find(v => v != null);
+      const lastI     = lastValid != null ? vals.lastIndexOf(lastValid) : -1;
+      const dot  = lastI >= 0 ? `<circle cx="${xs[lastI].toFixed(1)}" cy="${toY(lastValid).toFixed(1)}" r="3" fill="${s.color}"/>` : '';
+      const lbl  = lastI >= 0 ? `<text x="${PAD.l+cw+4}" y="${toY(lastValid).toFixed(1)+4}" fill="${s.color}" font-size="9" font-family="monospace">${s.fmt(lastValid)}</text>` : '';
+
+      // y-axis labels
+      const yLabels = gridY.map(v =>
+        `<text x="${PAD.l-4}" y="${toY(v)+3}" text-anchor="end" fill="#64748b" font-size="8" font-family="monospace">${s.fmt(v)}</text>`
+      ).join('');
+
+      // x-axis draw numbers (3 ticks)
+      const xTicks = [0, Math.floor(batches.length/2), batches.length-1].map(i => {
+        if (i >= batches.length) return '';
+        return `<text x="${xs[i].toFixed(1)}" y="${H-4}" text-anchor="middle" fill="#475569" font-size="8" font-family="monospace">#${batches[i].draw_start}</text>`;
+      }).join('');
+
+      return `
+        <div style="margin-bottom:6px">
+          <div style="font-size:11px;color:${s.color};font-weight:600;margin-bottom:2px">${s.label}</div>
+          <svg width="100%" viewBox="0 0 ${W} ${H}" style="display:block;max-width:${W}px">
+            ${grids}${zeroLine}${poly}${dot}${lbl}${yLabels}${xTicks}
+          </svg>
+        </div>`;
+    }
+
+    body.innerHTML = SERIES.map(makeMiniChart).join('');
+  }
+
   // ── P96: Voter Confidence Trend ──────────────────────────────
   let _vctN = 500, _vctB = 25;
   async function loadVoterConfTrend(n, batch) {
@@ -4081,6 +4181,7 @@
       loadSizeConfusion(),
       loadRollingWinRate(),
       loadVoterConfTrend(),
+      loadAutotuneHistory(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }
