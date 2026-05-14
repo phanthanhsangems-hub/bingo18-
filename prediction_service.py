@@ -224,6 +224,11 @@ _WR_DROP_THRESHOLD    = 0.30   # alert when rolling 50-draw WR falls below this
 _WR_DROP_COOLDOWN_SEC = 7200   # 2h between alerts
 _last_wr_drop_alert_ts: float = 0.0
 
+# ── P93: Same-SIZE momentum bias alert ───────────────────────
+_MOMENTUM_THRESHOLD    = 8     # alert when same SIZE predicted this many times in a row
+_MOMENTUM_COOLDOWN_SEC = 3600  # 1h cooldown per SIZE
+_last_momentum_alert: dict = {}  # {size: last_alert_ts}
+
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
 _adaptive_thresh_ts: int = 0
@@ -1484,6 +1489,58 @@ def run_prediction_cycle() -> dict:
 
     logger.info("Predicted draw #%d: %s (model=%s raw_conf=%.1f%% calibrated=%.2f%%)",
                 next_draw, sorted(numbers), best_name, confidence * 100, win_prob * 100)
+
+    # P93: Same-SIZE momentum bias alert
+    try:
+        import time as _time
+        global _last_momentum_alert
+        _check_n = _MOMENTUM_THRESHOLD + 2  # fetch a few extra to be safe
+        _conn_m  = db.get_connection()
+        _cur_m   = _conn_m.cursor()
+        _ph_m    = '%s' if USE_POSTGRES else '?'
+        _cur_m.execute(f"""
+            SELECT (SELECT SUM(v::int) FROM json_array_elements_text(predicted_numbers::json) v)
+            FROM predictions
+            WHERE predicted_numbers IS NOT NULL
+            ORDER BY draw_number DESC LIMIT {_ph_m}
+        """ if USE_POSTGRES else f"""
+            SELECT (SELECT SUM(value) FROM json_each(predicted_numbers))
+            FROM predictions WHERE predicted_numbers IS NOT NULL
+            ORDER BY draw_number DESC LIMIT {_ph_m}
+        """, (_check_n,))
+        _sums = [row[0] for row in _cur_m.fetchall() if row[0] is not None]
+        _conn_m.close()
+
+        def _sz(s): return 'NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')
+        _sizes = [_sz(int(s)) for s in _sums]
+
+        if len(_sizes) >= _MOMENTUM_THRESHOLD:
+            _streak_sz  = _sizes[0]
+            _streak_len = sum(1 for s in _sizes if s == _streak_sz)
+            # Only count leading streak
+            _streak_len = 0
+            for _s in _sizes:
+                if _s == _streak_sz: _streak_len += 1
+                else: break
+
+            if _streak_len >= _MOMENTUM_THRESHOLD:
+                _now_ts   = _time.time()
+                _last_ts  = _last_momentum_alert.get(_streak_sz, 0)
+                if (_now_ts - _last_ts) >= _MOMENTUM_COOLDOWN_SEC:
+                    _last_momentum_alert[_streak_sz] = _now_ts
+                    _sz_vi = {'NHO': 'NHỎ 🔵', 'HOA': 'HÒA 🟡', 'LON': 'LỚN 🔴'}
+                    telegram.send_message(
+                        f"🔄 <b>MOMENTUM BIAS · P93</b>\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"Model đang predict <b>{_sz_vi.get(_streak_sz, _streak_sz)}</b> "
+                        f"liên tiếp <b>{_streak_len} kỳ</b>!\n"
+                        f"━━━━━━━━━━━━━━━━\n"
+                        f"⚠️ Có thể bị bias — kiểm tra /explain và /health.\n"
+                        f"🔕 Alert tắt 1h."
+                    )
+                    logger.warning("P93 Momentum bias: %s repeated %d times", _streak_sz, _streak_len)
+    except Exception as _me:
+        logger.debug("P93 momentum check error: %s", _me)
 
     return {
         "draw_number":        next_draw,
