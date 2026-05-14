@@ -1371,6 +1371,132 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 .glass { animation: fadeInPanel 0.35s ease both; }
+
+/* ══ P111: MOBILE RESPONSIVE ══ */
+
+/* 1. Command bar — stack on small screens */
+@media (max-width: 599px) {
+  .command-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 16px;
+    gap: 8px;
+  }
+  .brand-text p { display: none; }
+  .brand-orb { width: 36px; height: 36px; border-radius: 10px; }
+  .brand-orb::before { font-size: 18px; }
+  .brand-text h1 { font-size: 16px; }
+  .status-cluster {
+    width: 100%;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 10px;
+  }
+  /* Hide least-critical status items */
+  #sys-badge-wrap { display: none !important; }
+}
+
+/* 2. Digit font — prevent overflow on very narrow screens */
+@media (max-width: 420px) {
+  :root { --fs-mega: clamp(56px, 14vw, 90px); }
+  .digits { gap: 8px; }
+  .digit { border-radius: 14px; }
+  .digit::after { font-size: 8px; top: 8px; left: 10px; }
+}
+
+/* 3. Filter bar — horizontal scroll on mobile */
+@media (max-width: 600px) {
+  .filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 10px 16px;
+  }
+  .filter-bar::-webkit-scrollbar { display: none; }
+  .filter-label { flex-shrink: 0; }
+  .filter-btn { flex-shrink: 0; }
+}
+
+/* 4. confusion-col border: remove left border when stacked */
+@media (max-width: 599px) {
+  #confusion-col {
+    border-left: none !important;
+    border-top: 1px solid rgba(255,255,255,0.07) !important;
+    padding-left: 0 !important;
+    margin-left: 0 !important;
+    padding-top: 14px;
+    margin-top: 14px;
+  }
+}
+
+/* 5. Shrink stat card numbers on mobile */
+@media (max-width: 480px) {
+  .stat-card { padding: 14px 14px; }
+  .stat-card .v { font-size: clamp(22px, 7vw, 36px); }
+  .spec { padding: 10px 12px; }
+  .spec .v { font-size: clamp(13px, 3.5vw, 18px); }
+}
+
+/* 6. Log table / cards: smaller table text */
+@media (max-width: 768px) {
+  th { padding: 10px 12px; font-size: 9px; }
+  td { padding: 11px 12px; font-size: 12px; }
+  .vs-table th, .vs-table td, .cx-table th, .cx-table td,
+  .vb-table th, .vb-table td { font-size: 10px; }
+  .vs-bar-wrap { width: 40px; }
+  .sa-row { grid-template-columns: 44px 60px 48px 48px; }
+  .dt-row { grid-template-columns: 44px 1fr 40px 50px; }
+}
+
+/* 7. Hero — ensure confidence module readable on single-column */
+@media (max-width: 599px) {
+  .cm-gauge { height: 160px; }
+  .cm-value { font-size: clamp(32px, 10vw, 52px); }
+  .forecast-body { padding: 20px 16px 18px; }
+}
+
+/* 8. Charts row — reduce chart heights on mobile */
+@media (max-width: 599px) {
+  .freq-bars { height: 130px; }
+  .sparkline-wrap { height: 130px; }
+  .radar-wrap { height: 130px; }
+  .chart-card { padding: 16px 14px 14px; }
+}
+
+/* 9. SIZE dist panel — reduce column widths */
+@media (max-width: 480px) {
+  .sd-row { grid-template-columns: 44px 1fr 1fr 38px 38px; gap: 6px; }
+  .sd-header { gap: 8px; }
+  .sd-tabs { margin-left: 0; }
+}
+
+/* 10. Scrollable panel sections on mobile */
+@media (max-width: 768px) {
+  .two-col-panel { padding: 16px 14px; }
+  #at-body, #vh-body, #al-body, #calibration-body, #voter-stats-body { overflow-x: auto; }
+}
+
+/* 11. Section divider spacing — tighter on mobile */
+@media (max-width: 599px) {
+  .section-divider { margin: 18px 0 10px; }
+  .glass { border-radius: 14px; }
+  .shell { padding: 12px; }
+}
+
+/* 12. Transition panel — already stacks, just tighten padding */
+@media (max-width: 599px) {
+  .tp-body { padding: 16px; gap: 12px; }
+  .tp-prev { min-width: unset; }
+  .tp-top-sums { min-width: unset; }
+}
+
+/* 13. Predict banner — compact on mobile */
+@media (max-width: 420px) {
+  .predict-banner { padding: 12px 14px; gap: 12px; }
+  .predict-banner .bn-draw { font-size: clamp(22px, 7vw, 36px); }
+  .predict-banner .bn-icon { width: 34px; height: 34px; font-size: 18px; }
+}
 </style>
 <!-- PWA -->
 <link rel="manifest" href="/static/manifest.json">
