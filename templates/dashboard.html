@@ -1663,6 +1663,29 @@
       <div id="voter-compare-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P79: SIZE ACCURACY TREND -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="tc-title" style="margin-bottom:0">SIZE ACCURACY TREND · WR% per SIZE theo lô</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab sat-batch active" onclick="loadSizeAccTrend(null,25)">25</button>
+            <button class="sd-tab sat-batch" onclick="loadSizeAccTrend(null,50)">50</button>
+            <button class="sd-tab sat-batch" onclick="loadSizeAccTrend(null,100)">100</button>
+          </div>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">N:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab sat-n active" onclick="loadSizeAccTrend(500)">500</button>
+            <button class="sd-tab sat-n" onclick="loadSizeAccTrend(1000)">1000</button>
+            <button class="sd-tab sat-n" onclick="loadSizeAccTrend(2000)">2000</button>
+          </div>
+        </div>
+      </div>
+      <div id="sat-sub" style="font-size:var(--fs-xs);color:var(--text-dim);margin:4px 0 6px"></div>
+      <div id="sat-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P68: HOA TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -3060,6 +3083,74 @@
     body.innerHTML = html;
   }
 
+  // ── P79: SIZE Accuracy Trend ──────────────────────────────
+  let _satN = 500, _satBatch = 25;
+  async function loadSizeAccTrend(n, batch) {
+    if (n     != null) { _satN     = n;     document.querySelectorAll('.sd-tab.sat-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    if (batch != null) { _satBatch = batch; document.querySelectorAll('.sd-tab.sat-batch').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === batch)); }
+    const data = await fetchJSON(`/api/size-accuracy-trend?n=${_satN}&batch=${_satBatch}`);
+    const sub  = document.getElementById('sat-sub');
+    const body = document.getElementById('sat-body');
+    if (!sub || !body) return;
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error || 'Lỗi'}</span>`; return; }
+
+    const batches = data.batches || [];
+    if (!batches.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+
+    // Overall avg WR per SIZE
+    const avgWr = { NHO: [], HOA: [], LON: [] };
+    batches.forEach(b => {
+      ['NHO','HOA','LON'].forEach(sz => { if (b[sz]?.win_rate != null) avgWr[sz].push(b[sz].win_rate); });
+    });
+    const avg = sz => avgWr[sz].length ? (avgWr[sz].reduce((a,x)=>a+x,0)/avgWr[sz].length*100).toFixed(1) : '—';
+    sub.innerHTML = `${data.n} kỳ · lô ${_satBatch} · `
+      + `NHO avg <b style="color:var(--cyan)">${avg('NHO')}%</b> · `
+      + `HOA avg <b style="color:var(--gold)">${avg('HOA')}%</b> · `
+      + `LON avg <b style="color:#f87171">${avg('LON')}%</b>`;
+
+    const COLORS = { NHO: 'var(--cyan)', HOA: 'var(--gold)', LON: '#f87171' };
+    const maxH = 100, BASE_PX = Math.round(maxH * 0.375);
+    const colW = 14, gap = 2, groupW = 3 * colW + 2 * gap + 4; // 3 bars + gaps + spacing
+
+    let html = `<div style="overflow-x:auto;padding-bottom:4px">
+    <div style="display:flex;align-items:flex-end;gap:4px;min-width:${batches.length * (groupW + 4)}px;height:${maxH + 38}px;position:relative;padding-top:10px">
+      <!-- baseline 37.5% -->
+      <div style="position:absolute;left:0;right:0;bottom:${38 + BASE_PX}px;border-top:1px dashed rgba(255,184,0,0.4);z-index:1;pointer-events:none">
+        <span style="position:absolute;right:0;top:-13px;font-size:8px;color:rgba(255,184,0,0.5)">37.5%</span>
+      </div>`;
+
+    batches.forEach((b, idx) => {
+      const showLabel = idx === 0 || idx === batches.length - 1;
+      html += `<div style="display:flex;flex-direction:column;align-items:center;flex:0 0 auto"
+          title="Lô #${b.draw_from}–${b.draw_to}\nNHO ${b.NHO?.win_rate != null ? (b.NHO.win_rate*100).toFixed(0)+'%' : '—'} (${b.NHO?.total||0})\nHOA ${b.HOA?.win_rate != null ? (b.HOA.win_rate*100).toFixed(0)+'%' : '—'} (${b.HOA?.total||0})\nLON ${b.LON?.win_rate != null ? (b.LON.win_rate*100).toFixed(0)+'%' : '—'} (${b.LON?.total||0})">
+        <div style="display:flex;align-items:flex-end;gap:${gap}px;height:${maxH}px">`;
+
+      ['NHO','HOA','LON'].forEach(sz => {
+        const wr  = b[sz]?.win_rate;
+        const h   = wr != null ? Math.round(wr * maxH) : 2;
+        const col = wr == null ? 'rgba(255,255,255,0.1)' : COLORS[sz];
+        const op  = wr == null ? '0.3' : '0.85';
+        html += `<div style="width:${colW}px;height:${h}px;background:${col};opacity:${op};border-radius:2px 2px 0 0;flex-shrink:0"></div>`;
+      });
+
+      html += `</div>
+        ${showLabel
+          ? `<span style="font-size:7px;color:var(--text-dim);margin-top:2px;transform:rotate(-45deg);transform-origin:top left;display:block;width:22px;overflow:hidden;white-space:nowrap">${b.draw_from}</span>`
+          : '<div style="height:14px"></div>'}
+      </div>`;
+    });
+
+    html += `</div></div>`;
+    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--cyan);opacity:0.85;vertical-align:middle;margin-right:4px"></span>NHO WR%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:var(--gold);opacity:0.85;vertical-align:middle;margin-right:4px"></span>HOA WR%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:#f87171;opacity:0.85;vertical-align:middle;margin-right:4px"></span>LON WR%</span>
+      <span><span style="display:inline-block;width:10px;height:0;border-top:1px dashed rgba(255,184,0,0.4);vertical-align:middle;margin-right:4px"></span>baseline 37.5%</span>
+    </div>`;
+
+    body.innerHTML = html;
+  }
+
   // ── P68: HOA Trend ────────────────────────────────────────
   let _htN = 500, _htBatch = 25;
   async function loadHoaTrend(n, batch) {
@@ -3320,6 +3411,7 @@
       loadCalibrationReport(),
       loadConfHist(),
       loadVoterCompare(),
+      loadSizeAccTrend(),
       loadWrByDow(),
       loadHoaByHour(),
       loadHoaTrend(),

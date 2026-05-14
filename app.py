@@ -1023,6 +1023,74 @@ def confidence_histogram():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/size-accuracy-trend')
+@limiter.limit("20 per minute")
+def size_accuracy_trend():
+    """P79: NHO/HOA/LON win rate per batch over time."""
+    try:
+        n     = min(int(request.args.get('n', 500)), 2000)
+        batch = max(10, min(int(request.args.get('batch', 50)), 200))
+        conn  = db.get_connection()
+        cur   = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number,
+                    CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    COALESCE(pr.is_win_size, FALSE) AS is_win
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT p.draw_number,
+                    CASE WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 9  THEN 'NHO'
+                         WHEN (SELECT SUM(CAST(value AS INTEGER)) FROM json_each(p.predicted_numbers)) <= 11 THEN 'HOA'
+                         ELSE 'LON' END AS pred_size,
+                    COALESCE(pr.is_win_size, 0) AS is_win
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.predicted_numbers IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+
+        rows = list(reversed(cur.fetchall()))
+        conn.close()
+
+        if not rows:
+            return jsonify({'batches': [], 'n': 0})
+
+        batches = []
+        for i in range(0, len(rows), batch):
+            chunk = rows[i:i + batch]
+            acc = {'NHO': [0, 0], 'HOA': [0, 0], 'LON': [0, 0]}  # [total, wins]
+            for _, pred_sz, is_win in chunk:
+                if pred_sz in acc:
+                    acc[pred_sz][0] += 1
+                    if is_win: acc[pred_sz][1] += 1
+            b = {
+                'draw_from': chunk[0][0],
+                'draw_to':   chunk[-1][0],
+                'count':     len(chunk),
+            }
+            for sz in ('NHO', 'HOA', 'LON'):
+                t, w = acc[sz]
+                b[sz] = {
+                    'total':    t,
+                    'wins':     w,
+                    'win_rate': round(w / t, 4) if t >= 3 else None,
+                }
+            batches.append(b)
+
+        return jsonify({'batches': batches, 'n': len(rows), 'batch_size': batch})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/hoa-trend')
 @limiter.limit("20 per minute")
 def hoa_trend():
