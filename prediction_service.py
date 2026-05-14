@@ -213,6 +213,11 @@ _VOTER_WEIGHT_MIN_SAMPLES = 20   # per-voter minimum before applying multiplier
 _VOTER_WEIGHT_REFRESH_EVERY = 15  # draws between refreshes (low while building data)
 _voter_decay_cache: dict = {}    # {voter_name: {'streak': int, 'decay': float}}
 
+# ── P75: Voter decay auto-reset ──────────────────────────────
+_DECAY_RESET_STREAK_MIN = 7    # streak >= 7 → decay at floor 0.55×
+_DECAY_RESET_WR_MAX     = 0.35 # WR must also be below this to qualify
+_DECAY_RESET_MIN_DRAWS  = 30   # need at least 30 draws in window before resetting
+
 # ── Adaptive SIZE threshold cache ────────────────────────────
 _adaptive_thresh_cache: dict = {}
 _adaptive_thresh_ts: int = 0
@@ -560,6 +565,25 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
             logger.info("VoterDecay streaks: %s",
                         {k: f"{v['streak']}L→{v['decay']:.2f}x"
                          for k, v in _voter_decay_cache.items() if v['streak'] > 0})
+
+        # ── P75: Auto-reset voters stuck at decay floor ──────────
+        for name, a in acc.items():
+            t  = a['total']
+            wr = a['correct'] / t if t else 0
+            s  = streak.get(name, 0)
+            if (t >= _DECAY_RESET_MIN_DRAWS
+                    and s >= _DECAY_RESET_STREAK_MIN
+                    and wr < _DECAY_RESET_WR_MAX):
+                old_mult = multipliers.get(name, 1.0)
+                old_decay = _voter_decay_cache.get(name, {}).get('decay', 1.0)
+                multipliers[name] = 1.0
+                streak[name] = 0
+                _voter_decay_cache[name] = {'streak': 0, 'decay': 1.0}
+                logger.warning(
+                    "P75 VoterDecayReset: %s was mult=%.2fx decay=%.2fx streak=%d "
+                    "WR=%.1f%% (n=%d) → reset to 1.0x",
+                    name, old_mult, old_decay, s, wr * 100, t,
+                )
 
         _voter_weight_cache = multipliers
         _voter_weight_ts    = current_draw
