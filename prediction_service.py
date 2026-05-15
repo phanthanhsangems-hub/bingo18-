@@ -66,11 +66,22 @@ def _background_retrain():
         size_pred = SizePredictor(decay_rate=0.005)
         size_pred.train(df)
 
+        # Rebuild selector with fresh model instances; preserve LSTM voters from old cache
+        fwbr_r   = FWBRModel(window_size=30, recency_weight=0.5)
+        fwbr60_r = FWBRModel(window_size=60, recency_weight=0.5)
+        new_selector = ModelSelector(db)
+        for m in [hybrid.markov_model, hybrid.cold_model,
+                  fwbr_r, fwbr60_r, hybrid.ml_model, hybrid, ensemble]:
+            new_selector.add_model(m)
+
         # Ghi trực tiếp vào cache thay vì invalidate → tránh reload toàn bộ
         with _model_cache_lock:
             if _model_cache is not None:
                 old = _model_cache
-                _model_cache = (hybrid, old[1], old[2], ensemble, size_pred)
+                for name, m in old[1]._models.items():
+                    if name not in new_selector._models:
+                        new_selector.add_model(m)
+                _model_cache = (hybrid, new_selector, old[2], ensemble, size_pred)
             # Nếu cache chưa có, để None — lần sau _get_models() sẽ rebuild đầy đủ
 
         _last_retrain_time = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
