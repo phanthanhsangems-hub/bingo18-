@@ -1967,6 +1967,106 @@ def autotune_history():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/voter-wr-trend')
+@limiter.limit("20 per minute")
+def voter_wr_trend():
+    """P129: Per-voter win rate per batch — actual WR trajectory for each voter over time."""
+    import json as _json
+    try:
+        n          = min(int(request.args.get('n', 500)), 2000)
+        batch_size = min(int(request.args.get('batch', 25)), 100)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT p.draw_number, p.vote_breakdown, pr.actual_numbers
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT %s
+            """, (n,))
+        else:
+            cur.execute("""
+                SELECT p.draw_number, p.vote_breakdown, pr.actual_numbers
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+                ORDER BY p.draw_number DESC LIMIT ?
+            """, (n,))
+        rows = cur.fetchall()
+        conn.close()
+
+        def _actual_size(nums_raw):
+            try:
+                ns = nums_raw if not isinstance(nums_raw, str) else __import__('ast').literal_eval(nums_raw)
+                s = sum(int(x) for x in ns)
+                if s <= 9:  return 'NHO'
+                if s <= 11: return 'HOA'
+                return 'LON'
+            except Exception:
+                return None
+
+        rows = list(reversed(rows))  # oldest first
+        batches = []
+        for i in range(0, len(rows), batch_size):
+            chunk = rows[i:i + batch_size]
+            if len(chunk) < max(3, batch_size // 3):
+                continue
+            voter_stats: dict = {}
+            for dn, vb_raw, actual_raw in chunk:
+                actual_size = _actual_size(actual_raw)
+                if not actual_size:
+                    continue
+                try:
+                    vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                    all_votes = vb.get('all_votes') or {}
+                    for vname, vsize in all_votes.items():
+                        if vname not in voter_stats:
+                            voter_stats[vname] = {'w': 0, 't': 0}
+                        voter_stats[vname]['t'] += 1
+                        if vsize == actual_size:
+                            voter_stats[vname]['w'] += 1
+                except Exception:
+                    pass
+            if not voter_stats:
+                continue
+            entry = {
+                'batch':      len(batches) + 1,
+                'draw_start': chunk[0][0],
+                'draw_end':   chunk[-1][0],
+                'n':          len(chunk),
+                'voters':     {
+                    v: round(d['w'] / d['t'], 4) if d['t'] >= 3 else None
+                    for v, d in voter_stats.items()
+                },
+            }
+            batches.append(entry)
+
+        # Collect voter names that appear in enough batches
+        all_voters: dict = {}
+        for b in batches:
+            for v, wr in b['voters'].items():
+                if v not in all_voters:
+                    all_voters[v] = 0
+                if wr is not None:
+                    all_voters[v] += 1
+        min_batches = max(2, len(batches) // 4)
+        voter_names = sorted(
+            [v for v, cnt in all_voters.items() if cnt >= min_batches],
+            key=lambda v: -all_voters[v]
+        )
+
+        return jsonify({
+            'batches':     batches,
+            'voter_names': voter_names,
+            'baseline':    0.375,
+            'n':           len(rows),
+            'batch_size':  batch_size,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/voter-conf-trend')
 @limiter.limit("20 per minute")
 def voter_conf_trend():

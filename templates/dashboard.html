@@ -2005,6 +2005,31 @@
       <div id="vct-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P129: VOTER WR TREND -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="panel-head" style="margin-bottom:8px">
+          <div class="panel-head-left">
+            <div class="panel-title-v2"><span class="pt-icon">📈</span> VOTER WR TREND</div>
+            <div class="panel-sub-v2" id="vwt-sub">WR thực tế từng voter theo lô — phát hiện voter đang suy giảm</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">Lô:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab vwt-b active" onclick="loadVoterWrTrend(null,25)">25</button>
+            <button class="sd-tab vwt-b" onclick="loadVoterWrTrend(null,50)">50</button>
+          </div>
+          <span style="font-size:var(--fs-xs);color:var(--text-dim)">N:</span>
+          <div class="sd-tabs" style="margin:0">
+            <button class="sd-tab vwt-n active" onclick="loadVoterWrTrend(500)">500</button>
+            <button class="sd-tab vwt-n" onclick="loadVoterWrTrend(1000)">1000</button>
+          </div>
+        </div>
+      </div>
+      <div id="vwt-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- ═══ SECTION: PHÂN TÍCH SÂU ═══ -->
     <div class="section-divider">
       <span class="sd-icon">🔬</span>
@@ -4079,6 +4104,85 @@
     body.innerHTML = svg + `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${legend}</div>`;
   }
 
+  // ── P129: Voter WR Trend ──────────────────────────────────
+  let _vwtN = 500, _vwtB = 25;
+  async function loadVoterWrTrend(n, batch) {
+    if (n != null)     { _vwtN = n;     document.querySelectorAll('.sd-tab.vwt-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    if (batch != null) { _vwtB = batch; document.querySelectorAll('.sd-tab.vwt-b').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === batch)); }
+    const data = await fetchJSON(`/api/voter-wr-trend?n=${_vwtN}&batch=${_vwtB}`);
+    const body = document.getElementById('vwt-body');
+    const sub  = document.getElementById('vwt-sub');
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+
+    const batches = data.batches || [];
+    const voters  = data.voter_names || [];
+    const BASE    = data.baseline || 0.375;
+    if (!batches.length || !voters.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa đủ dữ liệu</span>'; return; }
+
+    sub.textContent = `${data.n} kỳ · lô ${data.batch_size} · ${voters.length} voters`;
+
+    const VOTER_COLORS = [
+      '#60a5fa','#34d399','#fbbf24','#f87171','#a78bfa',
+      '#fb923c','#22d3ee','#f472b6','#a3e635','#e879f9',
+    ];
+
+    const W = 480, H = 52, PAD = 4;
+    const px = i => PAD + (i / Math.max(batches.length - 1, 1)) * (W - PAD * 2);
+    const py = v => (H - PAD) - ((v - 0.2) / 0.5) * (H - PAD * 2); // scale 20%–70%
+    const baselineY = py(BASE).toFixed(1);
+
+    let svgLines = `<svg width="${W}" height="${H}" style="display:block;overflow:visible;max-width:100%">
+      <line x1="${PAD}" y1="${baselineY}" x2="${W - PAD}" y2="${baselineY}" stroke="rgba(255,184,0,0.3)" stroke-width="1" stroke-dasharray="4,3"/>`;
+
+    voters.forEach((v, vi) => {
+      const col = VOTER_COLORS[vi % VOTER_COLORS.length];
+      const pts = batches
+        .map((b, i) => { const wr = b.voters[v]; return wr != null ? `${px(i).toFixed(1)},${Math.max(PAD, Math.min(H - PAD, py(wr))).toFixed(1)}` : null; })
+        .filter(Boolean);
+      if (pts.length >= 2) {
+        svgLines += `<polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.5" stroke-linejoin="round" opacity="0.85"/>`;
+        // Last point dot
+        const lastBatch = [...batches].reverse().find(b => b.voters[v] != null);
+        if (lastBatch) {
+          const li = batches.indexOf(lastBatch);
+          const lwr = lastBatch.voters[v];
+          const ly  = Math.max(PAD, Math.min(H - PAD, py(lwr)));
+          svgLines += `<circle cx="${px(li).toFixed(1)}" cy="${ly.toFixed(1)}" r="2.5" fill="${col}"/>`;
+        }
+      }
+    });
+
+    // Axis labels
+    svgLines += `<text x="${PAD}" y="${H}" fill="rgba(255,255,255,0.25)" font-size="8">${batches[0]?.draw_start ?? ''}</text>`;
+    svgLines += `<text x="${W - PAD}" y="${H}" fill="rgba(255,255,255,0.25)" font-size="8" text-anchor="end">${batches[batches.length-1]?.draw_end ?? ''}</text>`;
+    svgLines += `<text x="${PAD}" y="${baselineY - 3}" fill="rgba(255,184,0,0.5)" font-size="8">37.5%</text>`;
+    svgLines += '</svg>';
+
+    // Summary table: last batch WR per voter, color-coded, sorted desc
+    const lastBatch = batches[batches.length - 1] || {};
+    const voterRows = voters
+      .map(v => ({ v, wr: lastBatch.voters?.[v] ?? null }))
+      .sort((a, b) => (b.wr ?? -1) - (a.wr ?? -1));
+
+    const tableRows = voterRows.map((r, vi) => {
+      const col = VOTER_COLORS[voters.indexOf(r.v) % VOTER_COLORS.length];
+      const wrCol = r.wr == null ? 'var(--text-dim)' : r.wr >= BASE + 0.04 ? 'var(--green)' : r.wr >= BASE - 0.04 ? 'var(--gold)' : 'var(--red)';
+      const trend = (() => {
+        if (batches.length < 3) return '';
+        const wrs = batches.slice(-3).map(b => b.voters[r.v]).filter(x => x != null);
+        if (wrs.length < 2) return '';
+        const d = wrs[wrs.length - 1] - wrs[0];
+        return d > 0.03 ? ' ↑' : d < -0.03 ? ' ↓' : '';
+      })();
+      return `<tr>
+        <td style="padding:2px 6px;white-space:nowrap"><span style="display:inline-block;width:10px;height:2px;background:${col};vertical-align:middle;margin-right:4px"></span><span style="color:var(--text-dim);font-size:var(--fs-xs)">${r.v}</span></td>
+        <td style="padding:2px 6px;text-align:right;font-size:var(--fs-xs)"><b style="color:${wrCol}">${r.wr != null ? (r.wr*100).toFixed(1)+'%' : '—'}</b>${trend}</td>
+      </tr>`;
+    }).join('');
+
+    body.innerHTML = svgLines + `<table style="margin-top:8px;border-collapse:collapse;font-size:var(--fs-xs)"><tbody>${tableRows}</tbody></table>`;
+  }
+
   // ── P67: Voter Comparison Chart ──────────────────────────────
   let _vcN = 50;
   async function loadVoterCompare(n) {
@@ -5047,6 +5151,7 @@
       loadSizeConfusion(),
       loadRollingWinRate(),
       loadVoterConfTrend(),
+      loadVoterWrTrend(),
       loadAutotuneHistory(),
       loadHealthBadge(),
       loadAlertLog(),
