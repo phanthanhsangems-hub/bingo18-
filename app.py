@@ -5836,8 +5836,7 @@ def _tg_cmd_health(conn, reply):
 
     adapt_parts = []
     for k, label in [('consecutive_excess', 'excess'), ('tune_k', 'tune_k'),
-                     ('nho_share_min', 'nho_min'), ('hoa_suppress', 'hoa_sup'),
-                     ('pred_lon_excess', 'lon_ex')]:
+                     ('nho_share_min', 'nho_min'), ('pred_lon_excess', 'lon_ex')]:
         if k in at:
             v = at[k]
             adapt_parts.append(f"{label}={'%d' % v if k == 'consecutive_excess' else '%.2f' % v}")
