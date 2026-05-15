@@ -6502,6 +6502,103 @@ def _tg_cmd_compare(conn, reply, n: int = 100):
     reply("\n".join(lines))
 
 
+# ── Telegram /checkpoint ──────────────────────────────────────
+def _tg_cmd_checkpoint(conn, reply):
+    """P150: Validation checkpoint — fresh predictions post-p128, ML LON signal."""
+    import math as _math
+    from collections import defaultdict
+    CHECKPOINT_TS = '2026-05-15 16:15:00'  # UTC — p128 deployed
+    CHECKPOINT_N  = 200
+    BASELINE      = 0.375
+
+    if not config.DATABASE_URL:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    cur = conn.cursor()
+
+    cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (CHECKPOINT_TS,))
+    n_fresh = cur.fetchone()[0]
+
+    cur.execute("""
+        SELECT p.vote_breakdown->'all_votes'->>'ml' AS ml_vote,
+               pr.is_win_size
+        FROM predictions p
+        JOIN prediction_results pr ON pr.prediction_id = p.id
+        WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+        ORDER BY p.draw_number DESC
+    """, (CHECKPOINT_TS,))
+    eval_rows = cur.fetchall()
+
+    n_eval = len(eval_rows)
+    n_wins = sum(1 for _, w in eval_rows if w)
+    wr_fresh = n_wins / n_eval if n_eval else None
+
+    ml_acc = defaultdict(lambda: {'w': 0, 't': 0})
+    for ml_vote, is_win in eval_rows:
+        if ml_vote:
+            ml_acc[ml_vote]['t'] += 1
+            if is_win:
+                ml_acc[ml_vote]['w'] += 1
+
+    progress = min(n_fresh / CHECKPOINT_N, 1.0)
+    filled   = round(progress * 20)
+    bar      = '▓' * filled + '░' * (20 - filled)
+    ready    = n_fresh >= CHECKPOINT_N
+
+    lines = [
+        "🔬 <b>CHECKPOINT P142–P149</b>",
+        "━━━━━━━━━━━━━━━━━━",
+        f"📊 Fresh predictions: <b>{n_fresh}/{CHECKPOINT_N}</b>",
+        f"{bar} {progress:.0%}",
+        "",
+    ]
+
+    if ready:
+        lines.append("✅ <b>SẴN SÀNG PHÂN TÍCH</b> — đủ 200 kỳ, chạy /compare /voters")
+    else:
+        remain  = CHECKPOINT_N - n_fresh
+        eta_h   = remain / 10  # ~10 draws/hour during game hours
+        eta_str = (f"~{int(eta_h*60)}p" if eta_h < 1
+                   else f"~{eta_h:.0f}h" if eta_h < 24
+                   else f"~{eta_h/24:.1f} ngày")
+        lines.append(f"⏳ ETA: {eta_str}  (ước ~10 kỳ/h trong giờ mở)")
+
+    lines.append("")
+
+    if n_eval > 0:
+        wr_icon = '🟢' if wr_fresh and wr_fresh >= BASELINE else '🔴'
+        lines += [
+            f"📈 WR fresh ({n_eval} kỳ có kết quả):",
+            f"  {wr_icon} Tổng: <b>{wr_fresh:.1%}</b>  baseline {BASELINE:.1%}",
+            "",
+            "🤖 ML vote split (fresh):",
+        ]
+        for sz in ['NHO', 'LON', 'HOA']:
+            a = ml_acc.get(sz)
+            if sz == 'HOA' and (not a or a['t'] == 0):
+                lines.append("  ✅ HOA: 0 votes (blocked)")
+                continue
+            if not a or a['t'] == 0:
+                continue
+            wr_sz   = a['w'] / a['t']
+            icon    = '✅' if wr_sz >= BASELINE else '❌'
+            signal  = ' ← pre-registered signal' if sz == 'LON' else ''
+            lines.append(f"  {icon} {sz}: {wr_sz:.1%} (n={a['t']}){signal}")
+
+        ml_lon = ml_acc.get('LON', {'w': 0, 't': 0})
+        if ml_lon['t'] >= 10:
+            wr_lon = ml_lon['w'] / ml_lon['t']
+            z = (wr_lon - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ml_lon['t'])
+            act = " → CAN THIỆP" if z <= -2.0 else " (chờ thêm)" if z > -2.0 else ""
+            lines += ["", f"   z-score ML LON: <b>{z:+.2f}</b>  (ngưỡng ≤−2.0){act}"]
+    else:
+        lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
+
+    lines += ["", "⏱ Mốc: 2026-05-15 16:15 UTC (post-p128)"]
+    reply("\n".join(lines))
+
+
 # ── Telegram AI Chat ──────────────────────────────────────────
 def _tg_ai_chat(conn, user_message: str, reply):
     """Gọi LLM với context DB, trả lời tiếng Việt qua Telegram."""
@@ -6795,6 +6892,8 @@ def telegram_webhook():
                     n_vt    = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
                     batch_vt = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 25
                     _tg_cmd_votertrend(conn2, reply, n_vt, batch_vt)
+                elif cmd == "/checkpoint":
+                    _tg_cmd_checkpoint(conn2, reply)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
