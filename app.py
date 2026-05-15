@@ -3599,6 +3599,38 @@ def daily_summary():
                 alert_today_count = ar[0] or 0
                 alert_recent_msg  = ar[1]
 
+        # ── P125: Slip P&L hôm nay ────────────────────────────────
+        slip_today_count = slip_today_thu = slip_today_profit = slip_today_margin = None
+        if _USE_PG:
+            try:
+                import psycopg2 as _pg2c
+                _sc = _pg2c.connect(config.DATABASE_URL)
+                try:
+                    _scur = _sc.cursor()
+                    _scur.execute("""
+                        SELECT COUNT(*),
+                               COALESCE(SUM(calculate_total_revenue(id)), 0),
+                               COALESCE(SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result)), 0),
+                               ROUND(
+                                   SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
+                                   / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1)
+                        FROM bingo18_betting_analysis
+                        WHERE draw_number BETWEEN 80000 AND 999999
+                          AND actual_result IS NOT NULL
+                          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                              = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                    """)
+                    _sr = _scur.fetchone()
+                    if _sr and _sr[0]:
+                        slip_today_count  = int(_sr[0])
+                        slip_today_thu    = float(_sr[1] or 0)
+                        slip_today_profit = float(_sr[2] or 0)
+                        slip_today_margin = float(_sr[3]) if _sr[3] is not None else None
+                finally:
+                    _sc.close()
+            except Exception:
+                pass
+
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -3683,6 +3715,23 @@ def daily_summary():
         if voter_drift_lines:
             drift_section = "📉 <b>Voter conf drift (25→25 kỳ):</b>\n" + "\n".join(voter_drift_lines) + "\n"
 
+        # Slip P&L section
+        slip_section = ""
+        if slip_today_count:
+            def _vnd(v):
+                if v is None: return '—'
+                if abs(v) >= 1e9: return f"{v/1e9:.2f} tỷ"
+                if abs(v) >= 1e6: return f"{v/1e6:.1f}tr"
+                return f"{v/1e3:.0f}k"
+            pl_icon = '💚' if slip_today_profit >= 0 else '🔴'
+            slip_section = (
+                f"━━━━━━━━━━━━━━━━━━━\n"
+                f"💰 <b>PHIẾU CƯỢC HÔM NAY</b> ({slip_today_count} kỳ)\n"
+                f"  Thu: <b>{_vnd(slip_today_thu)}</b>  "
+                f"{pl_icon} Lời: <b>{_vnd(slip_today_profit)}</b>  "
+                f"Biên: <b>{slip_today_margin}%</b>\n"
+            )
+
         # Alert digest
         alert_section = ""
         if alert_today_count > 0:
@@ -3709,6 +3758,7 @@ def daily_summary():
             f"{voter_line}"
             f"{drift_section}"
             f"{excess_line}"
+            f"{slip_section}"
             f"{alert_section}"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"20 kỳ cuối: {trail}\n"
