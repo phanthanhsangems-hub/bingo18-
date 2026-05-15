@@ -2227,25 +2227,6 @@
       <div id="wbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
-    <!-- P120: BETTING SLIP HISTORY -->
-    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="slip-history-section">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <div class="panel-head" style="margin-bottom:0">
-          <div class="panel-head-left">
-            <div class="panel-title-v2"><span class="pt-icon">📋</span> LỊCH SỬ PHIẾU CƯỢC</div>
-            <div class="panel-sub-v2" id="sh-sub">Doanh thu · Chi trả · Lợi nhuận nhà cái theo kỳ</div>
-          </div>
-        </div>
-        <div class="sd-tabs" style="margin:0">
-          <button class="sd-tab sh-n active" onclick="loadSlipHistory(20)">20</button>
-          <button class="sd-tab sh-n" onclick="loadSlipHistory(50)">50</button>
-          <button class="sd-tab sh-n" onclick="loadSlipHistory(100)">100</button>
-        </div>
-      </div>
-      <div id="sh-summary" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:var(--fs-xs)"></div>
-      <div id="sh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
-    </section>
-
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -5011,7 +4992,6 @@
       loadNumFreq(),
       loadPredHeatmap(),
       loadSizeAccTrend(),
-      loadSlipHistory(),
       loadWrByDow(),
       loadMultiPreview(),
       loadHoaByHour(),
