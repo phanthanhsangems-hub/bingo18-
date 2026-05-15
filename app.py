@@ -5985,6 +5985,89 @@ def _tg_cmd_slips(conn, reply, n: int = 10):
     reply("\n".join(lines))
 
 
+# ── Telegram /slip <draw_number> ──────────────────────────────
+def _tg_cmd_slip_lookup(reply, draw_number: int):
+    """P126: Look up a specific draw's betting slip from DB and show full analysis."""
+    import psycopg2 as _pg2
+    import ast as _ast
+    from image_processor import format_result
+
+    BET_KEYS = [
+        "nho_bet", "hoa_bet", "lon_bet",
+        "tong_3", "tong_4", "tong_5", "tong_6", "tong_7", "tong_8", "tong_9",
+        "tong_10", "tong_11", "tong_12", "tong_13", "tong_14", "tong_15",
+        "tong_16", "tong_17", "tong_18",
+        "bo_ba_111", "bo_ba_222", "bo_ba_333", "bo_ba_444", "bo_ba_555", "bo_ba_666",
+        "bo_2_11", "bo_2_22", "bo_2_33", "bo_2_44", "bo_2_55", "bo_2_66",
+        "bo_ba_bat_ki",
+    ]
+    COLS = ", ".join(BET_KEYS)
+
+    try:
+        conn = _pg2.connect(config.DATABASE_URL)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                f"SELECT {COLS}, actual_result FROM bingo18_betting_analysis "
+                "WHERE draw_number = %s ORDER BY id DESC LIMIT 1",
+                (draw_number,)
+            )
+            row = cur.fetchone()
+            if not row:
+                reply(f"❌ Không tìm thấy phiếu cược cho kỳ #{draw_number}.")
+                return
+
+            data = {"draw_number": draw_number}
+            for k, v in zip(BET_KEYS, row[:-1]):
+                data[k] = float(v or 0)
+            data["actual_result"] = row[-1]
+
+            # Try to get actual numbers from draw_history for bo_ba/bo_hai payouts
+            cur.execute(
+                "SELECT numbers FROM draw_history WHERE draw_number = %s LIMIT 1",
+                (draw_number,)
+            )
+            drow = cur.fetchone()
+            if drow and drow[0]:
+                try:
+                    nums = drow[0]
+                    if isinstance(nums, str):
+                        nums = _ast.literal_eval(nums)
+                    nums = [int(n) for n in nums]
+                    if len(nums) == 3 and all(1 <= n <= 6 for n in nums):
+                        tong = sum(nums)
+                        data["actual_numbers"] = nums
+                        if data["actual_result"] is None and 3 <= tong <= 18:
+                            data["actual_result"] = tong
+                except Exception:
+                    pass
+
+            # Historical probs (last 500 draws)
+            cur.execute(
+                "SELECT numbers FROM draw_history WHERE numbers IS NOT NULL "
+                "ORDER BY draw_number DESC LIMIT 500"
+            )
+            counts = {}
+            for (nums_raw,) in cur.fetchall():
+                try:
+                    ns = nums_raw if not isinstance(nums_raw, str) else _ast.literal_eval(nums_raw)
+                    s = sum(int(n) for n in ns)
+                    if 3 <= s <= 18:
+                        counts[s] = counts.get(s, 0) + 1
+                except Exception:
+                    pass
+            w = sum(counts.values())
+            probs = {k: v / w for k, v in counts.items()} if w else {}
+
+        finally:
+            conn.close()
+
+        reply(format_result(data, probs=probs, window=500))
+
+    except Exception as e:
+        reply(f"❌ Lỗi tra cứu phiếu: {str(e)[:200]}")
+
+
 # ── Telegram /recap ───────────────────────────────────────────
 def _tg_cmd_recap(conn, reply, n: int = 100):
     """P92: Compact recap of last N draws — WR, SIZE dist, best hour, top voter, streak."""
@@ -6447,9 +6530,19 @@ def telegram_webhook():
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
                 "/slips [N]  — N phiếu cược gần nhất: thu, lợi nhuận, biên % (mặc định 10)\n"
+                "/slip <kỳ>  — Tra cứu phân tích đầy đủ phiếu cược theo kỳ số\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
+            return jsonify({"ok": True})
+
+        if cmd == "/slip" and len(text_msg.split()) > 1:
+            parts = text_msg.split()
+            try:
+                dn = int(parts[1])
+                _tg_cmd_slip_lookup(reply, dn)
+            except ValueError:
+                reply("❌ Dùng: /slip <kỳ_số>  ví dụ: /slip 165593")
             return jsonify({"ok": True})
 
         if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/slips"):
