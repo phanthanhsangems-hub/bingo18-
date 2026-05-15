@@ -1943,6 +1943,108 @@ def slip_history():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/slip-stats')
+@limiter.limit("20 per minute")
+def slip_stats():
+    """P122: Betting slip analytics — margin by SIZE, by hour, overall summary."""
+    try:
+        if not USE_POSTGRES:
+            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
+
+        import psycopg2 as _pg2
+        conn = _pg2.connect(config.DATABASE_URL)
+        try:
+            cur = conn.cursor()
+
+            # By SIZE
+            cur.execute("""
+                SELECT
+                    CASE WHEN actual_result BETWEEN 3  AND 9  THEN 'NHO'
+                         WHEN actual_result IN (10, 11)        THEN 'HOA'
+                         WHEN actual_result BETWEEN 12 AND 18  THEN 'LON'
+                    END AS size,
+                    COUNT(*)                                                     AS slips,
+                    ROUND(AVG(calculate_total_revenue(id)), 0)                  AS avg_thu,
+                    ROUND(SUM(calculate_total_revenue(id)), 0)                  AS sum_thu,
+                    ROUND(SUM(calculate_total_revenue(id)
+                          - calculate_payout(id, actual_result)), 0)            AS sum_profit,
+                    ROUND(
+                        SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
+                        / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1) AS margin_pct
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+                  AND actual_result IS NOT NULL
+                GROUP BY 1
+                ORDER BY margin_pct DESC
+            """)
+            by_size = [
+                {'size': row[0], 'slips': row[1], 'avg_thu': float(row[2] or 0),
+                 'sum_thu': float(row[3] or 0), 'sum_profit': float(row[4] or 0),
+                 'margin_pct': float(row[5] or 0)}
+                for row in cur.fetchall()
+            ]
+
+            # By VN hour (6-22)
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS hr,
+                    COUNT(*)                                                             AS slips,
+                    ROUND(SUM(calculate_total_revenue(id)), 0)                          AS sum_thu,
+                    ROUND(
+                        SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                 THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                                 ELSE NULL END)
+                        / NULLIF(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                         THEN calculate_total_revenue(id) ELSE NULL END), 0) * 100,
+                    1)                                                                   AS margin_pct
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+                GROUP BY 1
+                ORDER BY 1
+            """)
+            by_hour = [
+                {'hour': row[0], 'slips': row[1],
+                 'sum_thu': float(row[2] or 0),
+                 'margin_pct': float(row[3]) if row[3] is not None else None}
+                for row in cur.fetchall()
+            ]
+
+            # Overall
+            cur.execute("""
+                SELECT
+                    COUNT(*)                                                             AS total,
+                    COUNT(*) FILTER (WHERE actual_result IS NOT NULL)                   AS with_result,
+                    ROUND(SUM(calculate_total_revenue(id)), 0)                          AS sum_thu,
+                    ROUND(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                   THEN calculate_payout(id, actual_result) ELSE 0 END), 0) AS sum_pay,
+                    ROUND(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                   THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                                   ELSE NULL END), 0)                                   AS sum_profit,
+                    ROUND(
+                        SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                 THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                                 ELSE NULL END)
+                        / NULLIF(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                         THEN calculate_total_revenue(id) ELSE NULL END), 0) * 100,
+                    1)                                                                   AS margin_pct
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+            """)
+            row = cur.fetchone()
+            overall = {
+                'total': int(row[0]), 'with_result': int(row[1]),
+                'sum_thu': float(row[2] or 0), 'sum_pay': float(row[3] or 0),
+                'sum_profit': float(row[4] or 0),
+                'margin_pct': float(row[5]) if row[5] is not None else None,
+            }
+        finally:
+            conn.close()
+
+        return jsonify({'by_size': by_size, 'by_hour': by_hour, 'overall': overall})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/autotune-history')
 @limiter.limit("20 per minute")
 def autotune_history():
@@ -4202,6 +4304,9 @@ def _tg_main_keyboard():
                 {"text": "⚙️ AutoTune", "callback_data": "/autotune"},
                 {"text": "🚨 Alerts", "callback_data": "/alerts"},
             ],
+            [
+                {"text": "💰 Phiếu cược", "callback_data": "/slips"},
+            ],
         ]
     }
 
@@ -5717,6 +5822,39 @@ def _tg_cmd_slips(conn, reply, n: int = 10):
         kq = f"T{actual_result}({sz})" if actual_result else "—"
         lines.append(f" #{draw_num:>7}  {_vnd(tt):>8}  {pl_str:>9}  {mrg:>5}  {icon}{kq}")
     lines.append("</code>")
+
+    # SIZE breakdown
+    try:
+        import psycopg2 as _pg2b
+        pg2 = _pg2b.connect(config.DATABASE_URL)
+        try:
+            cur2 = pg2.cursor()
+            cur2.execute("""
+                SELECT
+                    CASE WHEN actual_result BETWEEN 3 AND 9 THEN 'NHỎ'
+                         WHEN actual_result IN (10,11) THEN 'HOÀ'
+                         WHEN actual_result BETWEEN 12 AND 18 THEN 'LỚN'
+                    END,
+                    COUNT(*),
+                    ROUND(SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
+                          / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1)
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+                  AND actual_result IS NOT NULL
+                GROUP BY 1 ORDER BY 3 DESC
+            """)
+            sz_rows = cur2.fetchall()
+        finally:
+            pg2.close()
+        if sz_rows:
+            lines.append("━━━━━━━━━━━━━━━━")
+            lines.append("📊 <b>Biên theo SIZE (toàn bộ):</b>")
+            for sz, cnt, mrg in sz_rows:
+                bar = "█" * int((float(mrg or 0) / 100) * 10)
+                lines.append(f"  {sz}: <b>{mrg}%</b>  {bar}  ({cnt} kỳ)")
+    except Exception:
+        pass
+
     reply("\n".join(lines))
 
 
