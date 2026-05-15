@@ -511,7 +511,9 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         tune_k = round(min(_TUNE_K_MAX, _TUNE_K_BASE + consecutive * _TUNE_K_STEP), 3)
 
         nho_share_min_base = max(0.28, min(0.42, 0.32 - (nho_f - lon_f) * 0.5))
-        nho_share_min = round(max(0.22, min(0.48, nho_share_min_base + pred_lon_excess * tune_k)), 3)
+        # P143: sign was wrong — excess>0 means LON over-predicted, so LOWER threshold
+        # to make NHO easier to keep (was + pred_lon_excess * tune_k, a feedback loop)
+        nho_share_min = round(max(0.22, min(0.48, nho_share_min_base - pred_lon_excess * tune_k)), 3)
         logger.info(
             "P63/P64 AutoTune nho_share_min: base=%.3f excess=%.2f%% "
             "consecutive=%d tune_k=%.2f → %.3f",
