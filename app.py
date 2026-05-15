@@ -3149,9 +3149,16 @@ def retrain_models():
     import threading
     threading.Thread(target=_run_retrain, daemon=True).start()
 
+    try:
+        from prediction_service import _last_retrain_time
+        last_rt = _last_retrain_time.isoformat() if _last_retrain_time else None
+    except Exception:
+        last_rt = None
+
     return jsonify({
-        "status":  "started",
-        "message": "Đang retrain model trong background (3-5 phút)...",
+        "status":          "started",
+        "message":         "Đang retrain model trong background (HybridModel + VotingEnsemble + SizePredictor)...",
+        "last_retrain_at": last_rt,
     })
 
 
@@ -3737,6 +3744,9 @@ def learning_status():
             "last_prediction_time":  str(last_pred_time) if last_pred_time else None,
             "currently_predicting":  next_predicting,
             "auto_retrain_interval": getattr(config, 'AUTO_RETRAIN_INTERVAL', 100),
+            "last_retrain_at":       (lambda rt: rt.isoformat() if rt else None)(
+                                         __import__('prediction_service')._last_retrain_time
+                                     ),
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500

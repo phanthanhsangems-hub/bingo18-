@@ -34,6 +34,7 @@ ALL_MODEL_NAMES = [
 # ── Lazy singleton (tồn tại trong 1 container instance) ──────
 _model_cache = None
 _model_cache_lock = threading.Lock()  # FIX: thread-safe access
+_last_retrain_time: Optional[datetime] = None
 
 def invalidate_model_cache():
     """Gọi sau khi retrain để force reload model mới lên RAM"""
@@ -43,7 +44,8 @@ def invalidate_model_cache():
     logger.info("🔄 Đã xóa cache model. Các request tiếp theo sẽ load model mới.")
 
 def _background_retrain():
-    """Retrain HybridModel + SizePredictor từ 500 kỳ gần nhất, chạy ngầm."""
+    """Retrain HybridModel + VotingEnsemble + SizePredictor từ 500 kỳ gần nhất, chạy ngầm."""
+    global _model_cache, _last_retrain_time
     try:
         logger.info("Auto-Retrain: bắt đầu...")
         db = DatabaseManager()
@@ -57,18 +59,22 @@ def _background_retrain():
         hybrid.train(df)
         hybrid.save(MODEL_SAVE_PATH)
 
+        ensemble = VotingEnsemble()
+        ensemble.train(df)
+        ensemble.update_weights_from_db(db)
+
         size_pred = SizePredictor(decay_rate=0.005)
         size_pred.train(df)
 
         # Ghi trực tiếp vào cache thay vì invalidate → tránh reload toàn bộ
-        global _model_cache
         with _model_cache_lock:
             if _model_cache is not None:
                 old = _model_cache
-                _model_cache = (hybrid, old[1], old[2], old[3], size_pred)
+                _model_cache = (hybrid, old[1], old[2], ensemble, size_pred)
             # Nếu cache chưa có, để None — lần sau _get_models() sẽ rebuild đầy đủ
 
-        logger.info("Auto-Retrain: hoàn tất (df=%d rows).", len(df))
+        _last_retrain_time = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+        logger.info("Auto-Retrain: hoàn tất (df=%d rows, ensemble+ML retrained).", len(df))
     except Exception as e:
         logger.error("Auto-Retrain error: %s", e)
         traceback.print_exc()
