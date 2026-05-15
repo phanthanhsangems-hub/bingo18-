@@ -866,6 +866,10 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
 
         if current_cat == pred_cat:
             return numbers
+        # P146: LON→NHO flip historically 30.0% WR vs 37.2% NHO baseline (n=70, 7d).
+        # NHO→LON flip wins 44.9% (+7.9pp) — keep that direction, block this one.
+        if current_cat == 'LON' and pred_cat == 'NHO':
+            return numbers
         # HOA requires very high confidence AND transition support
         effective_threshold = _SIZE_ADJUST_THRESHOLD_HOA if pred_cat == 'HOA' else _SIZE_ADJUST_THRESHOLD
         if pred_cat == 'HOA' and pred_conf >= effective_threshold and prev_sum is not None:
