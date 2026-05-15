@@ -30,8 +30,8 @@ _ALERT_COOLDOWN_SEC        = 600   # 10 minutes between Telegram alerts
 
 # ── Sync lag alert ────────────────────────────────────────────
 _last_sync_alert_ts: float = 0.0
-_SYNC_ALERT_COOLDOWN_SEC   = 3600  # max 1 alert/hour
-_SYNC_LAG_THRESHOLD_MIN    = 60    # alert nếu lag > 60 phút trong giờ game
+_SYNC_ALERT_COOLDOWN_SEC   = 1800  # max 1 alert/30 phút
+_SYNC_LAG_THRESHOLD_MIN    = 15    # alert nếu lag > 15 phút trong giờ game
 
 # ── Size bias alert ───────────────────────────────────────────
 _last_bias_alert_ts: float = 0.0
@@ -72,8 +72,9 @@ def _check_sync_lag():
             return
         _last_sync_alert_ts = now_t
         from telegram_bot import TelegramBot
+        severity = "🔴 <b>CRITICAL</b>" if lag_min >= 60 else "⚠️ <b>WARNING</b>"
         TelegramBot().send_message(
-            f"⚠️ <b>Sync Lag Alert</b>\n"
+            f"{severity} — Sync Lag\n"
             f"Lag: <b>{round(lag_min)} phút</b> (ngưỡng {_SYNC_LAG_THRESHOLD_MIN} phút)\n"
             f"Hãy kiểm tra <code>sync_to_supabase.py --mode watch</code> trên máy local.\n"
             f"Time: {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"

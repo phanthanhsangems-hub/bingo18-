@@ -1557,6 +1557,10 @@
           <span class="v" id="last-draw">---</span>
         </div>
         <div class="status-item">
+          <span class="k">Sync lag</span>
+          <span class="v" id="sync-lag-display">---</span>
+        </div>
+        <div class="status-item">
           <span class="k">Dự đoán lag</span>
           <span class="v" id="pred-gap-display">---</span>
         </div>
@@ -2593,12 +2597,30 @@
       pgEl.textContent = gap === 0 ? '0 kỳ ✓' : gap + ' kỳ';
       pgEl.className = 'v ' + (pg.status === 'ok' ? 'good' : (pg.status === 'warning' ? 'warn' : 'bad'));
     }
-    // P78: Update next-draw target from last_draw_time
+    // Sync lag indicator
     try {
       const sync = data.components && data.components.sync;
-      if (sync && sync.last_draw_time) {
-        const lastMs = new Date(sync.last_draw_time).getTime();
-        if (!isNaN(lastMs)) _nextDrawTime = lastMs + 6 * 60 * 1000; // +6 minutes
+      const lagEl = document.getElementById('sync-lag-display');
+      if (lagEl && sync) {
+        const lag = sync.lag_minutes;
+        const st  = sync.status;
+        if (lag === null || lag === undefined) {
+          lagEl.textContent = '---';
+          lagEl.className = 'v';
+        } else {
+          const isGameOff = (() => {
+            const h = new Date().toLocaleString('en-US', {timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hour12: false});
+            const hr = parseInt(h);
+            return hr < 6 || hr >= 22;
+          })();
+          lagEl.textContent = lag < 1 ? '<1 phút' : Math.round(lag) + ' phút' + (isGameOff ? ' (off)' : '');
+          lagEl.className   = 'v ' + (st === 'ok' ? 'good' : (st === 'warning' ? 'warn' : 'bad'));
+        }
+        // P78: update next-draw target
+        if (sync.last_draw_time) {
+          const lastMs = new Date(sync.last_draw_time).getTime();
+          if (!isNaN(lastMs)) _nextDrawTime = lastMs + 6 * 60 * 1000;
+        }
       }
     } catch (_) {}
   }
