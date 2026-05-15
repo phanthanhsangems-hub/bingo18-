@@ -2495,6 +2495,37 @@ def adaptive_state():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/checkpoint')
+@limiter.limit("30 per minute")
+def checkpoint_api():
+    """P150: Validation checkpoint progress — fresh predictions since p128 deploy."""
+    CHECKPOINT_TS = '2026-05-15 16:15:00'
+    CHECKPOINT_N  = 200
+    try:
+        if not USE_POSTGRES:
+            return jsonify({'n_fresh': 0, 'n_target': CHECKPOINT_N, 'ready': False, 'n_evaluated': 0, 'progress': 0.0})
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (CHECKPOINT_TS,))
+        n_fresh = int(cur.fetchone()[0])
+        cur.execute("""
+            SELECT COUNT(*) FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+        """, (CHECKPOINT_TS,))
+        n_eval = int(cur.fetchone()[0])
+        conn.close()
+        return jsonify({
+            'n_fresh':     n_fresh,
+            'n_target':    CHECKPOINT_N,
+            'n_evaluated': n_eval,
+            'ready':       n_fresh >= CHECKPOINT_N,
+            'progress':    round(min(n_fresh / CHECKPOINT_N, 1.0), 3),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/alert-log')
 @limiter.limit("20 per minute")
 def alert_log_api():

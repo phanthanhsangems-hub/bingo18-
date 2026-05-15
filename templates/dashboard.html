@@ -1552,6 +1552,32 @@
   flex-shrink: 0;
 }
 #theme-toggle:hover { border-color: var(--cyan); color: var(--cyan); }
+
+/* ── Checkpoint banner ── */
+#checkpoint-banner {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  margin-bottom: 10px;
+  background: rgba(255, 184, 0, 0.07);
+  border: 1px solid rgba(255, 184, 0, 0.25);
+  border-radius: 10px;
+  font-size: var(--fs-sm);
+  color: var(--gold);
+}
+#checkpoint-banner.visible { display: flex; }
+#cp-label { white-space: nowrap; font-weight: 600; }
+#cp-bar-wrap {
+  flex: 1;
+  height: 5px;
+  background: rgba(255,184,0,0.15);
+  border-radius: 3px;
+  overflow: hidden;
+  min-width: 60px;
+}
+#cp-bar { height: 100%; background: var(--gold); border-radius: 3px; transition: width .5s ease; }
+#cp-pct { white-space: nowrap; opacity: .75; }
 </style>
 <!-- PWA -->
 <link rel="manifest" href="/static/manifest.json">
@@ -1623,6 +1649,13 @@
         <button id="theme-toggle" onclick="toggleTheme()" title="Toggle dark/light mode">☀️</button>
       </div>
     </header>
+
+    <!-- CHECKPOINT BANNER (hidden when ready) -->
+    <div id="checkpoint-banner">
+      <span id="cp-label">🔬 Checkpoint</span>
+      <div id="cp-bar-wrap"><div id="cp-bar" style="width:0%"></div></div>
+      <span id="cp-pct">0 / 200</span>
+    </div>
 
     <!-- HERO -->
     <section class="hero">
@@ -5454,6 +5487,20 @@
   setInterval(updateClock, 1000);
   setInterval(tickCountdown, 1000);
   setInterval(refreshAll, REFRESH_INTERVAL);
+
+  // Checkpoint banner
+  async function updateCheckpoint() {
+    try {
+      const d = await fetchJSON('/api/checkpoint');
+      if (!d || d.ready) { document.getElementById('checkpoint-banner').classList.remove('visible'); return; }
+      const pct = Math.round((d.n_fresh / d.n_target) * 100);
+      document.getElementById('cp-bar').style.width = pct + '%';
+      document.getElementById('cp-pct').textContent = d.n_fresh + ' / ' + d.n_target;
+      document.getElementById('checkpoint-banner').classList.add('visible');
+    } catch(e) {}
+  }
+  updateCheckpoint();
+  setInterval(updateCheckpoint, 60000);
 </script>
 </body>
 </html>
