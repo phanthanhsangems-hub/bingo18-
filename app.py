@@ -231,6 +231,31 @@ def auto_predict_cron():
         result = run_prediction_cycle()
         _check_sync_lag()
         _check_lon_excess_alert(result)
+        # Passively backfill any slip results that just became available
+        try:
+            import psycopg2 as _pg2b
+            _c = _pg2b.connect(config.DATABASE_URL)
+            try:
+                _cur = _c.cursor()
+                _cur.execute("""
+                    UPDATE bingo18_betting_analysis b
+                    SET actual_result = sub.tong
+                    FROM (
+                        SELECT d.draw_number,
+                               (SELECT SUM(elem::int)
+                                FROM jsonb_array_elements_text(d.numbers::jsonb) AS elem) AS tong
+                        FROM draw_history d WHERE d.numbers IS NOT NULL
+                    ) sub
+                    WHERE b.draw_number = sub.draw_number
+                      AND b.actual_result IS NULL
+                      AND b.draw_number BETWEEN 80000 AND 999999
+                      AND sub.tong BETWEEN 3 AND 18
+                """)
+                _c.commit()
+            finally:
+                _c.close()
+        except Exception:
+            pass
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -2041,6 +2066,58 @@ def slip_stats():
             conn.close()
 
         return jsonify({'by_size': by_size, 'by_hour': by_hour, 'overall': overall})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/slip-backfill', methods=['POST', 'GET'])
+@limiter.limit("5 per minute")
+def slip_backfill():
+    """P124: Backfill actual_result for betting slips that have no result yet,
+    by joining with draw_history. Safe to call repeatedly (only updates NULLs)."""
+    try:
+        if not USE_POSTGRES:
+            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
+
+        import psycopg2 as _pg2
+        conn = _pg2.connect(config.DATABASE_URL)
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                UPDATE bingo18_betting_analysis b
+                SET actual_result = sub.tong
+                FROM (
+                    SELECT d.draw_number,
+                           (SELECT SUM(elem::int)
+                            FROM jsonb_array_elements_text(d.numbers::jsonb) AS elem) AS tong
+                    FROM draw_history d
+                    WHERE d.numbers IS NOT NULL
+                ) sub
+                WHERE b.draw_number = sub.draw_number
+                  AND b.actual_result IS NULL
+                  AND b.draw_number BETWEEN 80000 AND 999999
+                  AND sub.tong BETWEEN 3 AND 18
+            """)
+            updated = cur.rowcount
+            conn.commit()
+
+            cur.execute("""
+                SELECT COUNT(*), COUNT(actual_result),
+                       COUNT(*) - COUNT(actual_result)
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+            """)
+            total, with_result, still_null = cur.fetchone()
+        finally:
+            conn.close()
+
+        return jsonify({
+            'updated': updated,
+            'total': int(total),
+            'with_result': int(with_result),
+            'still_null': int(still_null),
+            'message': f'Backfill xong: cập nhật {updated} phiếu, còn {still_null} chưa có KQ',
+        })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
