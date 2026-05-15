@@ -5635,6 +5635,91 @@ def _tg_cmd_top(conn, reply, n: int = 500):
     reply("\n".join(lines))
 
 
+# ── Telegram /slips ───────────────────────────────────────────
+def _tg_cmd_slips(conn, reply, n: int = 10):
+    """P121: Recent betting slip summary — revenue, payout, profit per draw."""
+    n = max(5, min(n, 30))
+    if not USE_POSTGRES:
+        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
+        return
+
+    import psycopg2 as _pg2
+    try:
+        pg = _pg2.connect(config.DATABASE_URL)
+    except Exception as e:
+        reply(f"❌ DB lỗi: {e}")
+        return
+
+    SIZE_LABEL = {**{i: 'NHỎ' for i in range(3, 10)}, 10: 'HOÀ', 11: 'HOÀ',
+                  **{i: 'LỚN' for i in range(12, 19)}}
+
+    def _vnd(v):
+        if v is None: return '—'
+        v = float(v)
+        if abs(v) >= 1e6: return f"{v/1e6:.1f}tr"
+        if abs(v) >= 1e3: return f"{v/1e3:.0f}k"
+        return f"{v:.0f}đ"
+
+    try:
+        cur = pg.cursor()
+        cur.execute("""
+            SELECT draw_number,
+                   calculate_total_revenue(id)                AS tong_thu,
+                   CASE WHEN actual_result BETWEEN 3 AND 18
+                        THEN calculate_payout(id, actual_result) ELSE 0 END AS nha_cai_tra,
+                   CASE WHEN actual_result BETWEEN 3 AND 18
+                        THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                        ELSE NULL END                          AS loi_nhuan,
+                   actual_result
+            FROM bingo18_betting_analysis
+            WHERE draw_number BETWEEN 80000 AND 999999
+            ORDER BY draw_number DESC
+            LIMIT %s
+        """, (n,))
+        rows = cur.fetchall()
+
+        # Summary over all valid slips
+        cur.execute("""
+            SELECT COUNT(*),
+                   COUNT(*) FILTER (WHERE actual_result IS NOT NULL),
+                   COALESCE(SUM(calculate_total_revenue(id)), 0),
+                   COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                     THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                                     ELSE NULL END), 0)
+            FROM bingo18_betting_analysis
+            WHERE draw_number BETWEEN 80000 AND 999999
+        """)
+        total, with_result, sum_thu, sum_profit = cur.fetchone()
+        avg_margin = round(float(sum_profit) / float(sum_thu) * 100, 1) if sum_thu else 0
+    finally:
+        pg.close()
+
+    if not rows:
+        reply("📋 Chưa có phiếu cược nào trong DB.")
+        return
+
+    lines = [
+        f"📋 <b>PHIẾU CƯỢC GẦN NHẤT ({n} kỳ)</b>",
+        f"Tổng: <b>{total}</b> phiếu · <b>{with_result}</b> có KQ",
+        f"Tổng thu: <b>{_vnd(sum_thu)}</b> · Lợi nhuận: <b>{_vnd(sum_profit)}</b> · Biên: <b>{avg_margin}%</b>",
+        "━━━━━━━━━━━━━━━━",
+        "<code>",
+        f" {'Kỳ':>7}  {'Thu':>8}  {'Lời/Lỗ':>9}  {'Biên':>5}  KQ",
+        " " + "─" * 48,
+    ]
+    for draw_num, tong_thu, nha_cai_tra, loi_nhuan, actual_result in rows:
+        tt  = float(tong_thu or 0)
+        pl  = float(loi_nhuan) if loi_nhuan is not None else None
+        mrg = f"{pl/tt*100:.0f}%" if pl is not None and tt > 0 else "—"
+        pl_str = _vnd(pl) if pl is not None else "—"
+        icon = "✅" if pl and pl > 0 else "❌" if pl and pl < 0 else "⏳" if pl is None else "⚖️"
+        sz = SIZE_LABEL.get(actual_result, "—") if actual_result else "—"
+        kq = f"T{actual_result}({sz})" if actual_result else "—"
+        lines.append(f" #{draw_num:>7}  {_vnd(tt):>8}  {pl_str:>9}  {mrg:>5}  {icon}{kq}")
+    lines.append("</code>")
+    reply("\n".join(lines))
+
+
 # ── Telegram /recap ───────────────────────────────────────────
 def _tg_cmd_recap(conn, reply, n: int = 100):
     """P92: Compact recap of last N draws — WR, SIZE dist, best hour, top voter, streak."""
@@ -6096,12 +6181,13 @@ def telegram_webhook():
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
+                "/slips [N]  — N phiếu cược gần nhất: thu, lợi nhuận, biên % (mặc định 10)\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/slips"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -6159,6 +6245,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n_al = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 5
                     _tg_cmd_alerts(conn2, reply, n_al)
+                elif cmd == "/slips":
+                    parts = text_msg.split()
+                    n_sl = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+                    _tg_cmd_slips(conn2, reply, n_sl)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")

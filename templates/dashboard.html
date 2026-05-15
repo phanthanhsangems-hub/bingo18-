@@ -4176,6 +4176,33 @@
     const slips = data.slips || [];
     if (!slips.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa có phiếu nào</span>'; return; }
 
+    // Cumulative P&L sparkline
+    const chartSlips = slips.filter(r => r.loi_nhuan != null).slice().reverse();
+    if (chartSlips.length >= 2) {
+      const W = 360, H = 52, PAD = 4;
+      let cum = 0, cumVals = [];
+      chartSlips.forEach(r => { cum += r.loi_nhuan; cumVals.push(cum); });
+      const minV = Math.min(0, ...cumVals), maxV = Math.max(...cumVals);
+      const range = maxV - minV || 1;
+      const px = i => PAD + (i / (cumVals.length - 1)) * (W - PAD * 2);
+      const py = v => (H - PAD) - ((v - minV) / range) * (H - PAD * 2);
+      const pts = cumVals.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
+      const zeroY = py(0).toFixed(1);
+      const lastVal = cumVals[cumVals.length - 1];
+      const lineCol = lastVal >= 0 ? '#34d399' : '#f87171';
+      body.innerHTML = `<div style="margin-bottom:10px">
+        <div style="font-size:9px;color:var(--text-dim);margin-bottom:3px;letter-spacing:.5px">LỢI NHUẬN LŨY KẾ (${chartSlips.length} kỳ có KQ)</div>
+        <svg width="${W}" height="${H}" style="display:block;overflow:visible">
+          <line x1="${PAD}" y1="${zeroY}" x2="${W - PAD}" y2="${zeroY}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="3,3"/>
+          <polyline points="${pts}" fill="none" stroke="${lineCol}" stroke-width="1.5" stroke-linejoin="round"/>
+          <circle cx="${px(cumVals.length-1).toFixed(1)}" cy="${py(lastVal).toFixed(1)}" r="3" fill="${lineCol}"/>
+          <text x="${(px(cumVals.length-1)+5).toFixed(1)}" y="${(py(lastVal)+4).toFixed(1)}" fill="${lineCol}" font-size="9">${fmtVND(lastVal)}</text>
+        </svg>
+      </div>`;
+    } else {
+      body.innerHTML = '';
+    }
+
     let html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
       <thead><tr style="color:var(--text-dim);border-bottom:1px solid var(--border)">
         <th style="text-align:left;padding:4px 8px;font-weight:600">Kỳ</th>
@@ -4208,7 +4235,7 @@
       </tr>`;
     });
     html += `</tbody></table></div>`;
-    body.innerHTML = html;
+    body.innerHTML += html;
   }
 
   // ── P73: WR By Day-of-Week ────────────────────────────────
