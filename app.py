@@ -6647,7 +6647,7 @@ def telegram_webhook():
                     del _TG_CMD_COOLDOWN[oldest]
 
         # ── Xử lý lệnh text ──────────────────────────────────
-        cmd = text_msg.split()[0].lower().split("@")[0] if text_msg.strip() else ""
+        cmd = cmd_raw  # already parsed by throttle block above
 
         if cmd in ("/start", "/help"):
             reply(
