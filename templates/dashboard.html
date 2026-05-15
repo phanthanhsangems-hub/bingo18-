@@ -1647,6 +1647,38 @@
       </div>
     </section>
 
+    <!-- P135: COVERAGE & EXPORT -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="coverage-section">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+        <div>
+          <div class="panel-title-v2" style="margin-bottom:2px"><span class="pt-icon">📊</span> DATA COVERAGE & EXPORT</div>
+          <div class="panel-sub-v2">Tỷ lệ kỳ có dự đoán + tải dữ liệu CSV</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a href="/api/analytics/export?format=csv&type=draws&limit=5000"
+             style="padding:6px 14px;background:rgba(0,245,255,0.08);border:1px solid var(--cyan);
+                    color:var(--cyan);border-radius:6px;font-size:var(--fs-sm);text-decoration:none;
+                    font-weight:600;letter-spacing:.04em" download>
+            ⬇ Draws CSV
+          </a>
+          <a href="/api/analytics/export?format=csv&type=predictions&limit=5000"
+             style="padding:6px 14px;background:rgba(255,184,0,0.08);border:1px solid var(--gold);
+                    color:var(--gold);border-radius:6px;font-size:var(--fs-sm);text-decoration:none;
+                    font-weight:600;letter-spacing:.04em" download>
+            ⬇ Predictions CSV
+          </a>
+          <a href="/api/draw-gaps"
+             style="padding:6px 14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);
+                    color:var(--text-dim);border-radius:6px;font-size:var(--fs-sm);text-decoration:none" target="_blank">
+            🔍 Draw Gaps
+          </a>
+        </div>
+      </div>
+      <div id="cov-body" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+        <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
+      </div>
+    </section>
+
     <!-- P119: MULTI-DRAW UPCOMING PREVIEW -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="multi-preview-section">
       <div class="panel-head" style="margin-bottom:10px">
@@ -5148,6 +5180,33 @@
     el.innerHTML = `<div class="rwrr-bars">${bars}</div>${trendLine}`;
   }
 
+  // ── P135: Coverage & Export panel ──────────────────────────
+  async function loadCoverage() {
+    const data = await fetchJSON('/api/prediction-coverage');
+    const el = document.getElementById('cov-body');
+    if (!el) return;
+    if (!data || data.error) { el.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+
+    const pcol = data.pred_coverage_pct >= 95 ? 'var(--green)' : (data.pred_coverage_pct >= 80 ? 'var(--gold)' : 'var(--red)');
+    const ecol = data.eval_coverage_pct >= 90 ? 'var(--green)' : (data.eval_coverage_pct >= 70 ? 'var(--gold)' : 'var(--red)');
+    const bkCol = data.backlog_draws === 0 ? 'var(--green)' : (data.backlog_draws <= 2 ? 'var(--gold)' : 'var(--red)');
+
+    const stat = (label, val, col) =>
+      `<div style="display:flex;flex-direction:column;align-items:center;padding:10px 16px;
+                   background:rgba(255,255,255,0.03);border-radius:8px;border:1px solid rgba(255,255,255,0.06);min-width:110px">
+         <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">${label}</div>
+         <div style="font-size:var(--fs-lg);font-weight:700;color:${col}">${val}</div>
+       </div>`;
+
+    el.innerHTML =
+      stat('Prediction cov.', data.pred_coverage_pct + '%', pcol) +
+      stat('Eval cov.', data.eval_coverage_pct + '%', ecol) +
+      stat('Backlog', data.backlog_draws + ' kỳ', bkCol) +
+      stat('Pending eval', data.pending_eval + ' kỳ', data.pending_eval > 10 ? 'var(--gold)' : 'var(--text-soft)') +
+      stat('Tổng draws', (data.total_draws||0).toLocaleString(), 'var(--text-soft)') +
+      stat('Đã predict', (data.predicted_draws||0).toLocaleString(), 'var(--text-dim)');
+  }
+
   async function refreshAll() {
     countdownValue = 30;
     await Promise.allSettled([
@@ -5188,6 +5247,7 @@
       loadAutotuneHistory(),
       loadHealthBadge(),
       loadAlertLog(),
+      loadCoverage(),
       loadConfHistBySize(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later

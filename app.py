@@ -582,6 +582,64 @@ def draw_gaps():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/prediction-coverage')
+@limiter.limit("20 per minute")
+def prediction_coverage():
+    """P135: % draws có prediction + evaluation coverage."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    (SELECT COUNT(*) FROM draw_history)                          AS total_draws,
+                    (SELECT COUNT(DISTINCT draw_number) FROM predictions)        AS predicted_draws,
+                    (SELECT COUNT(*) FROM prediction_results
+                     WHERE actual_numbers IS NOT NULL)                           AS evaluated_draws,
+                    (SELECT MIN(draw_number) FROM draw_history)                  AS draw_min,
+                    (SELECT MAX(draw_number) FROM draw_history)                  AS draw_max,
+                    (SELECT MAX(draw_number) FROM predictions)                   AS last_pred_draw,
+                    (SELECT COUNT(*) FROM predictions WHERE draw_number >
+                        (SELECT COALESCE(MAX(p2.draw_number),0) FROM predictions p2
+                         JOIN prediction_results pr ON pr.prediction_id = p2.id
+                         WHERE pr.actual_numbers IS NOT NULL))                   AS pending_eval
+            """)
+        else:
+            cur.execute("""
+                SELECT
+                    (SELECT COUNT(*) FROM draw_history)                        AS total_draws,
+                    (SELECT COUNT(DISTINCT draw_number) FROM predictions)      AS predicted_draws,
+                    (SELECT COUNT(*) FROM prediction_results
+                     WHERE actual_numbers IS NOT NULL)                         AS evaluated_draws,
+                    (SELECT MIN(draw_number) FROM draw_history)                AS draw_min,
+                    (SELECT MAX(draw_number) FROM draw_history)                AS draw_max,
+                    (SELECT MAX(draw_number) FROM predictions)                 AS last_pred_draw,
+                    0                                                          AS pending_eval
+            """)
+        row = cur.fetchone()
+        conn.close()
+        total, predicted, evaluated, draw_min, draw_max, last_pred, pending = row
+
+        pred_cov  = round(predicted / total * 100, 1)  if total  else 0
+        eval_cov  = round(evaluated / total * 100, 1)  if total  else 0
+        backlog   = max(0, (draw_max or 0) - (last_pred or 0))
+
+        return jsonify({
+            "total_draws":      total,
+            "predicted_draws":  predicted,
+            "evaluated_draws":  evaluated,
+            "draw_min":         draw_min,
+            "draw_max":         draw_max,
+            "last_pred_draw":   last_pred,
+            "pending_eval":     pending,
+            "backlog_draws":    backlog,
+            "pred_coverage_pct": pred_cov,
+            "eval_coverage_pct": eval_cov,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/api/statistics')
 @limiter.limit("60 per minute")
 def get_statistics():
