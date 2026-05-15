@@ -6249,7 +6249,6 @@ def telegram_webhook():
             return jsonify({"ok": True})
 
         # ── Xử lý lệnh text ──────────────────────────────────
-        photos = message.get("photo")
         cmd = text_msg.split()[0].lower().split("@")[0] if text_msg.strip() else ""
 
         if cmd in ("/start", "/help"):
@@ -6273,8 +6272,7 @@ def telegram_webhook():
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
-                "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)\n"
-                "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
+                "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
@@ -6350,7 +6348,7 @@ def telegram_webhook():
                     except Exception: pass
             return jsonify({"ok": True})
 
-        if not photos and not text_msg.startswith("/") and text_msg.strip():
+        if not text_msg.startswith("/") and text_msg.strip():
             # Tin nhắn tự do → AI chat
             conn2 = None
             try:
@@ -6364,141 +6362,6 @@ def telegram_webhook():
                     try: conn2.close()
                     except Exception: pass
             return jsonify({"ok": True})
-
-        if not photos:
-            return jsonify({"ok": True})
-
-        # Báo ngay lập tức cho user biết đang xử lý
-        reply("⏳ Đang đọc phiếu cược...")
-
-        # Chạy async để tránh Telegram 60s webhook timeout
-        import threading
-        _cap_token   = bot_token
-        _cap_chat    = chat_id
-        _cap_file_id = photos[-1]["file_id"]
-        _cap_log     = _wlog
-
-        def _process_photo():
-            def _reply(text):
-                _tg_reply(_cap_token, _cap_chat, text)
-            try:
-                # ── Download ảnh ──────────────────────────────────
-                gf = requests.get(
-                    f"https://api.telegram.org/bot{_cap_token}/getFile",
-                    params={"file_id": _cap_file_id}, timeout=10)
-                fp = gf.json()["result"]["file_path"]
-                image_bytes = requests.get(
-                    f"https://api.telegram.org/file/bot{_cap_token}/{fp}",
-                    timeout=30).content
-
-                import concurrent.futures, psycopg2, ast as _ast
-
-                # ── Probs query chạy song song với Vision extraction ──
-                def _fetch_probs():
-                    if not config.DATABASE_URL:
-                        return {}, 0
-                    try:
-                        c = psycopg2.connect(config.DATABASE_URL)
-                        try:
-                            cur = c.cursor()
-                            cur.execute(
-                                "SELECT numbers FROM draw_history "
-                                "WHERE numbers IS NOT NULL ORDER BY draw_number DESC LIMIT 500")
-                            counts = {}
-                            for (nums,) in cur.fetchall():
-                                if isinstance(nums, str):
-                                    nums = _ast.literal_eval(nums)
-                                try:
-                                    s = sum(int(n) for n in nums)
-                                    if 3 <= s <= 18:
-                                        counts[s] = counts.get(s, 0) + 1
-                                except Exception:
-                                    pass
-                            w = sum(counts.values())
-                            return ({k: v / w for k, v in counts.items()} if w else {}), w
-                        finally:
-                            c.close()
-                    except Exception as pe:
-                        _cap_log.warning("Prob query failed: %s", pe)
-                        return {}, 0
-
-                from image_processor import extract_from_image, format_result
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                    fut_probs  = ex.submit(_fetch_probs)
-                    fut_vision = ex.submit(extract_from_image, image_bytes)
-                    data              = fut_vision.result(timeout=30)
-                    probs, window     = fut_probs.result(timeout=5)
-
-                _cap_log.info("Extracted: %s", data)
-
-                # ── 1 DB connection: lookup + insert ──────────────
-                if config.DATABASE_URL:
-                    try:
-                        conn = psycopg2.connect(config.DATABASE_URL)
-                        try:
-                            cur = conn.cursor()
-                            # Lookup kết quả nếu ảnh không có
-                            if data.get("actual_result") is None and data.get("draw_number"):
-                                cur.execute(
-                                    "SELECT numbers FROM draw_history WHERE draw_number = %s LIMIT 1",
-                                    (data["draw_number"],))
-                                row_draw = cur.fetchone()
-                                if row_draw and row_draw[0]:
-                                    nums = row_draw[0]
-                                    if isinstance(nums, str):
-                                        nums = _ast.literal_eval(nums)
-                                    tong = sum(int(n) for n in nums)
-                                    if 3 <= tong <= 18:
-                                        data["actual_result"] = tong
-                                        data["actual_numbers"] = nums
-                            # Insert
-                            cur.execute("""
-                                SELECT insert_and_analyze_betting(
-                                    %s, %s, %s, %s,
-                                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                    %s, %s, %s, %s, %s, %s,
-                                    %s, %s, %s, %s, %s, %s,
-                                    %s, %s
-                                )
-                            """, (
-                                data["draw_number"],
-                                data["nho_bet"],  data["hoa_bet"],  data["lon_bet"],
-                                data["tong_3"],   data["tong_4"],   data["tong_5"],
-                                data["tong_6"],   data["tong_7"],   data["tong_8"],
-                                data["tong_9"],   data["tong_10"],  data["tong_11"],
-                                data["tong_12"],  data["tong_13"],  data["tong_14"],
-                                data["tong_15"],  data["tong_16"],  data["tong_17"],
-                                data["tong_18"],
-                                data["bo_ba_111"], data["bo_ba_222"], data["bo_ba_333"],
-                                data["bo_ba_444"], data["bo_ba_555"], data["bo_ba_666"],
-                                data.get("bo_2_11", 0), data.get("bo_2_22", 0), data.get("bo_2_33", 0),
-                                data.get("bo_2_44", 0), data.get("bo_2_55", 0), data.get("bo_2_66", 0),
-                                data.get("bo_ba_bat_ki", 0),
-                                data["actual_result"],
-                            ))
-                            conn.commit()
-                        finally:
-                            conn.close()
-                    except Exception as db_err:
-                        _cap_log.warning("DB ops failed: %s", db_err)
-
-                _reply(format_result(data, probs=probs, window=window))
-
-            except Exception as e:
-                import concurrent.futures as _cf
-                _cap_log.error("Photo processing error: %s (%s)", type(e).__name__, e)
-                try:
-                    if isinstance(e, _cf.TimeoutError):
-                        _reply("❌ Vision AI timeout (>30s). Thử gửi lại ảnh.")
-                    elif "All vision APIs failed" in str(e) or "vision" in type(e).__name__.lower():
-                        _reply("❌ Tất cả Vision AI đều lỗi. Thử gửi lại ảnh.")
-                    else:
-                        err_msg = str(e) or type(e).__name__
-                        _reply(f"❌ Lỗi xử lý: {err_msg[:200]}")
-                except Exception:
-                    pass
-
-        threading.Thread(target=_process_photo, daemon=True).start()
 
     except Exception as e:
         _log.getLogger("telegram_webhook").error("Webhook error: %s", e)
