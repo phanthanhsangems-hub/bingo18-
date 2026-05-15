@@ -2623,6 +2623,17 @@
         }
       }
     } catch (_) {}
+    // Sequence gap indicator — append ⚠ to last-draw if gaps found
+    try {
+      const seq = data.components && data.components.sequence;
+      const ldEl = document.getElementById('last-draw');
+      if (ldEl && seq && seq.gaps_in_last_2000 > 0) {
+        const g = seq.gaps_in_last_2000;
+        ldEl.innerHTML = ldEl.textContent.replace(/\s*⚠.*/, '') +
+          ` <span title="${g} lỗ hổng trong 2000 kỳ gần nhất — xem /api/draw-gaps" ` +
+          `style="color:var(--gold);cursor:help">⚠${g}</span>`;
+      }
+    } catch (_) {}
   }
 
   async function loadLearningStatus() {

@@ -355,6 +355,30 @@ def health_check():
             "status":           "error",
         }
 
+    # ── Sequence gap check ────────────────────────────────────
+    try:
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT COUNT(*) FROM (
+                    SELECT LEAD(draw_number) OVER (ORDER BY draw_number) - draw_number - 1 AS gap
+                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 2000) s
+                ) g WHERE gap > 0
+            """)
+        else:
+            cur.execute("""
+                SELECT COUNT(*) FROM (
+                    SELECT LEAD(draw_number) OVER (ORDER BY draw_number) - draw_number - 1 AS gap
+                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 2000)
+                ) WHERE gap > 0
+            """)
+        gap_count = (cur.fetchone() or [0])[0] or 0
+        result["components"]["sequence"] = {
+            "gaps_in_last_2000": gap_count,
+            "status": "warning" if gap_count > 0 else "ok",
+        }
+    except Exception:
+        result["components"]["sequence"] = {"gaps_in_last_2000": None, "status": "ok"}
+
     # ── Model health ──────────────────────────────────────────
     _MS_THRESHOLD   = 3.0   # % multiset exact match
     _SIZE_THRESHOLD = 25.0  # % size category match (baseline ~33%, alert only if significantly below)
@@ -488,6 +512,72 @@ def get_recent_draws_api():
         limit = int(request.args.get('limit', 15))
         df    = db.get_recent_draws(limit)
         return df.to_json(orient='records')
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/draw-gaps')
+@limiter.limit("20 per minute")
+def draw_gaps():
+    """P134: Detect holes in draw_number sequence (draws missed by sync_to_supabase.py)."""
+    try:
+        look_back = min(int(request.args.get('n', 5000)), 20000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT gap_start, gap_end, gap_size
+                FROM (
+                    SELECT draw_number + 1                              AS gap_start,
+                           LEAD(draw_number) OVER (ORDER BY draw_number) - 1 AS gap_end,
+                           LEAD(draw_number) OVER (ORDER BY draw_number) - draw_number - 1 AS gap_size
+                    FROM (
+                        SELECT draw_number FROM draw_history
+                        ORDER BY draw_number DESC LIMIT %s
+                    ) sub
+                ) g
+                WHERE gap_size > 0
+                ORDER BY gap_start DESC
+                LIMIT 50
+            """, (look_back,))
+        else:
+            cur.execute("""
+                SELECT draw_number + 1 AS gap_start,
+                       next_dn - 1    AS gap_end,
+                       next_dn - draw_number - 1 AS gap_size
+                FROM (
+                    SELECT draw_number,
+                           LEAD(draw_number) OVER (ORDER BY draw_number) AS next_dn
+                    FROM (SELECT draw_number FROM draw_history
+                          ORDER BY draw_number DESC LIMIT ?)
+                ) g
+                WHERE gap_size > 0
+                ORDER BY gap_start DESC
+                LIMIT 50
+            """, (look_back,))
+        gaps = [{"gap_start": r[0], "gap_end": r[1], "gap_size": r[2]}
+                for r in cur.fetchall()]
+        total_missing = sum(g["gap_size"] for g in gaps)
+
+        cur.execute("SELECT MIN(draw_number), MAX(draw_number), COUNT(*) FROM draw_history")
+        row = cur.fetchone()
+        conn.close()
+
+        expected = (row[1] - row[0] + 1) if row and row[0] and row[1] else None
+        actual   = row[2] if row else None
+        coverage = round(actual / expected * 100, 2) if expected else None
+
+        return jsonify({
+            "gaps":          gaps,
+            "total_missing": total_missing,
+            "gap_count":     len(gaps),
+            "draw_min":      row[0] if row else None,
+            "draw_max":      row[1] if row else None,
+            "draw_count":    actual,
+            "expected":      expected,
+            "coverage_pct":  coverage,
+            "look_back":     look_back,
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

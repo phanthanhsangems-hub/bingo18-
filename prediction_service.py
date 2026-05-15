@@ -94,8 +94,6 @@ def _get_models(db):
         fwbr     = FWBRModel(window_size=30, recency_weight=0.5)
         fwbr60   = FWBRModel(window_size=60, recency_weight=0.5)
         ensemble = VotingEnsemble()
-        lstm      = BingoPredictor()
-        lstm_full = FullLSTMPredictor()
         os.makedirs(config.MODELS_PATH, exist_ok=True)
 
         loaded = hybrid.load(MODEL_SAVE_PATH)
@@ -108,12 +106,25 @@ def _get_models(db):
             ensemble.train(df)
 
         ensemble.update_weights_from_db(db)
-        lstm.load()
-        lstm_full.load()
+
+        # LSTM voters only added when TensorFlow is available; otherwise skip
+        # to avoid fallback-mode dead weight in selector
+        lstm_voters = []
+        try:
+            lstm      = BingoPredictor()
+            lstm_full = FullLSTMPredictor()
+            lstm.load()
+            lstm_full.load()
+            if getattr(lstm, 'model', None) is not None:
+                lstm_voters.append(lstm)
+            if getattr(lstm_full, 'model', None) is not None:
+                lstm_voters.append(lstm_full)
+        except Exception as _le:
+            logger.debug("LSTM not loaded (TF unavailable): %s", _le)
 
         selector = ModelSelector(db)
         for m in [hybrid.markov_model, hybrid.cold_model,
-                  fwbr, fwbr60, hybrid.ml_model, hybrid, lstm, lstm_full, ensemble]:
+                  fwbr, fwbr60, hybrid.ml_model, hybrid, *lstm_voters, ensemble]:
             selector.add_model(m)
 
         size_pred = SizePredictor(decay_rate=0.005)
