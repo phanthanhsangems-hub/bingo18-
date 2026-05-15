@@ -1679,6 +1679,39 @@
       </div>
     </section>
 
+    <!-- P138: MAX3D PANEL -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="max3d-section">
+      <div class="panel-head" style="margin-bottom:10px">
+        <div class="panel-head-left">
+          <div class="panel-title-v2"><span class="pt-icon">🎲</span> MAX3D PRO</div>
+          <div class="panel-sub-v2">Kết quả & dự đoán kỳ gần nhất — cập nhật từ max3d-predictor service</div>
+        </div>
+        <span class="panel-badge info" style="background:rgba(0,245,255,.08);color:var(--cyan);border-color:var(--cyan)">Thứ 2/4/6</span>
+      </div>
+      <!-- Stats row -->
+      <div id="max3d-stats" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+        <span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span>
+      </div>
+      <!-- Recent draws table -->
+      <div style="overflow-x:auto">
+        <table id="max3d-table" style="width:100%;border-collapse:collapse;font-size:var(--fs-sm)">
+          <thead>
+            <tr style="color:var(--text-dim);border-bottom:1px solid rgba(255,255,255,.08)">
+              <th style="text-align:left;padding:4px 8px;font-weight:600">Kỳ</th>
+              <th style="text-align:left;padding:4px 8px;font-weight:600">Ngày</th>
+              <th style="text-align:left;padding:4px 8px;font-weight:600">ĐB1</th>
+              <th style="text-align:left;padding:4px 8px;font-weight:600">ĐB2</th>
+              <th style="text-align:left;padding:4px 8px;font-weight:600">Dự đoán</th>
+              <th style="text-align:center;padding:4px 8px;font-weight:600">Kết quả</th>
+            </tr>
+          </thead>
+          <tbody id="max3d-tbody">
+            <tr><td colspan="6" style="color:var(--text-dim);padding:8px">Đang tải…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- P119: MULTI-DRAW UPCOMING PREVIEW -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="multi-preview-section">
       <div class="panel-head" style="margin-bottom:10px">
@@ -5234,6 +5267,69 @@
       stat('Đã predict', (data.predicted_draws||0).toLocaleString(), 'var(--text-dim)');
   }
 
+  // ── P138: Max3D panel ──────────────────────────────────────
+  async function loadMax3D() {
+    const [stats, recent] = await Promise.all([
+      fetchJSON('/api/max3d/stats'),
+      fetchJSON('/api/max3d/recent'),
+    ]);
+
+    // Stats row
+    const sEl = document.getElementById('max3d-stats');
+    if (sEl && stats && !stats.error) {
+      const np = stats.next_prediction;
+      const npHtml = np
+        ? `<div style="display:flex;flex-direction:column;align-items:center;padding:10px 16px;
+                       background:rgba(0,245,255,.04);border-radius:8px;border:1px solid rgba(0,245,255,.15);min-width:130px">
+             <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">Kỳ #${np.draw_number}</div>
+             <div style="font-size:var(--fs-base);font-weight:700;color:var(--cyan);letter-spacing:.1em">${np.numbers.join(' · ')}</div>
+             <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-top:2px">conf ${np.confidence}%</div>
+           </div>`
+        : `<div style="padding:10px 16px;color:var(--text-dim);font-size:var(--fs-sm)">Chưa có dự đoán</div>`;
+
+      const stat = (label, val, col) =>
+        `<div style="display:flex;flex-direction:column;align-items:center;padding:10px 16px;
+                     background:rgba(255,255,255,.03);border-radius:8px;border:1px solid rgba(255,255,255,.06);min-width:100px">
+           <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em">${label}</div>
+           <div style="font-size:var(--fs-lg);font-weight:700;color:${col}">${val}</div>
+         </div>`;
+
+      const anyCol = stats.any_win_rate_pct > 10 ? 'var(--green)' : (stats.any_win_rate_pct > 5 ? 'var(--gold)' : 'var(--red)');
+      sEl.innerHTML =
+        npHtml +
+        stat('Kỳ mới nhất', '#' + (stats.latest_draw || '—'), 'var(--text-soft)') +
+        stat('Đã predict', stats.total_predicted, 'var(--text-dim)') +
+        stat('Đã đánh giá', stats.total_evaluated, 'var(--text-dim)') +
+        stat('Any-prize hits', stats.any_win_count + '/' + stats.total_evaluated, anyCol) +
+        stat('Any WR', stats.any_win_rate_pct + '%', anyCol) +
+        stat('Jackpot hits', stats.jackpot_win_count, stats.jackpot_win_count > 0 ? 'var(--magenta)' : 'var(--text-dim)');
+    }
+
+    // Recent draws table
+    const tbody = document.getElementById('max3d-tbody');
+    if (tbody && recent && recent.draws) {
+      tbody.innerHTML = recent.draws.map(d => {
+        const predHtml = d.predicted.length
+          ? `<span style="color:var(--cyan);letter-spacing:.06em">${d.predicted.join(' ')}</span>`
+          : `<span style="color:var(--text-dim)">—</span>`;
+        let resultHtml = '<span style="color:var(--text-dim)">—</span>';
+        if (d.is_win_jackpot !== null) {
+          if (d.is_win_jackpot)       resultHtml = '<span style="color:var(--magenta);font-weight:700">ĐB</span>';
+          else if (d.is_win_any)      resultHtml = '<span style="color:var(--green);font-weight:700">TRÚNG</span>';
+          else if (d.predicted.length) resultHtml = '<span style="color:var(--red)">Trượt</span>';
+        }
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,.04)">
+          <td style="padding:5px 8px;color:var(--text-soft)">#${d.draw_number}</td>
+          <td style="padding:5px 8px;color:var(--text-dim)">${d.draw_date || '—'}</td>
+          <td style="padding:5px 8px;color:var(--gold);font-weight:700">${d.jackpot_1}</td>
+          <td style="padding:5px 8px;color:var(--gold)">${d.jackpot_2}</td>
+          <td style="padding:5px 8px">${predHtml}</td>
+          <td style="padding:5px 8px;text-align:center">${resultHtml}</td>
+        </tr>`;
+      }).join('');
+    }
+  }
+
   async function refreshAll() {
     countdownValue = 30;
     await Promise.allSettled([
@@ -5276,6 +5372,7 @@
       loadAlertLog(),
       loadCoverage(),
       loadConfHistBySize(),
+      loadMax3D(),
     ]);
     loadRadarMock(); // Static for now, can wire to /api/backtest later
   }

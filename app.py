@@ -6780,6 +6780,110 @@ def telegram_webhook():
     return jsonify({"ok": True})
 
 
+@app.route('/api/max3d/recent')
+@limiter.limit("30 per minute")
+def api_max3d_recent():
+    """P138: Last 10 Max3D draws with jackpot numbers and prediction result."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT d.draw_number, d.draw_date::text, d.jackpot_1, d.jackpot_2,
+                   d.prize1_numbers, d.prize2_numbers, d.prize3_numbers,
+                   p.predicted_numbers, p.confidence, p.model_name,
+                   r.is_win_jackpot, r.is_win_any, r.match_count
+            FROM max3d_draw_history d
+            LEFT JOIN max3d_predictions p ON p.draw_number = d.draw_number
+            LEFT JOIN max3d_prediction_results r ON r.draw_number = d.draw_number
+            ORDER BY d.draw_number DESC
+            LIMIT 10
+        """)
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        draws = []
+        for row in rows:
+            draws.append({
+                "draw_number":      row[0],
+                "draw_date":        row[1],
+                "jackpot_1":        row[2],
+                "jackpot_2":        row[3],
+                "prize1":           row[4] if row[4] else [],
+                "prize2":           row[5] if row[5] else [],
+                "prize3":           row[6] if row[6] else [],
+                "predicted":        row[7] if row[7] else [],
+                "confidence":       round(row[8] * 100, 1) if row[8] is not None else None,
+                "model_name":       row[9],
+                "is_win_jackpot":   row[10],
+                "is_win_any":       row[11],
+                "match_count":      row[12] if row[12] is not None else 0,
+            })
+        return jsonify({"draws": draws})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/max3d/stats')
+@limiter.limit("30 per minute")
+def api_max3d_stats():
+    """P138: Max3D prediction win-rate summary + latest prediction."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+                COUNT(*)                                         AS total_evaluated,
+                SUM(CASE WHEN is_win_any     THEN 1 ELSE 0 END) AS any_wins,
+                SUM(CASE WHEN is_win_jackpot THEN 1 ELSE 0 END) AS jackpot_wins
+            FROM max3d_prediction_results
+        """)
+        row = cur.fetchone()
+        cur.close()
+
+        cur2 = conn.cursor()
+        cur2.execute("""
+            SELECT draw_number, predicted_numbers, confidence, model_name
+            FROM max3d_predictions
+            ORDER BY draw_number DESC LIMIT 1
+        """)
+        pred = cur2.fetchone()
+        cur2.close()
+
+        cur3 = conn.cursor()
+        cur3.execute("SELECT COUNT(*) FROM max3d_predictions")
+        total_predicted = (cur3.fetchone() or [0])[0]
+        cur3.close()
+
+        cur4 = conn.cursor()
+        cur4.execute("SELECT draw_number FROM max3d_draw_history ORDER BY draw_number DESC LIMIT 1")
+        latest_draw = (cur4.fetchone() or [None])[0]
+        cur4.close()
+        conn.close()
+
+        total_eval   = row[0] or 0
+        any_wins     = row[1] or 0
+        jackpot_wins = row[2] or 0
+
+        return jsonify({
+            "latest_draw":           latest_draw,
+            "total_draws":           latest_draw,
+            "total_predicted":       total_predicted,
+            "total_evaluated":       total_eval,
+            "any_win_count":         any_wins,
+            "jackpot_win_count":     jackpot_wins,
+            "any_win_rate_pct":      round(any_wins / total_eval * 100, 1) if total_eval > 0 else 0,
+            "jackpot_win_rate_pct":  round(jackpot_wins / total_eval * 100, 1) if total_eval > 0 else 0,
+            "next_prediction": {
+                "draw_number": pred[0],
+                "numbers":     pred[1] if pred[1] else [],
+                "confidence":  round(pred[2] * 100, 1) if pred[2] is not None else None,
+                "model":       pred[3],
+            } if pred else None,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/telegram/set-webhook', methods=['POST'])
 def set_telegram_webhook():
     """One-time setup: register webhook URL with Telegram."""
