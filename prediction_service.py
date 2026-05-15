@@ -1034,12 +1034,13 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
                            "(expected <40%% with ≥4 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
-    # P45: HOA suppression threshold is adaptive (default 0.70, lower when HOA runs hot recently).
-    _hoa_suppress = _at.get('hoa_suppress', 0.70)
-    if majority_size == 'HOA' and size_weights['HOA'] / total_weight < _hoa_suppress:
+    # P142: HOA precision 18.4% < 25.8% random baseline (n=147, 30d) → block entirely.
+    # Counterfactual: runner-up SIZE wins 38.1% vs current 18.4% (+29 wins over 30d).
+    _hoa_suppress = _at.get('hoa_suppress', 0.70)  # kept for logging/vote_breakdown
+    if majority_size == 'HOA':
         majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
-        logger.info("HOA suppressed (share=%.1f%% < %.0f%%) → fallback to %s",
-                    size_weights['HOA'] / total_weight * 100, _hoa_suppress * 100, majority_size)
+        logger.info("HOA blocked P142 (share=%.1f%%) → fallback to %s",
+                    size_weights['HOA'] / total_weight * 100, majority_size)
 
     # P45: NHO share min is adaptive (default 0.45, lower when NHO outpaces LON recently).
     elif majority_size == 'NHO':
