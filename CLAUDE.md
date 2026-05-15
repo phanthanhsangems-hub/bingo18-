@@ -12,7 +12,7 @@ Hệ thống ML dự đoán kết quả xổ số Bingo18 với real-time learni
 
 ## Architecture
 
-- Database: Supabase PostgreSQL (~60k draws, 30k+ predictions)
+- Database: Supabase PostgreSQL (~64k draws, 30k+ predictions)
 - Backend: Flask Python 3.11 on Google Cloud Run (region asia-southeast1)
 - Scheduler: 3 Cloud Scheduler jobs (predict every 6min, sync-github daily, daily-summary 23:55)
 - Real-time sync: Local script `sync_to_supabase.py --mode watch` (Vietlott blocks Cloud Run IPs, so must run on user PC)
@@ -24,7 +24,8 @@ Hệ thống ML dự đoán kết quả xổ số Bingo18 với real-time learni
 - `app.py` - Flask app, 15+ API endpoints. **MUST import `pandas as pd` at top**
 - `prediction_service.py` - Prediction orchestration + online learning
 - `models.py` - Markov, ColdNumber, MLEnsemble, Hybrid, ModelSelector
-- `lstm_model.py` - LSTM model (not trained yet)
+- `lstm_model.py` - LSTM models (`BingoPredictor` binary + `FullLSTMPredictor` 56-class); trained locally only — TF disabled on Cloud Run (not in requirements.txt). Confirmed no predictive signal: val_loss ≈ 4.026 (random chance), mode collapse to single combo. Keep FWBR.
+- `train_lstm_full.py` - FullLSTM 56-class retrainer + FWBR backtest (local only, ~64k draws)
 - `ai_predictor.py` - OpenRouter/Groq/Gemini LLM integration
 - `database.py` - PostgreSQL + SQLite abstraction
 - `sync_to_supabase.py` - Local watcher (reads DB_HOST/DB_USER/DB_PASSWORD from .env)
