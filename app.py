@@ -1847,6 +1847,102 @@ def wr_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/slip-history')
+@limiter.limit("20 per minute")
+def slip_history():
+    """P120: Betting slip history — per-draw revenue, payout, profit from bingo18_betting_analysis."""
+    try:
+        n      = min(int(request.args.get('n', 50)), 200)
+        offset = max(int(request.args.get('offset', 0)), 0)
+
+        if not USE_POSTGRES:
+            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
+
+        import psycopg2 as _pg2
+        conn = _pg2.connect(config.DATABASE_URL)
+        try:
+            cur = conn.cursor()
+
+            # Per-slip rows
+            cur.execute("""
+                SELECT
+                    id, draw_number,
+                    calculate_total_revenue(id)            AS tong_thu,
+                    CASE WHEN actual_result BETWEEN 3 AND 18
+                         THEN calculate_payout(id, actual_result) ELSE 0 END AS nha_cai_tra,
+                    CASE WHEN actual_result BETWEEN 3 AND 18
+                         THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                         ELSE NULL END                     AS loi_nhuan,
+                    actual_result,
+                    created_at
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+                ORDER BY draw_number DESC
+                LIMIT %s OFFSET %s
+            """, (n, offset))
+            rows = cur.fetchall()
+
+            SIZE_MAP = {**{i: 'NHO' for i in range(3, 10)},
+                        10: 'HOA', 11: 'HOA',
+                        **{i: 'LON' for i in range(12, 19)}}
+
+            slips = []
+            for sid, draw_num, tong_thu, nha_cai_tra, loi_nhuan, actual_result, created_at in rows:
+                tong_thu    = float(tong_thu or 0)
+                nha_cai_tra = float(nha_cai_tra or 0)
+                margin_pct  = round((float(loi_nhuan) / tong_thu * 100), 1) if loi_nhuan is not None and tong_thu > 0 else None
+                status = ('LOI' if loi_nhuan and float(loi_nhuan) > 0
+                          else 'LO' if loi_nhuan and float(loi_nhuan) < 0
+                          else 'HOA' if loi_nhuan is not None else 'PENDING')
+                slips.append({
+                    'id':          sid,
+                    'draw_number': draw_num,
+                    'tong_thu':    tong_thu,
+                    'nha_cai_tra': nha_cai_tra,
+                    'loi_nhuan':   float(loi_nhuan) if loi_nhuan is not None else None,
+                    'margin_pct':  margin_pct,
+                    'actual_result': actual_result,
+                    'size':        SIZE_MAP.get(actual_result) if actual_result else None,
+                    'status':      status,
+                    'created_at':  created_at.strftime('%Y-%m-%d %H:%M') if created_at else None,
+                })
+
+            # Summary stats (all slips with valid draw_number)
+            cur.execute("""
+                SELECT
+                    COUNT(*)                                           AS total,
+                    COUNT(*) FILTER (WHERE actual_result IS NOT NULL) AS with_result,
+                    COALESCE(SUM(calculate_total_revenue(id)), 0)     AS sum_tong_thu,
+                    COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                     THEN calculate_payout(id, actual_result) ELSE 0 END), 0) AS sum_payout,
+                    COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
+                                     THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
+                                     ELSE NULL END), 0)               AS sum_profit
+                FROM bingo18_betting_analysis
+                WHERE draw_number BETWEEN 80000 AND 999999
+            """)
+            tot, with_result, sum_thu, sum_pay, sum_profit = cur.fetchone()
+            avg_margin = round(float(sum_profit) / float(sum_thu) * 100, 1) if sum_thu else None
+
+        finally:
+            conn.close()
+
+        return jsonify({
+            'slips': slips,
+            'summary': {
+                'total':          int(tot),
+                'with_result':    int(with_result),
+                'sum_tong_thu':   float(sum_thu),
+                'sum_payout':     float(sum_pay),
+                'sum_profit':     float(sum_profit),
+                'avg_margin_pct': avg_margin,
+            },
+            'n': n, 'offset': offset,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/autotune-history')
 @limiter.limit("20 per minute")
 def autotune_history():

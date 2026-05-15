@@ -2227,6 +2227,25 @@
       <div id="wbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P120: BETTING SLIP HISTORY -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="slip-history-section">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <div class="panel-head" style="margin-bottom:0">
+          <div class="panel-head-left">
+            <div class="panel-title-v2"><span class="pt-icon">📋</span> LỊCH SỬ PHIẾU CƯỢC</div>
+            <div class="panel-sub-v2" id="sh-sub">Doanh thu · Chi trả · Lợi nhuận nhà cái theo kỳ</div>
+          </div>
+        </div>
+        <div class="sd-tabs" style="margin:0">
+          <button class="sd-tab sh-n active" onclick="loadSlipHistory(20)">20</button>
+          <button class="sd-tab sh-n" onclick="loadSlipHistory(50)">50</button>
+          <button class="sd-tab sh-n" onclick="loadSlipHistory(100)">100</button>
+        </div>
+      </div>
+      <div id="sh-summary" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:var(--fs-xs)"></div>
+      <div id="sh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -4125,6 +4144,73 @@
     body.innerHTML = html;
   }
 
+  // ── P120: Betting Slip History ────────────────────────────
+  let _shN = 20;
+  async function loadSlipHistory(n) {
+    if (n != null) { _shN = n; document.querySelectorAll('.sd-tab.sh-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
+    const data = await fetchJSON(`/api/slip-history?n=${_shN}`);
+    const summEl = document.getElementById('sh-summary');
+    const body   = document.getElementById('sh-body');
+    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
+
+    const s = data.summary || {};
+    const fmtVND = v => {
+      if (v == null) return '—';
+      const abs = Math.abs(v);
+      if (abs >= 1e6)  return (v / 1e6).toFixed(1) + 'tr';
+      if (abs >= 1e3)  return (v / 1e3).toFixed(0) + 'k';
+      return v.toFixed(0) + 'đ';
+    };
+    const marginCol = m => m == null ? 'var(--text-dim)' : m >= 40 ? 'var(--green)' : m >= 20 ? 'var(--gold)' : 'var(--red)';
+    const SIZE_COLOR = { NHO: '#60a5fa', HOA: '#fbbf24', LON: '#f87171' };
+    const STATUS_ICON = { LOI: '✅', LO: '❌', HOA: '⚖️', PENDING: '⏳' };
+
+    summEl.innerHTML = [
+      `<span style="color:var(--text-soft)">Tổng phiếu: <b style="color:var(--cyan)">${s.total ?? '—'}</b></span>`,
+      `<span style="color:var(--text-soft)">Doanh thu: <b style="color:var(--text)">${fmtVND(s.sum_tong_thu)}</b></span>`,
+      `<span style="color:var(--text-soft)">Đã trả: <b style="color:var(--red)">${fmtVND(s.sum_payout)}</b></span>`,
+      `<span style="color:var(--text-soft)">Lợi nhuận: <b style="color:${s.sum_profit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmtVND(s.sum_profit)}</b></span>`,
+      s.avg_margin_pct != null ? `<span style="color:var(--text-soft)">Biên trung bình: <b style="color:${marginCol(s.avg_margin_pct)}">${s.avg_margin_pct}%</b></span>` : '',
+    ].filter(Boolean).join('<span style="color:var(--border);margin:0 4px">·</span>');
+
+    const slips = data.slips || [];
+    if (!slips.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa có phiếu nào</span>'; return; }
+
+    let html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
+      <thead><tr style="color:var(--text-dim);border-bottom:1px solid var(--border)">
+        <th style="text-align:left;padding:4px 8px;font-weight:600">Kỳ</th>
+        <th style="text-align:right;padding:4px 8px;font-weight:600">Doanh thu</th>
+        <th style="text-align:right;padding:4px 8px;font-weight:600">Chi trả</th>
+        <th style="text-align:right;padding:4px 8px;font-weight:600">Lợi nhuận</th>
+        <th style="text-align:right;padding:4px 8px;font-weight:600">Biên %</th>
+        <th style="text-align:center;padding:4px 8px;font-weight:600">KQ</th>
+        <th style="text-align:center;padding:4px 8px;font-weight:600">TT</th>
+        <th style="text-align:right;padding:4px 8px;font-weight:600;color:var(--text-faint)">Thời gian</th>
+      </tr></thead><tbody>`;
+
+    slips.forEach(r => {
+      const lc      = r.loi_nhuan != null ? (r.loi_nhuan >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text-dim)';
+      const szColor = SIZE_COLOR[r.size] || 'var(--text-dim)';
+      const icon    = STATUS_ICON[r.status] || '—';
+      html += `<tr style="border-bottom:1px solid rgba(255,255,255,0.04)">
+        <td style="padding:4px 8px;color:var(--cyan);font-family:'Orbitron',monospace">#${r.draw_number}</td>
+        <td style="padding:4px 8px;text-align:right;color:var(--text)">${fmtVND(r.tong_thu)}</td>
+        <td style="padding:4px 8px;text-align:right;color:var(--red)">${fmtVND(r.nha_cai_tra)}</td>
+        <td style="padding:4px 8px;text-align:right;color:${lc};font-weight:700">${r.loi_nhuan != null ? fmtVND(r.loi_nhuan) : '—'}</td>
+        <td style="padding:4px 8px;text-align:right;color:${marginCol(r.margin_pct)}">${r.margin_pct != null ? r.margin_pct + '%' : '—'}</td>
+        <td style="padding:4px 8px;text-align:center">
+          ${r.actual_result != null
+            ? `<span style="color:${szColor};font-weight:700">Tổng ${r.actual_result}</span> <span style="font-size:9px;color:${szColor}">(${r.size})</span>`
+            : '<span style="color:var(--text-dim)">—</span>'}
+        </td>
+        <td style="padding:4px 8px;text-align:center">${icon}</td>
+        <td style="padding:4px 8px;text-align:right;color:var(--text-faint)">${r.created_at || '—'}</td>
+      </tr>`;
+    });
+    html += `</tbody></table></div>`;
+    body.innerHTML = html;
+  }
+
   // ── P73: WR By Day-of-Week ────────────────────────────────
   let _dowN = 500;
   async function loadWrByDow(n) {
@@ -4898,6 +4984,7 @@
       loadNumFreq(),
       loadPredHeatmap(),
       loadSizeAccTrend(),
+      loadSlipHistory(),
       loadWrByDow(),
       loadMultiPreview(),
       loadHoaByHour(),
