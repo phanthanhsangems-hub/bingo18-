@@ -1683,6 +1683,67 @@ def wr_by_dow():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/daily-wincal')
+@limiter.limit("20 per minute")
+def daily_wincal():
+    """P128: Win-rate per calendar day in VN time — last N days for heatmap calendar."""
+    try:
+        days = min(int(request.args.get('days', 90)), 365)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT
+                    (dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS vn_date,
+                    COUNT(*)                                              AS total,
+                    SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END) AS wins
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                WHERE pr.actual_numbers IS NOT NULL
+                  AND dh.draw_time >= NOW() - (%s || ' days')::INTERVAL
+                GROUP BY 1
+                ORDER BY 1 DESC
+            """, (days,))
+        else:
+            cur.execute("""
+                SELECT
+                    DATE(datetime(dh.draw_time, '+7 hours')) AS vn_date,
+                    COUNT(*)                                AS total,
+                    SUM(COALESCE(pr.is_win_size, pr.is_win, 0)) AS wins
+                FROM prediction_results pr
+                JOIN draw_history dh ON dh.draw_number = pr.draw_number
+                WHERE pr.actual_numbers IS NOT NULL
+                  AND dh.draw_time >= DATE(datetime('now', ?))
+                GROUP BY 1
+                ORDER BY 1 DESC
+            """, (f'-{days} days',))
+
+        rows = cur.fetchall()
+        conn.close()
+
+        import datetime as _dt
+        today_vn = _dt.datetime.utcnow() + _dt.timedelta(hours=7)
+        today_str = today_vn.strftime('%Y-%m-%d')
+
+        result = []
+        for vn_date, total, wins in rows:
+            date_str = str(vn_date)[:10]
+            d = _dt.date.fromisoformat(date_str)
+            result.append({
+                'date':     date_str,
+                'total':    int(total),
+                'wins':     int(wins),
+                'win_rate': round(int(wins) / int(total), 4) if total >= 5 else None,
+                'dow':      d.weekday(),   # 0=Mon..6=Sun
+                'is_today': date_str == today_str,
+            })
+
+        return jsonify({'days': result, 'baseline': 0.375, 'today': today_str})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/hoa-by-hour')
 @limiter.limit("20 per minute")
 def hoa_by_hour():
@@ -5703,6 +5764,117 @@ def _tg_cmd_recap(conn, reply, n: int = 100):
     reply("\n".join(l for l in lines if l is not None))
 
 
+# ── Telegram /wincal ──────────────────────────────────────────
+def _tg_cmd_wincal(conn, reply, n_days: int = 28):
+    """P128: Win-rate calendar — last N days as text grid (Mon–Sun columns)."""
+    import datetime as _dt
+    n_days = max(7, min(n_days, 84))
+
+    cur = conn.cursor()
+    if USE_POSTGRES:
+        cur.execute("""
+            SELECT
+                (dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS vn_date,
+                COUNT(*) AS total,
+                SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END) AS wins
+            FROM prediction_results pr
+            JOIN draw_history dh ON dh.draw_number = pr.draw_number
+            WHERE pr.actual_numbers IS NOT NULL
+              AND dh.draw_time >= NOW() - (%s || ' days')::INTERVAL
+            GROUP BY 1
+            ORDER BY 1
+        """, (n_days + 7,))
+    else:
+        cur.execute("""
+            SELECT DATE(datetime(dh.draw_time, '+7 hours')) AS vn_date,
+                   COUNT(*) AS total,
+                   SUM(COALESCE(pr.is_win_size, pr.is_win, 0)) AS wins
+            FROM prediction_results pr
+            JOIN draw_history dh ON dh.draw_number = pr.draw_number
+            WHERE pr.actual_numbers IS NOT NULL
+              AND dh.draw_time >= DATE(datetime('now', ?))
+            GROUP BY 1 ORDER BY 1
+        """, (f'-{n_days + 7} days',))
+
+    rows = cur.fetchall()
+    day_map = {}
+    for vn_date, total, wins in rows:
+        ds = str(vn_date)[:10]
+        day_map[ds] = {'total': int(total), 'wins': int(wins)}
+
+    today_vn = _dt.datetime.utcnow() + _dt.timedelta(hours=7)
+    today = today_vn.date()
+
+    # Build grid: fill Mon–Sun weeks
+    # Find the Monday of the week containing (today - n_days + 1)
+    start_day = today - _dt.timedelta(days=n_days - 1)
+    # Align back to Monday
+    start_mon = start_day - _dt.timedelta(days=start_day.weekday())
+
+    BASELINE = 0.375
+    above = below = no_data = 0
+    week_rows = []
+    d = start_mon
+    while d <= today:
+        week = []
+        for _ in range(7):  # Mon..Sun
+            ds = d.strftime('%Y-%m-%d')
+            info = day_map.get(ds)
+            if d > today or d < start_day:
+                week.append(('  ', None))
+            elif info and info['total'] >= 5:
+                wr = info['wins'] / info['total']
+                if wr >= BASELINE + 0.04:
+                    cell = '🟢'
+                    above += 1
+                elif wr >= BASELINE - 0.04:
+                    cell = '🟡'
+                    above += 1
+                else:
+                    cell = '🔴'
+                    below += 1
+                week.append((cell, wr))
+            else:
+                week.append(('⬜', None))
+                no_data += 1
+            d += _dt.timedelta(days=1)
+        week_rows.append(week)
+
+    hdr = "T2  T3  T4  T5  T6  T7  CN"
+    grid_lines = [hdr]
+    for wk in week_rows:
+        parts = []
+        for cell, wr in wk:
+            if wr is not None:
+                parts.append(f"{cell}")
+            else:
+                parts.append(f"{cell}")
+        grid_lines.append("  ".join(parts))
+
+    total_known = above + below
+    avg_line = ""
+    if total_known:
+        avg_wr_list = [day_map[d.strftime('%Y-%m-%d')]['wins'] / day_map[d.strftime('%Y-%m-%d')]['total']
+                       for d in (today - _dt.timedelta(days=i) for i in range(n_days))
+                       if d.strftime('%Y-%m-%d') in day_map and day_map[d.strftime('%Y-%m-%d')]['total'] >= 5]
+        if avg_wr_list:
+            overall_avg = sum(avg_wr_list) / len(avg_wr_list)
+            avg_line = f"Avg WR ({len(avg_wr_list)} ngày): <b>{overall_avg*100:.1f}%</b>"
+
+    lines = [
+        f"📅 <b>WIN-RATE CALENDAR ({n_days} ngày)</b>",
+        f"🟢≥{(BASELINE+0.04)*100:.0f}%  🟡≈{BASELINE*100:.0f}%  🔴<{(BASELINE-0.04)*100:.0f}%  ⬜n<5",
+        "━━━━━━━━━━━━━━━━",
+        *grid_lines,
+        "━━━━━━━━━━━━━━━━",
+        f"✅ Trên baseline: <b>{above}</b>  ❌ Dưới: <b>{below}</b>  ⬜ Ít data: <b>{no_data}</b>",
+    ]
+    if avg_line:
+        lines.append(avg_line)
+
+    reply("\n".join(lines))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66+P95: Ranked voter WR table + per-SIZE WR breakdown for last N draws."""
@@ -6001,12 +6173,13 @@ def telegram_webhook():
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
+                "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/wincal"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -6064,6 +6237,10 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n_al = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 5
                     _tg_cmd_alerts(conn2, reply, n_al)
+                elif cmd == "/wincal":
+                    parts = text_msg.split()
+                    n_wc = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 28
+                    _tg_cmd_wincal(conn2, reply, n_wc)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")

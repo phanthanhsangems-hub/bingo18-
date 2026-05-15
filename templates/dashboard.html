@@ -2227,6 +2227,22 @@
       <div id="wbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
+    <!-- P128: WIN-RATE CALENDAR -->
+    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="wincal-section">
+      <div class="panel-head" style="margin-bottom:10px">
+        <div class="panel-head-left">
+          <div class="panel-title-v2"><span class="pt-icon">📅</span> WIN-RATE CALENDAR</div>
+          <div class="panel-sub-v2" id="wc-sub">WR hàng ngày — màu theo hiệu suất vs baseline 37.5%</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <button class="sd-tab wc-month active" onclick="wcNav(-1)" style="padding:3px 10px">‹</button>
+          <span id="wc-month-label" style="font-size:var(--fs-xs);color:var(--text);min-width:80px;text-align:center"></span>
+          <button class="sd-tab wc-month" onclick="wcNav(1)" style="padding:3px 10px">›</button>
+        </div>
+      </div>
+      <div id="wc-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
+    </section>
+
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -4190,6 +4206,129 @@
     body.innerHTML = html;
   }
 
+  // ── P128: Win-Rate Calendar ───────────────────────────────
+  let _wcData = null;      // all days from API
+  let _wcOffset = 0;       // months offset from current (0 = current month)
+
+  async function loadWinCal() {
+    const data = await fetchJSON('/api/daily-wincal?days=365');
+    if (!data || data.error) {
+      document.getElementById('wc-body').innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`;
+      return;
+    }
+    _wcData = data;
+    _wcOffset = 0;
+    _wcRender();
+  }
+
+  function wcNav(delta) {
+    _wcOffset += delta;
+    _wcRender();
+  }
+
+  function _wcRender() {
+    if (!_wcData) return;
+    const body    = document.getElementById('wc-body');
+    const sub     = document.getElementById('wc-sub');
+    const mlabel  = document.getElementById('wc-month-label');
+    const BASELINE = _wcData.baseline || 0.375;
+    const today   = _wcData.today;   // 'YYYY-MM-DD'
+
+    // Determine month to show
+    const todayDate = new Date(today + 'T00:00:00');
+    const viewDate  = new Date(todayDate.getFullYear(), todayDate.getMonth() + _wcOffset, 1);
+    const viewYear  = viewDate.getFullYear();
+    const viewMonth = viewDate.getMonth(); // 0-based
+    const VN_MONTHS = ['1','2','3','4','5','6','7','8','9','10','11','12'];
+    mlabel.textContent = `Tháng ${VN_MONTHS[viewMonth]}/${viewYear}`;
+
+    // Disable "next" button if we're at current month
+    document.querySelectorAll('.wc-month').forEach((b, i) => {
+      if (i === 1) b.disabled = _wcOffset >= 0;
+    });
+
+    // Build a map from date string to stats
+    const dayMap = {};
+    (_wcData.days || []).forEach(d => { dayMap[d.date] = d; });
+
+    // Calendar grid for viewYear/viewMonth
+    const firstDay = new Date(viewYear, viewMonth, 1);
+    const lastDay  = new Date(viewYear, viewMonth + 1, 0);
+    // Start grid from the Monday of the week containing firstDay
+    const startDow = (firstDay.getDay() + 6) % 7; // 0=Mon..6=Sun
+    const startDate = new Date(firstDay);
+    startDate.setDate(startDate.getDate() - startDow);
+
+    const cellColor = wr => {
+      if (wr == null) return 'rgba(255,255,255,0.04)';
+      if (wr >= BASELINE + 0.04) return 'rgba(52,211,153,0.25)';
+      if (wr >= BASELINE - 0.04) return 'rgba(251,191,36,0.2)';
+      return 'rgba(248,113,113,0.2)';
+    };
+    const textCol = wr => {
+      if (wr == null) return 'var(--text-dim)';
+      if (wr >= BASELINE + 0.04) return 'var(--green)';
+      if (wr >= BASELINE - 0.04) return 'var(--gold)';
+      return 'var(--red)';
+    };
+
+    const DOW_LABELS = ['T2','T3','T4','T5','T6','T7','CN'];
+    let html = `<div style="overflow-x:auto"><table style="border-collapse:separate;border-spacing:3px;width:100%;max-width:500px">
+      <thead><tr>${DOW_LABELS.map(l => `<th style="font-size:9px;color:var(--text-dim);padding:2px 4px;text-align:center;font-weight:600">${l}</th>`).join('')}</tr></thead>
+      <tbody>`;
+
+    let d = new Date(startDate);
+    let aboveCount = 0, belowCount = 0, totalCount = 0;
+    while (d <= lastDay || (d.getDay() !== 1 && d <= lastDay)) {
+      if (d > lastDay && (d.getDay() + 6) % 7 === 0) break;
+      html += '<tr>';
+      for (let col = 0; col < 7; col++) {
+        const ds = d.toISOString().slice(0, 10);
+        const inMonth = (d.getMonth() === viewMonth && d.getFullYear() === viewYear);
+        const isToday = ds === today;
+        const info = dayMap[ds];
+        const wr = info?.win_rate ?? null;
+        const hasBorder = isToday ? 'border:2px solid var(--cyan);' : '1px solid rgba(255,255,255,0.05)';
+        const bg = inMonth ? cellColor(wr) : 'rgba(255,255,255,0.01)';
+        const numCol = inMonth ? 'var(--text)' : 'rgba(255,255,255,0.15)';
+
+        if (inMonth && info) {
+          totalCount++;
+          if (wr != null) { wr >= BASELINE - 0.04 ? aboveCount++ : belowCount++; }
+        }
+
+        html += `<td style="background:${bg};border-radius:6px;padding:4px 2px;text-align:center;width:14%;${hasBorder}vertical-align:top;min-height:44px">
+          <div style="font-size:9px;color:${numCol};font-weight:600">${d.getDate()}</div>`;
+        if (inMonth && info && wr != null) {
+          html += `<div style="font-size:9px;color:${textCol(wr)};font-weight:700;margin-top:1px">${(wr*100).toFixed(0)}%</div>
+                   <div style="font-size:8px;color:var(--text-dim)">${info.total}k</div>`;
+        } else if (inMonth && info) {
+          html += `<div style="font-size:8px;color:var(--text-faint);margin-top:2px">${info.total}</div>`;
+        }
+        html += '</td>';
+        d.setDate(d.getDate() + 1);
+      }
+      html += '</tr>';
+      if (d > lastDay) break;
+    }
+    html += `</tbody></table></div>`;
+
+    // Legend + month stats
+    html += `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:var(--fs-xs);color:var(--text-dim)">
+      <span><span style="display:inline-block;width:10px;height:10px;background:rgba(52,211,153,0.5);border-radius:2px;vertical-align:middle;margin-right:4px"></span>≥${((BASELINE+0.04)*100).toFixed(0)}%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:rgba(251,191,36,0.5);border-radius:2px;vertical-align:middle;margin-right:4px"></span>≈${(BASELINE*100).toFixed(0)}%</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:rgba(248,113,113,0.5);border-radius:2px;vertical-align:middle;margin-right:4px"></span>&lt;${((BASELINE-0.04)*100).toFixed(0)}%</span>
+    </div>`;
+    if (totalCount > 0) {
+      html += `<div style="margin-top:6px;font-size:var(--fs-xs);color:var(--text-dim)">
+        Tháng này: <b style="color:var(--green)">${aboveCount}</b> ngày tốt · <b style="color:var(--red)">${belowCount}</b> ngày yếu · <b style="color:var(--text-dim)">${totalCount - aboveCount - belowCount}</b> ít data
+      </div>`;
+    }
+
+    sub.textContent = `WR hàng ngày · dữ liệu 365 ngày · baseline ${(BASELINE*100).toFixed(1)}%`;
+    body.innerHTML = html;
+  }
+
   // ── P119: Multi-Draw Preview ──────────────────────────────
   async function loadMultiPreview() {
     const data = await fetchJSON('/api/multi-preview');
@@ -4899,6 +5038,7 @@
       loadPredHeatmap(),
       loadSizeAccTrend(),
       loadWrByDow(),
+      loadWinCal(),
       loadMultiPreview(),
       loadHoaByHour(),
       loadWrByHour(),
