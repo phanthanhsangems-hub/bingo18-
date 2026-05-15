@@ -242,8 +242,11 @@ _VOTER_WEIGHT_REFRESH_EVERY = 15  # draws between refreshes (low while building 
 _voter_decay_cache: dict = {}    # {voter_name: {'streak': int, 'decay': float}}
 
 # ── P75: Voter decay auto-reset ──────────────────────────────
+# P145: WR threshold lowered 0.35→0.20 — all Bingo18 voters naturally sit at
+# 31-36% (random lottery ceiling ~37%), so 0.35 was resetting everyone on a
+# long-streak, defeating the penalty system. Only truly broken voters (<20%) reset.
 _DECAY_RESET_STREAK_MIN = 7    # streak >= 7 → decay at floor 0.55×
-_DECAY_RESET_WR_MAX     = 0.35 # WR must also be below this to qualify
+_DECAY_RESET_WR_MAX     = 0.20 # WR must also be below this to qualify (was 0.35)
 _DECAY_RESET_MIN_DRAWS  = 30   # need at least 30 draws in window before resetting
 _reset_alerted_voters: set = set()  # P77: track voters already alerted this reset session
 
