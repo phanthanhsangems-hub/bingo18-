@@ -5976,6 +5976,222 @@ def _tg_cmd_wincal(conn, reply, n_days: int = 28):
     reply("\n".join(lines))
 
 
+# ── Telegram /next ────────────────────────────────────────────
+def _tg_cmd_next(conn, reply):
+    """P132: Multi-draw preview — N+1 (current prediction) + N+2/N+3 Markov projections."""
+    import json as _json
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT predicted_numbers, confidence, model_name, draw_number, vote_breakdown "
+        "FROM predictions ORDER BY draw_number DESC LIMIT 1"
+    )
+    row = cur.fetchone()
+    if not row:
+        reply("⚠️ Chưa có dự đoán.")
+        return
+    pred_raw, conf, model_name, draw_n1, vb_raw = row
+    try:
+        pred_nums = _json.loads(pred_raw) if isinstance(pred_raw, str) else pred_raw
+    except Exception:
+        pred_nums = []
+    pred_sum  = sum(pred_nums) if pred_nums else 0
+    pred_size = 'NHO' if pred_sum <= 9 else ('HOA' if pred_sum <= 11 else 'LON')
+
+    n1_probs = {'NHO': 0.333, 'HOA': 0.333, 'LON': 0.334}
+    try:
+        vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+        sw = vb.get('size_weights', {})
+        total_w = sum(sw.values()) if sw else 0
+        if total_w > 0:
+            n1_probs = {sz: sw.get(sz, 0) / total_w for sz in ('NHO', 'HOA', 'LON')}
+    except Exception:
+        n1_probs = {sz: (0.7 if sz == pred_size else 0.15) for sz in ('NHO', 'HOA', 'LON')}
+
+    from collections import defaultdict
+    raw = defaultdict(lambda: {'NHO': 0, 'HOA': 0, 'LON': 0})
+    if USE_POSTGRES:
+        cur.execute("""
+            WITH sized AS (
+                SELECT draw_number,
+                       CASE WHEN sum_value <= 9 THEN 'NHO'
+                            WHEN sum_value <= 11 THEN 'HOA'
+                            ELSE 'LON' END AS sz
+                FROM draw_history ORDER BY draw_number DESC LIMIT 2000
+            )
+            SELECT a.sz, b.sz, COUNT(*)::int
+            FROM sized a JOIN sized b ON b.draw_number = a.draw_number + 1
+            GROUP BY a.sz, b.sz
+        """)
+    else:
+        cur.execute("""
+            WITH sized AS (
+                SELECT draw_number,
+                       CASE WHEN sum_value <= 9 THEN 'NHO'
+                            WHEN sum_value <= 11 THEN 'HOA'
+                            ELSE 'LON' END AS sz
+                FROM draw_history ORDER BY draw_number DESC LIMIT 2000
+            )
+            SELECT a.sz, b.sz, COUNT(*)
+            FROM sized a JOIN sized b ON b.draw_number = a.draw_number + 1
+            GROUP BY a.sz, b.sz
+        """)
+    for prev_sz, next_sz, cnt in cur.fetchall():
+        if prev_sz in raw and next_sz in ('NHO', 'HOA', 'LON'):
+            raw[prev_sz][next_sz] += cnt
+    trans = {}
+    for sz in ('NHO', 'HOA', 'LON'):
+        total = sum(raw[sz].values())
+        trans[sz] = {k: v / total if total else 1/3 for k, v in raw[sz].items()}
+
+    def apply_trans(probs):
+        out = {'NHO': 0.0, 'HOA': 0.0, 'LON': 0.0}
+        for fs, pf in probs.items():
+            for ts, pt in trans.get(fs, {}).items():
+                out[ts] += pf * pt
+        t = sum(out.values())
+        return {k: v / t if t else 1/3 for k, v in out.items()}
+
+    n2_probs = apply_trans(n1_probs)
+    n3_probs = apply_trans(n2_probs)
+
+    def top(p): return max(p, key=p.get)
+    def bar(p):
+        return (f"NHO {p['NHO']*100:.0f}% │ HOA {p['HOA']*100:.0f}% │ LON {p['LON']*100:.0f}%")
+
+    conf_pct = f"{float(conf)*100:.0f}%" if conf else "—"
+    lines = [
+        "🔮 <b>MULTI-DRAW PREVIEW</b>",
+        "━━━━━━━━━━━━━━━━━━",
+        f"<b>N+1 #{draw_n1}</b>  [{', '.join(str(x) for x in pred_nums)}]  <b>{pred_size}</b>",
+        f"  conf {conf_pct}  model: {model_name or '—'}",
+        f"  {bar(n1_probs)}",
+        "",
+        f"<b>N+2 #{draw_n1+1}</b>  <b>{top(n2_probs)}</b>  <i>(Markov¹)</i>",
+        f"  {bar(n2_probs)}",
+        "",
+        f"<b>N+3 #{draw_n1+2}</b>  <b>{top(n3_probs)}</b>  <i>(Markov²)</i>",
+        f"  {bar(n3_probs)}",
+        "━━━━━━━━━━━━━━━━━━",
+        "⚠️ N+2/N+3 chỉ là xác suất Markov, độ tin cậy thấp.",
+    ]
+    reply("\n".join(lines))
+
+
+# ── Telegram /votertrend ───────────────────────────────────────
+def _tg_cmd_votertrend(conn, reply, n: int = 500, batch: int = 25):
+    """P132: Per-voter WR trend — last 5 batches table with trend arrows."""
+    import json as _json
+    n     = max(50, min(n, 2000))
+    batch = max(10, min(batch, 100))
+    cur   = conn.cursor()
+    if USE_POSTGRES:
+        cur.execute("""
+            SELECT p.draw_number, p.vote_breakdown, pr.actual_numbers
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (n,))
+    else:
+        cur.execute("""
+            SELECT p.draw_number, p.vote_breakdown, pr.actual_numbers
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT ?
+        """, (n,))
+    rows = list(reversed(cur.fetchall()))
+    if not rows:
+        reply("⚠️ Chưa có đủ dữ liệu.")
+        return
+
+    def _sz(raw):
+        try:
+            ns = raw if not isinstance(raw, str) else __import__('ast').literal_eval(raw)
+            s = sum(int(x) for x in ns)
+            return 'NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')
+        except Exception:
+            return None
+
+    batches = []
+    for i in range(0, len(rows), batch):
+        chunk = rows[i:i + batch]
+        if len(chunk) < max(3, batch // 3):
+            continue
+        vstats: dict = {}
+        for dn, vb_raw, act_raw in chunk:
+            act_sz = _sz(act_raw)
+            if not act_sz:
+                continue
+            try:
+                vb = _json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                for vname, vsize in (vb.get('all_votes') or {}).items():
+                    if vname not in vstats:
+                        vstats[vname] = [0, 0]
+                    vstats[vname][1] += 1
+                    if vsize == act_sz:
+                        vstats[vname][0] += 1
+            except Exception:
+                pass
+        if vstats:
+            batches.append({v: w/t if t >= 3 else None for v, (w, t) in vstats.items()})
+
+    if not batches:
+        reply("⚠️ Không đủ batch.")
+        return
+
+    # Collect voters present in all batches (or ≥ half)
+    voter_counts: dict = {}
+    for b in batches:
+        for v, wr in b.items():
+            if wr is not None:
+                voter_counts[v] = voter_counts.get(v, 0) + 1
+    min_b = max(1, len(batches) // 2)
+    voters = sorted([v for v, c in voter_counts.items() if c >= min_b],
+                    key=lambda v: -voter_counts[v])
+
+    # Show last 5 batches
+    show = batches[-5:]
+    total_batches = len(batches)
+
+    lines = [
+        f"📈 <b>VOTER WR TREND</b>  (n={n}, batch={batch})",
+        f"Tổng {total_batches} batch | hiển thị 5 batch gần nhất",
+        "━━━━━━━━━━━━━━━━━━━━━",
+    ]
+    hdr_cols = "  ".join(f"B{total_batches - len(show) + i + 1:>2}" for i in range(len(show)))
+    lines.append(f"{'Voter':<20}  {hdr_cols}  Xu hướng")
+    lines.append("─" * 44)
+
+    BASELINE = 0.375
+    for v in voters[:12]:
+        cells = []
+        wrs = []
+        for b in show:
+            wr = b.get(v)
+            if wr is None:
+                cells.append("  — ")
+            else:
+                wrs.append(wr)
+                diff = wr - BASELINE
+                marker = "▲" if diff >= 0.04 else ("▼" if diff <= -0.04 else "─")
+                cells.append(f"{wr*100:>3.0f}%{marker}")
+        # Trend: compare last 2 wrs
+        if len(wrs) >= 2:
+            delta = wrs[-1] - wrs[-2]
+            trend = "↑↑" if delta >= 0.06 else ("↑" if delta >= 0.02 else ("↓↓" if delta <= -0.06 else ("↓" if delta <= -0.02 else "→")))
+        else:
+            trend = "—"
+        short = v[:18]
+        lines.append(f"{short:<20}  {'  '.join(cells)}  {trend}")
+
+    lines += [
+        "━━━━━━━━━━━━━━━━━━━━━",
+        f"Baseline: 37.5%  ▲≥41.5%  ▼≤33.5%",
+    ]
+    reply("\n".join(lines))
+
+
 # ── Telegram /compare ─────────────────────────────────────────
 def _tg_cmd_compare(conn, reply, n: int = 100):
     """P66+P95: Ranked voter WR table + per-SIZE WR breakdown for last N draws."""
@@ -6273,12 +6489,14 @@ def telegram_webhook():
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
-                "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)",
+                "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)\n"
+                "/next       — Preview N+1 (hiện tại) + N+2/N+3 theo Markov\n"
+                "/votertrend [n] [batch] — WR từng voter qua 5 batch gần nhất (mặc định n=500 batch=25)",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/wincal"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/wincal", "/next", "/votertrend"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -6340,6 +6558,13 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n_wc = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 28
                     _tg_cmd_wincal(conn2, reply, n_wc)
+                elif cmd == "/next":
+                    _tg_cmd_next(conn2, reply)
+                elif cmd == "/votertrend":
+                    parts = text_msg.split()
+                    n_vt    = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
+                    batch_vt = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 25
+                    _tg_cmd_votertrend(conn2, reply, n_vt, batch_vt)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
