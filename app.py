@@ -24,6 +24,13 @@ db  = DatabaseManager()
 _PROCESSED_UPDATES: set = set()
 _PROCESSED_MAX = 1000
 
+# ── Telegram per-user command throttle ────────────────────────
+import _thread as _threading_mod
+_TG_CMD_COOLDOWN: dict = {}   # chat_id → last_command_ts (monotonic)
+_TG_CMD_COOLDOWN_SEC = 3      # min seconds between commands per user
+_TG_SLOW_CMDS = {"/compare", "/voters", "/calibration", "/votertrend", "/top", "/wincal"}
+_TG_SLOW_COOLDOWN_SEC = 8     # heavier commands get longer cooldown
+
 # ── P0 Alert throttle ─────────────────────────────────────────
 _last_alert_ts: float      = 0.0
 _ALERT_COOLDOWN_SEC        = 600   # 10 minutes between Telegram alerts
@@ -6622,6 +6629,22 @@ def telegram_webhook():
         # ── Auth: chỉ phản hồi chat được cấu hình ────────────
         if chat_id and str(config.TELEGRAM_CHAT_ID) and chat_id != str(config.TELEGRAM_CHAT_ID):
             return jsonify({"ok": True})
+
+        # ── Per-user command throttle ─────────────────────────
+        if cmd_raw := (text_msg.split()[0].lower().split("@")[0] if text_msg.strip() else ""):
+            if cmd_raw.startswith("/") and cmd_raw not in ("/start", "/help"):
+                import time as _ttime
+                _now_t = _ttime.monotonic()
+                _cool  = _TG_SLOW_COOLDOWN_SEC if cmd_raw in _TG_SLOW_CMDS else _TG_CMD_COOLDOWN_SEC
+                _last  = _TG_CMD_COOLDOWN.get(chat_id, 0.0)
+                if _now_t - _last < _cool:
+                    _wait = int(_cool - (_now_t - _last)) + 1
+                    reply(f"⏱ Vui lòng chờ {_wait}s trước khi dùng lệnh tiếp theo.")
+                    return jsonify({"ok": True})
+                _TG_CMD_COOLDOWN[chat_id] = _now_t
+                if len(_TG_CMD_COOLDOWN) > 500:   # cap memory
+                    oldest = min(_TG_CMD_COOLDOWN, key=_TG_CMD_COOLDOWN.get)
+                    del _TG_CMD_COOLDOWN[oldest]
 
         # ── Xử lý lệnh text ──────────────────────────────────
         cmd = text_msg.split()[0].lower().split("@")[0] if text_msg.strip() else ""

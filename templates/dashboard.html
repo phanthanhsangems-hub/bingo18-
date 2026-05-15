@@ -2580,6 +2580,33 @@
       vbTally.innerHTML = `→ <span class="${win.toLowerCase()}">${sizeLabel[win] || win}</span>${shareStr} ` +
         `(<span class="nho">${tally.NHO} NHỎ</span> · <span class="hoa">${tally.HOA} HÒA</span> · <span class="lon">${tally.LON} LỚN</span>)`;
 
+      // SIZE vote distribution bar
+      const totalVotes = (tally.NHO||0) + (tally.HOA||0) + (tally.LON||0);
+      if (totalVotes > 0) {
+        const sw = vb.size_weights || {};
+        const swTotal = (sw.NHO||0) + (sw.HOA||0) + (sw.LON||0);
+        const pNHO = swTotal > 0 ? sw.NHO/swTotal : tally.NHO/totalVotes;
+        const pHOA = swTotal > 0 ? sw.HOA/swTotal : tally.HOA/totalVotes;
+        const pLON = swTotal > 0 ? sw.LON/swTotal : tally.LON/totalVotes;
+        const fmt  = v => (v*100).toFixed(0) + '%';
+        vbTally.innerHTML += `<div style="margin-top:6px;display:flex;height:14px;border-radius:4px;overflow:hidden;gap:1px">
+          <div title="NHỎ ${fmt(pNHO)}" style="width:${pNHO*100}%;background:var(--cyan);opacity:0.75;
+               display:flex;align-items:center;justify-content:center;font-size:9px;color:#000;font-weight:700;min-width:${pNHO>0.08?'auto':'0'}">
+            ${pNHO>0.08?fmt(pNHO):''}</div>
+          <div title="HÒA ${fmt(pHOA)}" style="width:${pHOA*100}%;background:var(--gold);opacity:0.75;
+               display:flex;align-items:center;justify-content:center;font-size:9px;color:#000;font-weight:700;min-width:${pHOA>0.08?'auto':'0'}">
+            ${pHOA>0.08?fmt(pHOA):''}</div>
+          <div title="LỚN ${fmt(pLON)}" style="width:${pLON*100}%;background:var(--magenta);opacity:0.75;
+               display:flex;align-items:center;justify-content:center;font-size:9px;color:#000;font-weight:700;min-width:${pLON>0.08?'auto':'0'}">
+            ${pLON>0.08?fmt(pLON):''}</div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:3px;font-size:9px;color:var(--text-dim)">
+          <span style="color:var(--cyan)">NHỎ ${fmt(pNHO)}</span>
+          <span style="color:var(--gold)">HÒA ${fmt(pHOA)}</span>
+          <span style="color:var(--magenta)">LỚN ${fmt(pLON)}</span>
+        </div>`;
+      }
+
       // Show adaptive threshold values
       if (vbAdaptEl && vb.adaptive && Object.keys(vb.adaptive).length) {
         const at = vb.adaptive;
