@@ -51,6 +51,53 @@ _LON_EXCESS_ALERT_COOLDOWN_SEC   = 1800   # max 1 alert/30 phút
 _LON_EXCESS_CONSEC_THRESHOLD     = 3      # alert khi consecutive_excess >= 3
 
 
+_CHECKPOINT_TS = '2026-05-15 16:15:00'
+_CHECKPOINT_N  = 200
+_CHECKPOINT_ALERT_KEY = 'checkpoint_200_reached'
+
+
+def _check_checkpoint_alert():
+    """P152: Gửi Telegram alert khi đạt 200 fresh predictions. Dùng alert_log để dedup qua restarts."""
+    if not USE_POSTGRES:
+        return
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (_CHECKPOINT_TS,))
+        n_fresh = int(cur.fetchone()[0])
+        if n_fresh < _CHECKPOINT_N:
+            conn.close()
+            return
+        cur.execute("SELECT 1 FROM alert_log WHERE alert_key = %s LIMIT 1", (_CHECKPOINT_ALERT_KEY,))
+        already_sent = cur.fetchone() is not None
+        if already_sent:
+            conn.close()
+            return
+        cur.execute(
+            "INSERT INTO alert_log (alert_key, message) VALUES (%s, %s)",
+            (_CHECKPOINT_ALERT_KEY, f"Checkpoint reached: {n_fresh}/{_CHECKPOINT_N} fresh predictions")
+        )
+        conn.commit()
+        conn.close()
+        from telegram_bot import TelegramBot
+        from zoneinfo import ZoneInfo
+        now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
+        TelegramBot().send_message(
+            f"✅ <b>CHECKPOINT ĐẠT {_CHECKPOINT_N} DỰ ĐOÁN!</b>\n\n"
+            f"Đã có <b>{n_fresh}</b> predictions kể từ p128 deploy.\n"
+            f"Sẵn sàng validate pre-registered candidates:\n\n"
+            f"1️⃣ <b>ML-LON anti-correlation</b>\n"
+            f"   SQL: WR của ml voter khi vote LON, WHERE created_at > '2026-05-15 16:15:00'\n"
+            f"   Ngưỡng: z ≥ 2.0 → redirect ML LON → NHO\n\n"
+            f"2️⃣ <b>WR by majority_size</b> (fresh data)\n"
+            f"   So sánh WR khi pred NHO vs LON trên dữ liệu mới\n"
+            f"   Nếu LON WR ≪ NHO → xem xét block LON majority\n\n"
+            f"Time: {now_vn} VN"
+        )
+    except Exception:
+        pass
+
+
 def _check_sync_lag():
     """Gửi Telegram alert nếu sync lag > threshold trong giờ game. Gọi từ cron endpoint."""
     global _last_sync_alert_ts
@@ -239,6 +286,7 @@ def auto_predict_cron():
         result = run_prediction_cycle()
         _check_sync_lag()
         _check_lon_excess_alert(result)
+        _check_checkpoint_alert()
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
