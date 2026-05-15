@@ -2227,17 +2227,6 @@
       <div id="wbh-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
     </section>
 
-    <!-- P123: SLIP ANALYTICS -->
-    <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;" id="slip-stats-section">
-      <div class="panel-head" style="margin-bottom:10px">
-        <div class="panel-head-left">
-          <div class="panel-title-v2"><span class="pt-icon">💰</span> PHÂN TÍCH PHIẾU CƯỢC</div>
-          <div class="panel-sub-v2" id="ss-sub">Biên lợi nhuận nhà cái theo SIZE · dữ liệu từ ảnh phiếu gửi qua Telegram</div>
-        </div>
-      </div>
-      <div id="ss-body"><span style="color:var(--text-dim);font-size:var(--fs-sm)">Đang tải…</span></div>
-    </section>
-
     <!-- P69: CONFIDENCE TREND -->
     <section class="glass glass-neon" style="padding:14px 20px;margin-bottom:16px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -4136,175 +4125,6 @@
     body.innerHTML = html;
   }
 
-  // ── P123: Slip Analytics ─────────────────────────────────
-  async function loadSlipStats() {
-    const data = await fetchJSON('/api/slip-stats');
-    const body = document.getElementById('ss-body');
-    const sub  = document.getElementById('ss-sub');
-    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
-
-    const o = data.overall || {};
-    const fmtVND = v => {
-      if (v == null) return '—';
-      const abs = Math.abs(v);
-      if (abs >= 1e9)  return (v/1e9).toFixed(2)  + ' tỷ';
-      if (abs >= 1e6)  return (v/1e6).toFixed(1)   + 'tr';
-      if (abs >= 1e3)  return (v/1e3).toFixed(0)   + 'k';
-      return v.toFixed(0) + 'đ';
-    };
-    const marginCol = m => m == null ? 'var(--text-dim)' : m >= 80 ? 'var(--green)' : m >= 60 ? 'var(--gold)' : 'var(--red)';
-    const SIZE_COLOR = { NHO: '#60a5fa', HOA: '#fbbf24', LON: '#f87171' };
-    const SIZE_LABEL = { NHO: 'NHỎ', HOA: 'HÒA', LON: 'LỚN' };
-
-    sub.textContent = `${o.total ?? '—'} phiếu · ${o.with_result ?? '—'} có KQ · Biên trung bình ${o.margin_pct != null ? o.margin_pct + '%' : '—'}`;
-
-    // Overall stat row
-    let html = `<div style="display:flex;gap:20px;flex-wrap:wrap;margin-bottom:12px;font-size:var(--fs-xs)">
-      <span style="color:var(--text-soft)">Tổng thu: <b style="color:var(--text)">${fmtVND(o.sum_thu)}</b></span>
-      <span style="color:var(--text-soft)">Đã trả: <b style="color:var(--red)">${fmtVND(o.sum_pay)}</b></span>
-      <span style="color:var(--text-soft)">Lợi nhuận: <b style="color:var(--green)">${fmtVND(o.sum_profit)}</b></span>
-      <span style="color:var(--text-soft)">Biên: <b style="color:${marginCol(o.margin_pct)}">${o.margin_pct != null ? o.margin_pct + '%' : '—'}</b></span>
-    </div>`;
-
-    // SIZE breakdown bars
-    const bySize = data.by_size || [];
-    if (bySize.length) {
-      html += `<div style="margin-bottom:12px">
-        <div style="font-size:9px;color:var(--text-dim);margin-bottom:6px;letter-spacing:.5px">BIÊN LỢI NHUẬN THEO SIZE</div>`;
-      bySize.forEach(s => {
-        const col = SIZE_COLOR[s.size] || 'var(--text-soft)';
-        const lbl = SIZE_LABEL[s.size] || s.size;
-        const pct = s.margin_pct || 0;
-        const barW = Math.min(pct, 100);
-        html += `<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-          <div style="width:36px;font-size:var(--fs-xs);color:${col};font-weight:700;text-align:right">${lbl}</div>
-          <div style="flex:1;max-width:240px;height:18px;background:rgba(255,255,255,0.05);border-radius:4px;overflow:hidden;position:relative">
-            <div style="position:absolute;inset:0 0 0 0;width:${barW}%;background:${col};opacity:0.75;border-radius:4px;transition:width .4s"></div>
-          </div>
-          <div style="font-size:var(--fs-xs);min-width:44px"><b style="color:${col}">${pct}%</b></div>
-          <div style="font-size:9px;color:var(--text-dim)">${fmtVND(s.sum_profit)} lời · ${s.slips} kỳ</div>
-        </div>`;
-      });
-      html += `</div>`;
-    }
-
-    // By-hour compact strip (only hours with margin data)
-    const byHour = (data.by_hour || []).filter(h => h.margin_pct != null);
-    if (byHour.length) {
-      const maxM = Math.max(...byHour.map(h => h.margin_pct));
-      html += `<div>
-        <div style="font-size:9px;color:var(--text-dim);margin-bottom:6px;letter-spacing:.5px">BIÊN THEO GIỜ (VN)</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">`;
-      byHour.forEach(h => {
-        const col = marginCol(h.margin_pct);
-        const opacity = 0.4 + 0.6 * (h.margin_pct / maxM);
-        html += `<div style="text-align:center;min-width:38px">
-          <div style="font-size:9px;color:var(--text-dim)">${h.hour}h</div>
-          <div style="height:32px;width:32px;border-radius:6px;background:${col};opacity:${opacity.toFixed(2)};margin:2px auto"></div>
-          <div style="font-size:9px;color:${col};font-weight:700">${h.margin_pct}%</div>
-          <div style="font-size:8px;color:var(--text-faint)">${h.slips}p</div>
-        </div>`;
-      });
-      html += `</div></div>`;
-    }
-
-    body.innerHTML = html;
-  }
-
-  // ── P120: Betting Slip History ────────────────────────────
-  let _shN = 20;
-  async function loadSlipHistory(n) {
-    if (n != null) { _shN = n; document.querySelectorAll('.sd-tab.sh-n').forEach(b => b.classList.toggle('active', parseInt(b.textContent) === n)); }
-    const data = await fetchJSON(`/api/slip-history?n=${_shN}`);
-    const summEl = document.getElementById('sh-summary');
-    const body   = document.getElementById('sh-body');
-    if (!data || data.error) { body.innerHTML = `<span style="color:var(--red)">${data?.error||'Lỗi'}</span>`; return; }
-
-    const s = data.summary || {};
-    const fmtVND = v => {
-      if (v == null) return '—';
-      const abs = Math.abs(v);
-      if (abs >= 1e6)  return (v / 1e6).toFixed(1) + 'tr';
-      if (abs >= 1e3)  return (v / 1e3).toFixed(0) + 'k';
-      return v.toFixed(0) + 'đ';
-    };
-    const marginCol = m => m == null ? 'var(--text-dim)' : m >= 40 ? 'var(--green)' : m >= 20 ? 'var(--gold)' : 'var(--red)';
-    const SIZE_COLOR = { NHO: '#60a5fa', HOA: '#fbbf24', LON: '#f87171' };
-    const STATUS_ICON = { LOI: '✅', LO: '❌', HOA: '⚖️', PENDING: '⏳' };
-
-    summEl.innerHTML = [
-      `<span style="color:var(--text-soft)">Tổng phiếu: <b style="color:var(--cyan)">${s.total ?? '—'}</b></span>`,
-      `<span style="color:var(--text-soft)">Doanh thu: <b style="color:var(--text)">${fmtVND(s.sum_tong_thu)}</b></span>`,
-      `<span style="color:var(--text-soft)">Đã trả: <b style="color:var(--red)">${fmtVND(s.sum_payout)}</b></span>`,
-      `<span style="color:var(--text-soft)">Lợi nhuận: <b style="color:${s.sum_profit >= 0 ? 'var(--green)' : 'var(--red)'}">${fmtVND(s.sum_profit)}</b></span>`,
-      s.avg_margin_pct != null ? `<span style="color:var(--text-soft)">Biên trung bình: <b style="color:${marginCol(s.avg_margin_pct)}">${s.avg_margin_pct}%</b></span>` : '',
-    ].filter(Boolean).join('<span style="color:var(--border);margin:0 4px">·</span>');
-
-    const slips = data.slips || [];
-    if (!slips.length) { body.innerHTML = '<span style="color:var(--text-dim)">Chưa có phiếu nào</span>'; return; }
-
-    // Cumulative P&L sparkline
-    const chartSlips = slips.filter(r => r.loi_nhuan != null).slice().reverse();
-    if (chartSlips.length >= 2) {
-      const W = 360, H = 52, PAD = 4;
-      let cum = 0, cumVals = [];
-      chartSlips.forEach(r => { cum += r.loi_nhuan; cumVals.push(cum); });
-      const minV = Math.min(0, ...cumVals), maxV = Math.max(...cumVals);
-      const range = maxV - minV || 1;
-      const px = i => PAD + (i / (cumVals.length - 1)) * (W - PAD * 2);
-      const py = v => (H - PAD) - ((v - minV) / range) * (H - PAD * 2);
-      const pts = cumVals.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
-      const zeroY = py(0).toFixed(1);
-      const lastVal = cumVals[cumVals.length - 1];
-      const lineCol = lastVal >= 0 ? '#34d399' : '#f87171';
-      body.innerHTML = `<div style="margin-bottom:10px">
-        <div style="font-size:9px;color:var(--text-dim);margin-bottom:3px;letter-spacing:.5px">LỢI NHUẬN LŨY KẾ (${chartSlips.length} kỳ có KQ)</div>
-        <svg width="${W}" height="${H}" style="display:block;overflow:visible">
-          <line x1="${PAD}" y1="${zeroY}" x2="${W - PAD}" y2="${zeroY}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="3,3"/>
-          <polyline points="${pts}" fill="none" stroke="${lineCol}" stroke-width="1.5" stroke-linejoin="round"/>
-          <circle cx="${px(cumVals.length-1).toFixed(1)}" cy="${py(lastVal).toFixed(1)}" r="3" fill="${lineCol}"/>
-          <text x="${(px(cumVals.length-1)+5).toFixed(1)}" y="${(py(lastVal)+4).toFixed(1)}" fill="${lineCol}" font-size="9">${fmtVND(lastVal)}</text>
-        </svg>
-      </div>`;
-    } else {
-      body.innerHTML = '';
-    }
-
-    let html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-xs)">
-      <thead><tr style="color:var(--text-dim);border-bottom:1px solid var(--border)">
-        <th style="text-align:left;padding:4px 8px;font-weight:600">Kỳ</th>
-        <th style="text-align:right;padding:4px 8px;font-weight:600">Doanh thu</th>
-        <th style="text-align:right;padding:4px 8px;font-weight:600">Chi trả</th>
-        <th style="text-align:right;padding:4px 8px;font-weight:600">Lợi nhuận</th>
-        <th style="text-align:right;padding:4px 8px;font-weight:600">Biên %</th>
-        <th style="text-align:center;padding:4px 8px;font-weight:600">KQ</th>
-        <th style="text-align:center;padding:4px 8px;font-weight:600">TT</th>
-        <th style="text-align:right;padding:4px 8px;font-weight:600;color:var(--text-faint)">Thời gian</th>
-      </tr></thead><tbody>`;
-
-    slips.forEach(r => {
-      const lc      = r.loi_nhuan != null ? (r.loi_nhuan >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text-dim)';
-      const szColor = SIZE_COLOR[r.size] || 'var(--text-dim)';
-      const icon    = STATUS_ICON[r.status] || '—';
-      html += `<tr style="border-bottom:1px solid rgba(255,255,255,0.04)">
-        <td style="padding:4px 8px;color:var(--cyan);font-family:'Orbitron',monospace">#${r.draw_number}</td>
-        <td style="padding:4px 8px;text-align:right;color:var(--text)">${fmtVND(r.tong_thu)}</td>
-        <td style="padding:4px 8px;text-align:right;color:var(--red)">${fmtVND(r.nha_cai_tra)}</td>
-        <td style="padding:4px 8px;text-align:right;color:${lc};font-weight:700">${r.loi_nhuan != null ? fmtVND(r.loi_nhuan) : '—'}</td>
-        <td style="padding:4px 8px;text-align:right;color:${marginCol(r.margin_pct)}">${r.margin_pct != null ? r.margin_pct + '%' : '—'}</td>
-        <td style="padding:4px 8px;text-align:center">
-          ${r.actual_result != null
-            ? `<span style="color:${szColor};font-weight:700">Tổng ${r.actual_result}</span> <span style="font-size:9px;color:${szColor}">(${r.size})</span>`
-            : '<span style="color:var(--text-dim)">—</span>'}
-        </td>
-        <td style="padding:4px 8px;text-align:center">${icon}</td>
-        <td style="padding:4px 8px;text-align:right;color:var(--text-faint)">${r.created_at || '—'}</td>
-      </tr>`;
-    });
-    html += `</tbody></table></div>`;
-    body.innerHTML += html;
-  }
-
   // ── P73: WR By Day-of-Week ────────────────────────────────
   let _dowN = 500;
   async function loadWrByDow(n) {
@@ -5078,7 +4898,6 @@
       loadNumFreq(),
       loadPredHeatmap(),
       loadSizeAccTrend(),
-      loadSlipStats(),
       loadWrByDow(),
       loadMultiPreview(),
       loadHoaByHour(),

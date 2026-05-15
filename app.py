@@ -231,31 +231,6 @@ def auto_predict_cron():
         result = run_prediction_cycle()
         _check_sync_lag()
         _check_lon_excess_alert(result)
-        # Passively backfill any slip results that just became available
-        try:
-            import psycopg2 as _pg2b
-            _c = _pg2b.connect(config.DATABASE_URL)
-            try:
-                _cur = _c.cursor()
-                _cur.execute("""
-                    UPDATE bingo18_betting_analysis b
-                    SET actual_result = sub.tong
-                    FROM (
-                        SELECT d.draw_number,
-                               (SELECT SUM(elem::int)
-                                FROM jsonb_array_elements_text(d.numbers::jsonb) AS elem) AS tong
-                        FROM draw_history d WHERE d.numbers IS NOT NULL
-                    ) sub
-                    WHERE b.draw_number = sub.draw_number
-                      AND b.actual_result IS NULL
-                      AND b.draw_number BETWEEN 80000 AND 999999
-                      AND sub.tong BETWEEN 3 AND 18
-                """)
-                _c.commit()
-            finally:
-                _c.close()
-        except Exception:
-            pass
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -1872,256 +1847,6 @@ def wr_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/api/slip-history')
-@limiter.limit("20 per minute")
-def slip_history():
-    """P120: Betting slip history — per-draw revenue, payout, profit from bingo18_betting_analysis."""
-    try:
-        n      = min(int(request.args.get('n', 50)), 200)
-        offset = max(int(request.args.get('offset', 0)), 0)
-
-        if not USE_POSTGRES:
-            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
-
-        import psycopg2 as _pg2
-        conn = _pg2.connect(config.DATABASE_URL)
-        try:
-            cur = conn.cursor()
-
-            # Per-slip rows
-            cur.execute("""
-                SELECT
-                    id, draw_number,
-                    calculate_total_revenue(id)            AS tong_thu,
-                    CASE WHEN actual_result BETWEEN 3 AND 18
-                         THEN calculate_payout(id, actual_result) ELSE 0 END AS nha_cai_tra,
-                    CASE WHEN actual_result BETWEEN 3 AND 18
-                         THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                         ELSE NULL END                     AS loi_nhuan,
-                    actual_result,
-                    created_at
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-                ORDER BY draw_number DESC
-                LIMIT %s OFFSET %s
-            """, (n, offset))
-            rows = cur.fetchall()
-
-            SIZE_MAP = {**{i: 'NHO' for i in range(3, 10)},
-                        10: 'HOA', 11: 'HOA',
-                        **{i: 'LON' for i in range(12, 19)}}
-
-            slips = []
-            for sid, draw_num, tong_thu, nha_cai_tra, loi_nhuan, actual_result, created_at in rows:
-                tong_thu    = float(tong_thu or 0)
-                nha_cai_tra = float(nha_cai_tra or 0)
-                margin_pct  = round((float(loi_nhuan) / tong_thu * 100), 1) if loi_nhuan is not None and tong_thu > 0 else None
-                status = ('LOI' if loi_nhuan and float(loi_nhuan) > 0
-                          else 'LO' if loi_nhuan and float(loi_nhuan) < 0
-                          else 'HOA' if loi_nhuan is not None else 'PENDING')
-                slips.append({
-                    'id':          sid,
-                    'draw_number': draw_num,
-                    'tong_thu':    tong_thu,
-                    'nha_cai_tra': nha_cai_tra,
-                    'loi_nhuan':   float(loi_nhuan) if loi_nhuan is not None else None,
-                    'margin_pct':  margin_pct,
-                    'actual_result': actual_result,
-                    'size':        SIZE_MAP.get(actual_result) if actual_result else None,
-                    'status':      status,
-                    'created_at':  created_at.strftime('%Y-%m-%d %H:%M') if created_at else None,
-                })
-
-            # Summary stats (all slips with valid draw_number)
-            cur.execute("""
-                SELECT
-                    COUNT(*)                                           AS total,
-                    COUNT(*) FILTER (WHERE actual_result IS NOT NULL) AS with_result,
-                    COALESCE(SUM(calculate_total_revenue(id)), 0)     AS sum_tong_thu,
-                    COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                     THEN calculate_payout(id, actual_result) ELSE 0 END), 0) AS sum_payout,
-                    COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                     THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                                     ELSE NULL END), 0)               AS sum_profit
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-            """)
-            tot, with_result, sum_thu, sum_pay, sum_profit = cur.fetchone()
-            avg_margin = round(float(sum_profit) / float(sum_thu) * 100, 1) if sum_thu else None
-
-        finally:
-            conn.close()
-
-        return jsonify({
-            'slips': slips,
-            'summary': {
-                'total':          int(tot),
-                'with_result':    int(with_result),
-                'sum_tong_thu':   float(sum_thu),
-                'sum_payout':     float(sum_pay),
-                'sum_profit':     float(sum_profit),
-                'avg_margin_pct': avg_margin,
-            },
-            'n': n, 'offset': offset,
-        })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/api/slip-stats')
-@limiter.limit("20 per minute")
-def slip_stats():
-    """P122: Betting slip analytics — margin by SIZE, by hour, overall summary."""
-    try:
-        if not USE_POSTGRES:
-            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
-
-        import psycopg2 as _pg2
-        conn = _pg2.connect(config.DATABASE_URL)
-        try:
-            cur = conn.cursor()
-
-            # By SIZE
-            cur.execute("""
-                SELECT
-                    CASE WHEN actual_result BETWEEN 3  AND 9  THEN 'NHO'
-                         WHEN actual_result IN (10, 11)        THEN 'HOA'
-                         WHEN actual_result BETWEEN 12 AND 18  THEN 'LON'
-                    END AS size,
-                    COUNT(*)                                                     AS slips,
-                    ROUND(AVG(calculate_total_revenue(id)), 0)                  AS avg_thu,
-                    ROUND(SUM(calculate_total_revenue(id)), 0)                  AS sum_thu,
-                    ROUND(SUM(calculate_total_revenue(id)
-                          - calculate_payout(id, actual_result)), 0)            AS sum_profit,
-                    ROUND(
-                        SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
-                        / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1) AS margin_pct
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-                  AND actual_result IS NOT NULL
-                GROUP BY 1
-                ORDER BY margin_pct DESC
-            """)
-            by_size = [
-                {'size': row[0], 'slips': row[1], 'avg_thu': float(row[2] or 0),
-                 'sum_thu': float(row[3] or 0), 'sum_profit': float(row[4] or 0),
-                 'margin_pct': float(row[5] or 0)}
-                for row in cur.fetchall()
-            ]
-
-            # By VN hour (6-22)
-            cur.execute("""
-                SELECT
-                    EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS hr,
-                    COUNT(*)                                                             AS slips,
-                    ROUND(SUM(calculate_total_revenue(id)), 0)                          AS sum_thu,
-                    ROUND(
-                        SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                 THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                                 ELSE NULL END)
-                        / NULLIF(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                         THEN calculate_total_revenue(id) ELSE NULL END), 0) * 100,
-                    1)                                                                   AS margin_pct
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-                GROUP BY 1
-                ORDER BY 1
-            """)
-            by_hour = [
-                {'hour': row[0], 'slips': row[1],
-                 'sum_thu': float(row[2] or 0),
-                 'margin_pct': float(row[3]) if row[3] is not None else None}
-                for row in cur.fetchall()
-            ]
-
-            # Overall
-            cur.execute("""
-                SELECT
-                    COUNT(*)                                                             AS total,
-                    COUNT(*) FILTER (WHERE actual_result IS NOT NULL)                   AS with_result,
-                    ROUND(SUM(calculate_total_revenue(id)), 0)                          AS sum_thu,
-                    ROUND(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                   THEN calculate_payout(id, actual_result) ELSE 0 END), 0) AS sum_pay,
-                    ROUND(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                   THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                                   ELSE NULL END), 0)                                   AS sum_profit,
-                    ROUND(
-                        SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                 THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                                 ELSE NULL END)
-                        / NULLIF(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                         THEN calculate_total_revenue(id) ELSE NULL END), 0) * 100,
-                    1)                                                                   AS margin_pct
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-            """)
-            row = cur.fetchone()
-            overall = {
-                'total': int(row[0]), 'with_result': int(row[1]),
-                'sum_thu': float(row[2] or 0), 'sum_pay': float(row[3] or 0),
-                'sum_profit': float(row[4] or 0),
-                'margin_pct': float(row[5]) if row[5] is not None else None,
-            }
-        finally:
-            conn.close()
-
-        return jsonify({'by_size': by_size, 'by_hour': by_hour, 'overall': overall})
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/api/slip-backfill', methods=['POST', 'GET'])
-@limiter.limit("5 per minute")
-def slip_backfill():
-    """P124: Backfill actual_result for betting slips that have no result yet,
-    by joining with draw_history. Safe to call repeatedly (only updates NULLs)."""
-    try:
-        if not USE_POSTGRES:
-            return jsonify({'error': 'Chỉ hỗ trợ PostgreSQL'}), 400
-
-        import psycopg2 as _pg2
-        conn = _pg2.connect(config.DATABASE_URL)
-        try:
-            cur = conn.cursor()
-            cur.execute("""
-                UPDATE bingo18_betting_analysis b
-                SET actual_result = sub.tong
-                FROM (
-                    SELECT d.draw_number,
-                           (SELECT SUM(elem::int)
-                            FROM jsonb_array_elements_text(d.numbers::jsonb) AS elem) AS tong
-                    FROM draw_history d
-                    WHERE d.numbers IS NOT NULL
-                ) sub
-                WHERE b.draw_number = sub.draw_number
-                  AND b.actual_result IS NULL
-                  AND b.draw_number BETWEEN 80000 AND 999999
-                  AND sub.tong BETWEEN 3 AND 18
-            """)
-            updated = cur.rowcount
-            conn.commit()
-
-            cur.execute("""
-                SELECT COUNT(*), COUNT(actual_result),
-                       COUNT(*) - COUNT(actual_result)
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-            """)
-            total, with_result, still_null = cur.fetchone()
-        finally:
-            conn.close()
-
-        return jsonify({
-            'updated': updated,
-            'total': int(total),
-            'with_result': int(with_result),
-            'still_null': int(still_null),
-            'message': f'Backfill xong: cập nhật {updated} phiếu, còn {still_null} chưa có KQ',
-        })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-
 @app.route('/api/autotune-history')
 @limiter.limit("20 per minute")
 def autotune_history():
@@ -3599,38 +3324,6 @@ def daily_summary():
                 alert_today_count = ar[0] or 0
                 alert_recent_msg  = ar[1]
 
-        # ── P125: Slip P&L hôm nay ────────────────────────────────
-        slip_today_count = slip_today_thu = slip_today_profit = slip_today_margin = None
-        if _USE_PG:
-            try:
-                import psycopg2 as _pg2c
-                _sc = _pg2c.connect(config.DATABASE_URL)
-                try:
-                    _scur = _sc.cursor()
-                    _scur.execute("""
-                        SELECT COUNT(*),
-                               COALESCE(SUM(calculate_total_revenue(id)), 0),
-                               COALESCE(SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result)), 0),
-                               ROUND(
-                                   SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
-                                   / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1)
-                        FROM bingo18_betting_analysis
-                        WHERE draw_number BETWEEN 80000 AND 999999
-                          AND actual_result IS NOT NULL
-                          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                              = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                    """)
-                    _sr = _scur.fetchone()
-                    if _sr and _sr[0]:
-                        slip_today_count  = int(_sr[0])
-                        slip_today_thu    = float(_sr[1] or 0)
-                        slip_today_profit = float(_sr[2] or 0)
-                        slip_today_margin = float(_sr[3]) if _sr[3] is not None else None
-                finally:
-                    _sc.close()
-            except Exception:
-                pass
-
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -3715,23 +3408,6 @@ def daily_summary():
         if voter_drift_lines:
             drift_section = "📉 <b>Voter conf drift (25→25 kỳ):</b>\n" + "\n".join(voter_drift_lines) + "\n"
 
-        # Slip P&L section
-        slip_section = ""
-        if slip_today_count:
-            def _vnd(v):
-                if v is None: return '—'
-                if abs(v) >= 1e9: return f"{v/1e9:.2f} tỷ"
-                if abs(v) >= 1e6: return f"{v/1e6:.1f}tr"
-                return f"{v/1e3:.0f}k"
-            pl_icon = '💚' if slip_today_profit >= 0 else '🔴'
-            slip_section = (
-                f"━━━━━━━━━━━━━━━━━━━\n"
-                f"💰 <b>PHIẾU CƯỢC HÔM NAY</b> ({slip_today_count} kỳ)\n"
-                f"  Thu: <b>{_vnd(slip_today_thu)}</b>  "
-                f"{pl_icon} Lời: <b>{_vnd(slip_today_profit)}</b>  "
-                f"Biên: <b>{slip_today_margin}%</b>\n"
-            )
-
         # Alert digest
         alert_section = ""
         if alert_today_count > 0:
@@ -3758,7 +3434,6 @@ def daily_summary():
             f"{voter_line}"
             f"{drift_section}"
             f"{excess_line}"
-            f"{slip_section}"
             f"{alert_section}"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"20 kỳ cuối: {trail}\n"
@@ -4430,9 +4105,6 @@ def _tg_main_keyboard():
                 {"text": "📋 Recap 100", "callback_data": "/recap 100"},
                 {"text": "⚙️ AutoTune", "callback_data": "/autotune"},
                 {"text": "🚨 Alerts", "callback_data": "/alerts"},
-            ],
-            [
-                {"text": "💰 Phiếu cược", "callback_data": "/slips"},
             ],
         ]
     }
@@ -5867,206 +5539,6 @@ def _tg_cmd_top(conn, reply, n: int = 500):
     reply("\n".join(lines))
 
 
-# ── Telegram /slips ───────────────────────────────────────────
-def _tg_cmd_slips(conn, reply, n: int = 10):
-    """P121: Recent betting slip summary — revenue, payout, profit per draw."""
-    n = max(5, min(n, 30))
-    if not USE_POSTGRES:
-        reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
-        return
-
-    import psycopg2 as _pg2
-    try:
-        pg = _pg2.connect(config.DATABASE_URL)
-    except Exception as e:
-        reply(f"❌ DB lỗi: {e}")
-        return
-
-    SIZE_LABEL = {**{i: 'NHỎ' for i in range(3, 10)}, 10: 'HOÀ', 11: 'HOÀ',
-                  **{i: 'LỚN' for i in range(12, 19)}}
-
-    def _vnd(v):
-        if v is None: return '—'
-        v = float(v)
-        if abs(v) >= 1e6: return f"{v/1e6:.1f}tr"
-        if abs(v) >= 1e3: return f"{v/1e3:.0f}k"
-        return f"{v:.0f}đ"
-
-    try:
-        cur = pg.cursor()
-        cur.execute("""
-            SELECT draw_number,
-                   calculate_total_revenue(id)                AS tong_thu,
-                   CASE WHEN actual_result BETWEEN 3 AND 18
-                        THEN calculate_payout(id, actual_result) ELSE 0 END AS nha_cai_tra,
-                   CASE WHEN actual_result BETWEEN 3 AND 18
-                        THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                        ELSE NULL END                          AS loi_nhuan,
-                   actual_result
-            FROM bingo18_betting_analysis
-            WHERE draw_number BETWEEN 80000 AND 999999
-            ORDER BY draw_number DESC
-            LIMIT %s
-        """, (n,))
-        rows = cur.fetchall()
-
-        # Summary over all valid slips
-        cur.execute("""
-            SELECT COUNT(*),
-                   COUNT(*) FILTER (WHERE actual_result IS NOT NULL),
-                   COALESCE(SUM(calculate_total_revenue(id)), 0),
-                   COALESCE(SUM(CASE WHEN actual_result BETWEEN 3 AND 18
-                                     THEN calculate_total_revenue(id) - calculate_payout(id, actual_result)
-                                     ELSE NULL END), 0)
-            FROM bingo18_betting_analysis
-            WHERE draw_number BETWEEN 80000 AND 999999
-        """)
-        total, with_result, sum_thu, sum_profit = cur.fetchone()
-        avg_margin = round(float(sum_profit) / float(sum_thu) * 100, 1) if sum_thu else 0
-    finally:
-        pg.close()
-
-    if not rows:
-        reply("📋 Chưa có phiếu cược nào trong DB.")
-        return
-
-    lines = [
-        f"📋 <b>PHIẾU CƯỢC GẦN NHẤT ({n} kỳ)</b>",
-        f"Tổng: <b>{total}</b> phiếu · <b>{with_result}</b> có KQ",
-        f"Tổng thu: <b>{_vnd(sum_thu)}</b> · Lợi nhuận: <b>{_vnd(sum_profit)}</b> · Biên: <b>{avg_margin}%</b>",
-        "━━━━━━━━━━━━━━━━",
-        "<code>",
-        f" {'Kỳ':>7}  {'Thu':>8}  {'Lời/Lỗ':>9}  {'Biên':>5}  KQ",
-        " " + "─" * 48,
-    ]
-    for draw_num, tong_thu, nha_cai_tra, loi_nhuan, actual_result in rows:
-        tt  = float(tong_thu or 0)
-        pl  = float(loi_nhuan) if loi_nhuan is not None else None
-        mrg = f"{pl/tt*100:.0f}%" if pl is not None and tt > 0 else "—"
-        pl_str = _vnd(pl) if pl is not None else "—"
-        icon = "✅" if pl and pl > 0 else "❌" if pl and pl < 0 else "⏳" if pl is None else "⚖️"
-        sz = SIZE_LABEL.get(actual_result, "—") if actual_result else "—"
-        kq = f"T{actual_result}({sz})" if actual_result else "—"
-        lines.append(f" #{draw_num:>7}  {_vnd(tt):>8}  {pl_str:>9}  {mrg:>5}  {icon}{kq}")
-    lines.append("</code>")
-
-    # SIZE breakdown
-    try:
-        import psycopg2 as _pg2b
-        pg2 = _pg2b.connect(config.DATABASE_URL)
-        try:
-            cur2 = pg2.cursor()
-            cur2.execute("""
-                SELECT
-                    CASE WHEN actual_result BETWEEN 3 AND 9 THEN 'NHỎ'
-                         WHEN actual_result IN (10,11) THEN 'HOÀ'
-                         WHEN actual_result BETWEEN 12 AND 18 THEN 'LỚN'
-                    END,
-                    COUNT(*),
-                    ROUND(SUM(calculate_total_revenue(id) - calculate_payout(id, actual_result))
-                          / NULLIF(SUM(calculate_total_revenue(id)), 0) * 100, 1)
-                FROM bingo18_betting_analysis
-                WHERE draw_number BETWEEN 80000 AND 999999
-                  AND actual_result IS NOT NULL
-                GROUP BY 1 ORDER BY 3 DESC
-            """)
-            sz_rows = cur2.fetchall()
-        finally:
-            pg2.close()
-        if sz_rows:
-            lines.append("━━━━━━━━━━━━━━━━")
-            lines.append("📊 <b>Biên theo SIZE (toàn bộ):</b>")
-            for sz, cnt, mrg in sz_rows:
-                bar = "█" * int((float(mrg or 0) / 100) * 10)
-                lines.append(f"  {sz}: <b>{mrg}%</b>  {bar}  ({cnt} kỳ)")
-    except Exception:
-        pass
-
-    reply("\n".join(lines))
-
-
-# ── Telegram /slip <draw_number> ──────────────────────────────
-def _tg_cmd_slip_lookup(reply, draw_number: int):
-    """P126: Look up a specific draw's betting slip from DB and show full analysis."""
-    import psycopg2 as _pg2
-    import ast as _ast
-    from image_processor import format_result
-
-    BET_KEYS = [
-        "nho_bet", "hoa_bet", "lon_bet",
-        "tong_3", "tong_4", "tong_5", "tong_6", "tong_7", "tong_8", "tong_9",
-        "tong_10", "tong_11", "tong_12", "tong_13", "tong_14", "tong_15",
-        "tong_16", "tong_17", "tong_18",
-        "bo_ba_111", "bo_ba_222", "bo_ba_333", "bo_ba_444", "bo_ba_555", "bo_ba_666",
-        "bo_2_11", "bo_2_22", "bo_2_33", "bo_2_44", "bo_2_55", "bo_2_66",
-        "bo_ba_bat_ki",
-    ]
-    COLS = ", ".join(BET_KEYS)
-
-    try:
-        conn = _pg2.connect(config.DATABASE_URL)
-        try:
-            cur = conn.cursor()
-            cur.execute(
-                f"SELECT {COLS}, actual_result FROM bingo18_betting_analysis "
-                "WHERE draw_number = %s ORDER BY id DESC LIMIT 1",
-                (draw_number,)
-            )
-            row = cur.fetchone()
-            if not row:
-                reply(f"❌ Không tìm thấy phiếu cược cho kỳ #{draw_number}.")
-                return
-
-            data = {"draw_number": draw_number}
-            for k, v in zip(BET_KEYS, row[:-1]):
-                data[k] = float(v or 0)
-            data["actual_result"] = row[-1]
-
-            # Try to get actual numbers from draw_history for bo_ba/bo_hai payouts
-            cur.execute(
-                "SELECT numbers FROM draw_history WHERE draw_number = %s LIMIT 1",
-                (draw_number,)
-            )
-            drow = cur.fetchone()
-            if drow and drow[0]:
-                try:
-                    nums = drow[0]
-                    if isinstance(nums, str):
-                        nums = _ast.literal_eval(nums)
-                    nums = [int(n) for n in nums]
-                    if len(nums) == 3 and all(1 <= n <= 6 for n in nums):
-                        tong = sum(nums)
-                        data["actual_numbers"] = nums
-                        if data["actual_result"] is None and 3 <= tong <= 18:
-                            data["actual_result"] = tong
-                except Exception:
-                    pass
-
-            # Historical probs (last 500 draws)
-            cur.execute(
-                "SELECT numbers FROM draw_history WHERE numbers IS NOT NULL "
-                "ORDER BY draw_number DESC LIMIT 500"
-            )
-            counts = {}
-            for (nums_raw,) in cur.fetchall():
-                try:
-                    ns = nums_raw if not isinstance(nums_raw, str) else _ast.literal_eval(nums_raw)
-                    s = sum(int(n) for n in ns)
-                    if 3 <= s <= 18:
-                        counts[s] = counts.get(s, 0) + 1
-                except Exception:
-                    pass
-            w = sum(counts.values())
-            probs = {k: v / w for k, v in counts.items()} if w else {}
-
-        finally:
-            conn.close()
-
-        reply(format_result(data, probs=probs, window=500))
-
-    except Exception as e:
-        reply(f"❌ Lỗi tra cứu phiếu: {str(e)[:200]}")
-
 
 # ── Telegram /recap ───────────────────────────────────────────
 def _tg_cmd_recap(conn, reply, n: int = 100):
@@ -6529,23 +6001,12 @@ def telegram_webhook():
                 "/autotune  — Adaptive state hiện tại + xu hướng 3 lô × 25 kỳ\n"
                 "/alerts [N] — N alert gần nhất từ DB + tổng 24h/7d (mặc định 5)\n"
                 "/hourly [N] — Win rate theo từng giờ 6h-22h + tổng theo buổi (n mặc định 1000)\n"
-                "/slips [N]  — N phiếu cược gần nhất: thu, lợi nhuận, biên % (mặc định 10)\n"
-                "/slip <kỳ>  — Tra cứu phân tích đầy đủ phiếu cược theo kỳ số\n"
                 "📸 Gửi ảnh phiếu cược → phân tích lợi nhuận",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd == "/slip" and len(text_msg.split()) > 1:
-            parts = text_msg.split()
-            try:
-                dn = int(parts[1])
-                _tg_cmd_slip_lookup(reply, dn)
-            except ValueError:
-                reply("❌ Dùng: /slip <kỳ_số>  ví dụ: /slip 165593")
-            return jsonify({"ok": True})
-
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/slips"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -6603,10 +6064,6 @@ def telegram_webhook():
                     parts = text_msg.split()
                     n_al = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 5
                     _tg_cmd_alerts(conn2, reply, n_al)
-                elif cmd == "/slips":
-                    parts = text_msg.split()
-                    n_sl = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
-                    _tg_cmd_slips(conn2, reply, n_sl)
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
