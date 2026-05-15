@@ -97,7 +97,7 @@ class TelegramBot:
         size      = self._size_cat(numbers)
         tier      = self._conf_tier(confidence)
         signal_line = f"📡 {signal}\n" if signal else ""
-        hoa_warn    = "⚠️ <i>HOA ít gặp (~20%) — cược nhỏ thôi</i>\n" if size == 'HOA' else ""
+        hoa_warn    = ""  # P142: HOA permanently blocked, never predicted
         tally_line  = ""
         if vote_tally:
             parts = []

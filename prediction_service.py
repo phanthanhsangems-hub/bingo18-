@@ -727,7 +727,6 @@ def _get_active_model_from_config(db):
 
 # ── Size predictor adjustment ────────────────────────────────
 _SIZE_ADJUST_THRESHOLD = 0.38         # only swap if predictor beats this confidence
-_SIZE_ADJUST_THRESHOLD_HOA = 0.72     # HOA swap needs very high confidence (12.5% recent win rate vs 22% actual)
 _TRANSITION_ADJUST_THRESHOLD = 0.38  # only act when transition signal above NHO/LON baseline (~37%)
 _TRANSITION_REFRESH_INTERVAL = 100   # recompute from DB every N new draws (~25 min of game time)
 
@@ -866,21 +865,15 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
 
         if current_cat == pred_cat:
             return numbers
+        # P149: HOA blocked at SizePredictor level too — closes gap in P142 (majority vote block).
+        # Zero HOA flips post-P142 confirmed, but close the path defensively.
+        if pred_cat == 'HOA':
+            return numbers
         # P146: LON→NHO flip historically 30.0% WR vs 37.2% NHO baseline (n=70, 7d).
         # NHO→LON flip wins 44.9% (+7.9pp) — keep that direction, block this one.
         if current_cat == 'LON' and pred_cat == 'NHO':
             return numbers
-        # HOA requires very high confidence AND transition support
-        effective_threshold = _SIZE_ADJUST_THRESHOLD_HOA if pred_cat == 'HOA' else _SIZE_ADJUST_THRESHOLD
-        if pred_cat == 'HOA' and pred_conf >= effective_threshold and prev_sum is not None:
-            _tc = _transition_cache
-            t_probs = ((_tc['probs'].get(prev_sum) if _tc else None)
-                       or _TRANSITION_PROBS.get(prev_sum, _TRANSITION_FALLBACK))
-            if t_probs.get('HOA', 0) < 0.20:
-                logger.debug("HOA swap blocked: SizePredictor=%.2f but transition HOA=%.1f%%",
-                             pred_conf, t_probs.get('HOA', 0) * 100)
-                return numbers
-        if pred_conf < effective_threshold:
+        if pred_conf < _SIZE_ADJUST_THRESHOLD:
             # SizePredictor uncertain — fallback to transition probability from prev draw
             if prev_sum is not None:
                 _tc = _transition_cache
@@ -895,6 +888,10 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
                     return numbers
             else:
                 return numbers
+
+        # P149: HOA blocked — TransitionPredictor may have set pred_cat='HOA' after the early guard
+        if pred_cat == 'HOA':
+            return numbers
 
         # Coldest combo in predicted size that is not banned
         combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
@@ -1033,12 +1030,13 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
 
     total_weight = sum(size_weights.values()) or 1.0
 
-    # Anomaly guard: single voter >40% of weight = confidence scale bug
+    # Anomaly guard: single voter dominates with >60% of weight = confidence scale bug
+    # Threshold is 60% (not 40%) because with 3 active voters ~42% per voter is normal.
     for _v in votes:
         _vw = _v['conf'] * _eff_mults.get(_v['name'], 1.0)
-        if _vw / total_weight > 0.40:
+        if _vw / total_weight > 0.60:
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
-                           "(expected <40%% with ≥4 voters)", _v['name'], _v['conf'], _vw / total_weight * 100)
+                           "(>60%% of total weight — possible conf scale bug)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
     # P142: HOA precision 18.4% < 25.8% random baseline (n=147, 30d) → block entirely.
     # Counterfactual: runner-up SIZE wins 38.1% vs current 18.4% (+29 wins over 30d).
@@ -1562,6 +1560,14 @@ def run_prediction_cycle() -> dict:
     # Size predictor chạy cho tất cả modes khi skip_size_adjust=False
     if not skip_size_adjust:
         numbers = _apply_size_prediction(numbers, df, size_pred, banned, prev_sum)
+
+    # P148: log final SIZE after SizePredictor for post-checkpoint flip analysis
+    if _vote_info is not None:
+        _final_size = SizePredictor._cat(sum(numbers))
+        _vote_info['final_size'] = _final_size
+        _majority = _vote_info.get('majority_size')
+        if _majority and _final_size != _majority:
+            _vote_info['size_flipped'] = f"{_majority}→{_final_size}"
 
     # Calibrate confidence: replace raw model score with honest historical win rate
     calibrator = get_calibrator(db)

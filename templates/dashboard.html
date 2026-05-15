@@ -2718,8 +2718,7 @@
           `<span>${todStr}hoa_sup <b>${at.hoa_suppress != null ? (at.hoa_suppress * 100).toFixed(0) + '%' : '—'}</b></span>` +
           `<span>nho_min <b>${at.nho_share_min != null ? (at.nho_share_min * 100).toFixed(0) + '%' : '—'}</b>${tuneStr}</span>` +
           `<span>prior_nho <b>${at.prior_nho_conf != null ? (at.prior_nho_conf * 100).toFixed(1) + '%' : '—'}</b>${nhoExStr}</span>` +
-          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>` +
-          `<span>prior_hoa <b>${at.prior_hoa_conf != null ? (at.prior_hoa_conf * 100).toFixed(1) + '%' : '—'}</b></span>`;
+          `<span>prior_lon <b>${at.prior_lon_conf != null ? (at.prior_lon_conf * 100).toFixed(1) + '%' : '—'}</b>${lonExStr}</span>`;
       } else if (vbAdaptEl) {
         vbAdaptEl.innerHTML = '';
       }
@@ -3916,7 +3915,9 @@
     const nhoEx    = (data.pred_nho_excess || 0) * 100;
     const pNhoC    = data.prior_nho_conf || 0.44;
     const pLonC    = data.prior_lon_conf || 0.40;
-    const pHoaC    = data.prior_hoa_conf || 0.30;
+    const mlMult   = data.ml_mult  != null ? data.ml_mult  : 1.0;
+    const mlDecay  = data.ml_decay != null ? data.ml_decay : 1.0;
+    const mlStreak = data.ml_streak || 0;
 
     // Excess meter color
     const excessColor = excess === 0 ? 'var(--green)' : excess < 3 ? 'var(--gold)' : 'var(--red)';
@@ -3981,15 +3982,15 @@
         </div>
 
         <div>
-          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">HOA suppress <span style="color:var(--gold);font-weight:700">${(hoaSup*100).toFixed(0)}%</span></div>
-          ${mkBar((hoaSup - 0.45) / 0.40 * 100, 'var(--gold)')}
-          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">45% → 85% · weight HOA cần để thắng</div>
-        </div>
-
-        <div>
           <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">LON excess <span style="color:${lonExColor};font-weight:700">${lonEx >= 0 ? '+' : ''}${lonEx.toFixed(1)}%</span></div>
           ${mkBar(Math.min(100, Math.abs(lonEx) / 15 * 100), lonExColor)}
           <div style="font-size:9px;color:var(--text-faint);margin-top:2px">pred LON% − actual LON% · dương = over-predict</div>
+        </div>
+
+        <div>
+          <div style="font-size:var(--fs-xs);color:var(--text-dim);margin-bottom:3px">ML multiplier <span style="color:${mlMult < 0.80 ? 'var(--red)' : mlMult < 0.95 ? 'var(--gold)' : 'var(--green)'};font-weight:700">${mlMult.toFixed(3)}×${mlDecay < 1 ? ' · decay ' + mlDecay.toFixed(2) + '× (' + mlStreak + 'L)' : ''}</span></div>
+          ${mkBar((1 - mlMult) / 0.5 * 100, mlMult < 0.80 ? 'var(--red)' : 'var(--gold)')}
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">1.0 = bình thường · thấp = ML bị phạt vì WR kém</div>
         </div>
 
         <div>
@@ -3997,11 +3998,9 @@
           <div style="font-size:var(--fs-xs)">
             <span style="color:var(--cyan)">NHO ${(pNhoC*100).toFixed(0)}%</span>
             <span style="color:var(--text-dim);margin:0 4px">·</span>
-            <span style="color:var(--gold)">HOA ${(pHoaC*100).toFixed(0)}%</span>
-            <span style="color:var(--text-dim);margin:0 4px">·</span>
             <span style="color:var(--red)">LON ${(pLonC*100).toFixed(0)}%</span>
           </div>
-          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">confidence voters prior theo tần suất thực tế</div>
+          <div style="font-size:9px;color:var(--text-faint);margin-top:2px">confidence prior_nho / prior_lon theo tần suất thực tế</div>
         </div>
 
       </div>

@@ -16,7 +16,7 @@ from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-RANDOM_BASELINE = 0.0179   # exact multiset match, uniform random
+RANDOM_BASELINE = 0.0179   # fallback only (n<20); is_win is SIZE win, not multiset match
 MIN_SAMPLES     = 20       # need at least this many evaluated predictions
 
 

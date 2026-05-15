@@ -2250,7 +2250,7 @@ def voter_conf_trend():
 
         # Oldest first for chronological batches
         rows = list(reversed(rows))
-        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_lon', 'prior_hoa']
 
         batches = []
         for i in range(0, len(rows), batch_size):
@@ -2459,11 +2459,33 @@ def adaptive_state():
                 at['dist_n']        = int(row[6])
         conn.close()
 
+        # Add ml_mult from latest prediction's vote_breakdown
+        try:
+            conn2 = db.get_connection()
+            cur2  = conn2.cursor()
+            ph = '%s' if USE_POSTGRES else '?'
+            cur2.execute(
+                f"SELECT vote_breakdown FROM predictions "
+                f"WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 1"
+            )
+            vb_row = cur2.fetchone()
+            conn2.close()
+            if vb_row:
+                import json as _j
+                _vb = _j.loads(vb_row[0]) if isinstance(vb_row[0], str) else (vb_row[0] or {})
+                _ml = (_vb.get('all_votes_detail') or {}).get('ml') or {}
+                at['ml_mult']  = round(float(_ml.get('mult', 1.0)), 3)
+                at['ml_decay'] = round(float(_ml.get('decay', 1.0)), 2)
+                at['ml_streak'] = int(_ml.get('streak', 0))
+        except Exception:
+            pass
+
         # Defaults for display when cache is empty
         defaults = {
             'hoa_suppress':   0.70, 'nho_share_min': 0.45,
-            'prior_nho_conf': 0.44, 'prior_lon_conf': 0.40, 'prior_hoa_conf': 0.30,
+            'prior_nho_conf': 0.44, 'prior_lon_conf': 0.40,
             'tune_k': 0.40, 'consecutive_excess': 0, 'pred_lon_excess': 0.0, 'pred_nho_excess': 0.0,
+            'ml_mult': 1.0, 'ml_decay': 1.0, 'ml_streak': 0,
         }
         for k, v in defaults.items():
             at.setdefault(k, v)
@@ -2626,7 +2648,7 @@ def voter_health():
 
         decay_cache = _get_voter_decay()
         BASELINE    = 0.375
-        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+        VOTER_ORDER = ['ml', 'markov', 'prior_nho', 'prior_lon', 'prior_hoa']
 
         voters_out = []
         for vname in VOTER_ORDER:
@@ -4838,7 +4860,7 @@ def _tg_cmd_voters(conn, reply, n: int = 200):
     except Exception:
         decay_cache = {}
 
-    VOTER_ORDER = ['ml_ensemble', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+    VOTER_ORDER = ['ml', 'ml_ensemble', 'markov', 'prior_nho', 'prior_lon', 'prior_hoa']
     # Include any voters not in fixed order
     all_voters = VOTER_ORDER + [v for v in acc if v not in VOTER_ORDER]
 
@@ -4884,12 +4906,26 @@ def _tg_cmd_voters(conn, reply, n: int = 200):
         if at:
             h = at.get('tod_hour')
             hs = f" h{h:02d}" if h is not None else ""
+            # ML mult from latest vote_breakdown
+            _ml_mult = 1.0
+            try:
+                cur.execute(
+                    "SELECT vote_breakdown FROM predictions "
+                    "WHERE vote_breakdown IS NOT NULL ORDER BY draw_number DESC LIMIT 1"
+                )
+                _vbr = cur.fetchone()
+                if _vbr:
+                    import json as _jv
+                    _vb2 = _jv.loads(_vbr[0]) if isinstance(_vbr[0], str) else (_vbr[0] or {})
+                    _ml_mult = float((_vb2.get('all_votes_detail') or {}).get('ml', {}).get('mult', 1.0))
+            except Exception:
+                pass
             lines += [
                 "━━━━━━━━━━━━━━━━━━",
                 f"⚙️ <b>Adaptive{hs}:</b> "
-                f"hoa_sup {at.get('hoa_suppress',0):.0%} · "
                 f"nho_min {at.get('nho_share_min',0):.0%} · "
-                f"LON Δ {at.get('pred_lon_excess',0)*100:+.0f}%"
+                f"LON Δ {at.get('pred_lon_excess',0)*100:+.0f}% · "
+                f"ML×{_ml_mult:.3f}"
             ]
     except Exception:
         pass
@@ -5001,7 +5037,7 @@ def _tg_cmd_trend(conn, reply):
         except Exception:
             pass
 
-    VOTER_ORDER = ['ml_ensemble', 'markov', 'prior_nho', 'prior_hoa', 'prior_lon']
+    VOTER_ORDER = ['ml_ensemble', 'markov', 'prior_nho', 'prior_lon', 'prior_hoa']
     conf_lines = []
     for voter in VOTER_ORDER:
         buckets = voter_confs.get(voter)
@@ -5163,7 +5199,7 @@ def _tg_cmd_autotune(conn, reply):
     )
     vb_rows = list(reversed(cur.fetchall()))  # oldest first
 
-    FIELDS  = ['tune_k', 'hoa_suppress', 'nho_share_min', 'pred_lon_excess', 'consecutive_excess']
+    FIELDS  = ['tune_k', 'nho_share_min', 'pred_lon_excess', 'consecutive_excess']
     batches = []
     for i in range(0, len(vb_rows), 25):
         chunk = vb_rows[i:i + 25]
@@ -5190,7 +5226,6 @@ def _tg_cmd_autotune(conn, reply):
 
     # Current state block
     tk   = cur_state.get('tune_k', 0)
-    hs   = cur_state.get('hoa_suppress', 0)
     nm   = cur_state.get('nho_share_min', 0)
     lx   = cur_state.get('pred_lon_excess', 0)
     nx   = cur_state.get('pred_nho_excess', 0)
@@ -5198,20 +5233,36 @@ def _tg_cmd_autotune(conn, reply):
     hour = cur_state.get('tod_hour')
     hr_s = f" (h{hour:02d})" if hour is not None else ""
 
+    # Fetch ML multiplier from latest prediction vote_breakdown
+    ml_mult = 1.0
+    try:
+        cur.execute(
+            "SELECT vote_breakdown FROM predictions WHERE vote_breakdown IS NOT NULL "
+            "ORDER BY draw_number DESC LIMIT 1"
+        )
+        _vb_r = cur.fetchone()
+        if _vb_r:
+            import json as _jj
+            _vb2 = _jj.loads(_vb_r[0]) if isinstance(_vb_r[0], str) else (_vb_r[0] or {})
+            ml_mult = float((_vb2.get('all_votes_detail') or {}).get('ml', {}).get('mult', 1.0))
+    except Exception:
+        pass
+
     tk_icon  = '🔴' if tk >= 0.80 else ('🟡' if tk >= 0.40 else '🟢')
     ce_icon  = '🔴' if ce >= 3 else ('🟡' if ce >= 1 else '🟢')
     lx_icon  = '🔴' if lx > 0.08 else ('🟡' if lx > 0.03 else '🟢')
+    ml_icon  = '🔴' if ml_mult < 0.75 else ('🟡' if ml_mult < 0.95 else '🟢')
 
     cur_lines = [
         f"⚙️ <b>AUTO-TUNE</b>{hr_s} · {now_str}",
         "━━━━━━━━━━━━━━━━",
         "<b>Trạng thái hiện tại:</b>",
         f"  {tk_icon} tune_k:      <b>{tk:.2f}</b>",
-        f"  📊 hoa_sup:    <b>{hs:.1%}</b>",
         f"  📊 nho_min:    <b>{nm:.1%}</b>",
         f"  {lx_icon} LON Δ:      <b>{lx*100:+.1f}%</b>",
         f"  📊 NHO Δ:     <b>{nx*100:+.1f}%</b>",
         f"  {ce_icon} consec:     <b>{ce}</b> chu kỳ excess",
+        f"  {ml_icon} ML mult:    <b>{ml_mult:.3f}×</b>  (1.0=OK · <0.8=bị phạt)",
     ]
 
     # Trend table (up to 3 batches)
@@ -5223,7 +5274,6 @@ def _tg_cmd_autotune(conn, reply):
 
         ROWS = [
             ('tune_k',         'tune_k',   lambda v: f"{v:.2f}"),
-            ('hoa_suppress',   'hoa_sup',  lambda v: f"{v:.0%}"),
             ('nho_share_min',  'nho_min',  lambda v: f"{v:.0%}"),
             ('pred_lon_excess','LON Δ',    lambda v: f"{v*100:+.1f}%"),
             ('consecutive_excess','consec',lambda v: f"{v:.0f}"),
