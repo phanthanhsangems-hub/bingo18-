@@ -87,7 +87,7 @@ def _check_checkpoint_alert():
             f"Đã có <b>{n_fresh}</b> predictions kể từ p128 deploy.\n"
             f"Sẵn sàng validate pre-registered candidates:\n\n"
             f"1️⃣ <b>ML-LON anti-correlation</b>\n"
-            f"   SQL: WR của ml voter khi vote LON, WHERE created_at > '2026-05-15 16:15:00'\n"
+            f"   SQL: WR của ml voter khi vote LON, WHERE created_at > '{_CHECKPOINT_TS}'\n"
             f"   Ngưỡng: z ≥ 2.0 → redirect ML LON → NHO\n\n"
             f"2️⃣ <b>WR by majority_size</b> (fresh data)\n"
             f"   So sánh WR khi pred NHO vs LON trên dữ liệu mới\n"
@@ -2547,8 +2547,8 @@ def adaptive_state():
 @limiter.limit("30 per minute")
 def checkpoint_api():
     """P150: Validation checkpoint progress — fresh predictions since p128 deploy."""
-    CHECKPOINT_TS = '2026-05-15 16:15:00'
-    CHECKPOINT_N  = 200
+    CHECKPOINT_TS = _CHECKPOINT_TS
+    CHECKPOINT_N  = _CHECKPOINT_N
     try:
         if not USE_POSTGRES:
             return jsonify({'n_fresh': 0, 'n_target': CHECKPOINT_N, 'ready': False, 'n_evaluated': 0, 'progress': 0.0})
@@ -3857,7 +3857,7 @@ def daily_summary():
             try:
                 conn2 = db.get_connection()
                 cur2  = conn2.cursor()
-                cur2.execute("SELECT COUNT(*) FROM predictions WHERE created_at > '2026-05-15 16:15:00'")
+                cur2.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (_CHECKPOINT_TS,))
                 n_fresh = int(cur2.fetchone()[0])
                 conn2.close()
                 if n_fresh < 200:
@@ -6613,8 +6613,8 @@ def _tg_cmd_checkpoint(conn, reply):
     """P150: Validation checkpoint — fresh predictions post-p128, ML LON signal."""
     import math as _math
     from collections import defaultdict
-    CHECKPOINT_TS = '2026-05-15 16:15:00'  # UTC — p128 deployed
-    CHECKPOINT_N  = 200
+    CHECKPOINT_TS = _CHECKPOINT_TS
+    CHECKPOINT_N  = _CHECKPOINT_N
     BASELINE      = 0.375
 
     if not config.DATABASE_URL:
@@ -6701,7 +6701,7 @@ def _tg_cmd_checkpoint(conn, reply):
     else:
         lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
 
-    lines += ["", "⏱ Mốc: 2026-05-15 16:15 UTC (post-p128)"]
+    lines += ["", f"⏱ Mốc: {_CHECKPOINT_TS} UTC (post-p128)"]
     reply("\n".join(lines))
 
 
