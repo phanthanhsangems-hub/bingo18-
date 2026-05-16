@@ -73,6 +73,38 @@ def _check_checkpoint_alert():
         if already_sent:
             conn.close()
             return
+        # Fetch ml_controls/overridden for the alert body
+        import math as _math
+        _BASELINE = 0.375
+        try:
+            cur.execute("""
+                SELECT
+                  SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                               (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                               (p.vote_breakdown->>'final_size')
+                              AND pr.is_win_size THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
+                               (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
+                               (p.vote_breakdown->>'final_size')
+                              AND pr.is_win_size THEN 1 ELSE 0 END)
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+                  AND p.vote_breakdown IS NOT NULL
+                  AND p.vote_breakdown->'all_votes'->>'ml' IS NOT NULL
+            """, (_CHECKPOINT_TS,))
+            r2 = cur.fetchone()
+            ctrl_t, ctrl_w, over_t, over_w = (int(x or 0) for x in r2)
+            wr_ctrl = ctrl_w / ctrl_t if ctrl_t > 0 else None
+            z_ctrl  = ((wr_ctrl - _BASELINE) / _math.sqrt(_BASELINE * (1 - _BASELINE) / ctrl_t)
+                       if wr_ctrl is not None and ctrl_t >= 10 else None)
+            ctrl_str = (f"{wr_ctrl*100:.1f}% (n={ctrl_t}, z={z_ctrl:+.2f})"
+                        if z_ctrl is not None else f"{ctrl_w}/{ctrl_t}")
+            over_str = f"{over_w/over_t*100:.1f}% (n={over_t})" if over_t > 0 else "n/a"
+        except Exception:
+            ctrl_str = over_str = "n/a"
         cur.execute(
             "INSERT INTO alert_log (alert_key, message) VALUES (%s, %s)",
             (_CHECKPOINT_ALERT_KEY, f"Checkpoint reached: {n_fresh}/{_CHECKPOINT_N} fresh predictions")
@@ -86,12 +118,16 @@ def _check_checkpoint_alert():
             f"✅ <b>CHECKPOINT ĐẠT {_CHECKPOINT_N} DỰ ĐOÁN!</b>\n\n"
             f"Đã có <b>{n_fresh}</b> predictions kể từ p128 deploy.\n"
             f"Sẵn sàng validate pre-registered candidates:\n\n"
-            f"1️⃣ <b>ML-LON anti-correlation</b>\n"
-            f"   SQL: WR của ml voter khi vote LON, WHERE created_at > '{_CHECKPOINT_TS}'\n"
-            f"   Ngưỡng: z ≥ 2.0 → redirect ML LON → NHO\n\n"
-            f"2️⃣ <b>WR by majority_size</b> (fresh data)\n"
-            f"   So sánh WR khi pred NHO vs LON trên dữ liệu mới\n"
-            f"   Nếu LON WR ≪ NHO → xem xét block LON majority\n\n"
+            f"1️⃣ <b>ML-LON anti-correlation</b> (pre-reg)\n"
+            f"   WR khi ml=LON AND final=LON — ngưỡng z ≤ −2.0\n"
+            f"   → nếu đạt: redirect ML LON → NHO\n\n"
+            f"2️⃣ <b>ML controls vs overridden</b> (post-hoc, pre-reg lại)\n"
+            f"   ctrl: {ctrl_str}\n"
+            f"   override: {over_str}\n"
+            f"   → nếu z_ctrl ≤ −2.0: xem xét bỏ ml khỏi ensemble\n\n"
+            f"3️⃣ <b>WR by majority_size</b>\n"
+            f"   So sánh WR NHO vs LON trên fresh data\n\n"
+            f"Dùng /checkpoint để xem z-scores đầy đủ.\n"
             f"Time: {now_vn} VN"
         )
     except Exception:
