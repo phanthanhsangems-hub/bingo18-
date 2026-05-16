@@ -4761,12 +4761,19 @@ def _tg_cmd_status(conn, reply):
     r24 = cur.fetchone()
     n24, w24 = (r24[0], r24[1]) if r24 else (0, 0)
     wr24 = f"{w24/n24:.1%}" if n24 else "N/A"
-    # Tổng dự đoán
+    # Tổng dự đoán + checkpoint progress
     cur.execute("SELECT COUNT(*) FROM predictions")
     total_preds = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (_CHECKPOINT_TS,))
+    n_fresh = cur.fetchone()[0]
     vn_hour = vn_now.hour
     game_status = "🟢 Đang quay" if 6 <= vn_hour < 22 else "🔴 Đã đóng"
     lag_str = f"{lag} phút" if lag else "N/A"
+    if n_fresh >= _CHECKPOINT_N:
+        cp_line = f"🔬 Checkpoint: <b>✅ {n_fresh}/{_CHECKPOINT_N}</b> — sẵn sàng phân tích\n"
+    else:
+        pct_cp = round(n_fresh / _CHECKPOINT_N * 100)
+        cp_line = f"🔬 Checkpoint: <b>{n_fresh}/{_CHECKPOINT_N}</b> ({pct_cp}%) — đợi thêm\n"
     reply(
         f"🔍 <b>TRẠNG THÁI HỆ THỐNG</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
@@ -4778,6 +4785,7 @@ def _tg_cmd_status(conn, reply):
         f"━━━━━━━━━━━━━━━━━━\n"
         f"📈 Win rate 24h: <b>{wr24}</b> ({w24}/{n24})\n"
         f"📦 Tổng dự đoán: {total_preds:,}\n"
+        f"{cp_line}"
         f"🗄 DB: ✅ Online"
     )
 
@@ -6842,9 +6850,21 @@ def _tg_cmd_checkpoint(conn, reply):
         lines += [
             f"📈 WR fresh ({n_eval} kỳ có kết quả):",
             f"  {wr_icon} Tổng: <b>{wr_fresh:.1%}</b>  baseline {BASELINE:.1%}",
-            "",
-            "🤖 ML vote split (fresh):",
         ]
+
+        # Batch trend (25/batch, oldest→newest)
+        if n_eval >= 25:
+            chrono   = list(reversed(eval_rows))
+            batches  = [chrono[i:i + 25] for i in range(0, len(chrono), 25)]
+            trend_lines = []
+            for bi, batch in enumerate(batches):
+                bw  = sum(1 for _, _, w in batch if w)
+                bwr = bw / len(batch)
+                bi_icon = '🟢' if bwr >= BASELINE else '🔴'
+                trend_lines.append(f"  {bi_icon} B{bi+1}: {bwr:.0%} ({bw}/{len(batch)})")
+            lines += ["", "📉 Trend (25/batch cũ→mới):"] + trend_lines
+
+        lines += ["", "🤖 ML vote split (fresh):"]
         for sz in ['NHO', 'LON', 'HOA']:
             a = ml_acc.get(sz)
             if sz == 'HOA' and (not a or a['t'] == 0):
