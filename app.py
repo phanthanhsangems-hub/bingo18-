@@ -4586,6 +4586,9 @@ def _tg_main_keyboard():
                 {"text": "⚙️ AutoTune", "callback_data": "/autotune"},
                 {"text": "🚨 Alerts", "callback_data": "/alerts"},
             ],
+            [
+                {"text": "🔬 Checkpoint", "callback_data": "/checkpoint"},
+            ],
         ]
     }
 
