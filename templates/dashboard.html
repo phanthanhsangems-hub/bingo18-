@@ -298,10 +298,22 @@ circle.fill {
   display: flex; align-items: flex-start; justify-content: center;
   transition: height .5s ease;
 }
+.freq-bar.n1 .fbar { background:rgba(255,71,87,.22);  border-top-color:rgba(255,71,87,.6); }
+.freq-bar.n2 .fbar { background:rgba(245,200,66,.22); border-top-color:rgba(245,200,66,.6); }
+.freq-bar.n3 .fbar { background:rgba(0,224,122,.22);  border-top-color:rgba(0,224,122,.6); }
+.freq-bar.n4 .fbar { background:rgba(0,229,255,.22);  border-top-color:rgba(0,229,255,.6); }
+.freq-bar.n5 .fbar { background:rgba(168,85,247,.22); border-top-color:rgba(168,85,247,.6); }
+.freq-bar.n6 .fbar { background:rgba(224,64,251,.22); border-top-color:rgba(224,64,251,.6); }
 .freq-bar.hot  .fbar { background: rgba(245,166,35,.3);  border-top-color: var(--gold); }
 .freq-bar.cold .fbar { background: rgba(148,163,184,.12); border-top-color: rgba(148,163,184,.35); }
 .fbar-val { font-size: 10px; font-weight: 600; color: var(--text); margin-top: 2px; }
 .fbar-lbl { font-size: 13px; font-weight: 700; color: var(--muted); }
+.freq-bar.n1 .fbar-lbl { color:#ff4757; }
+.freq-bar.n2 .fbar-lbl { color:#c99b00; }
+.freq-bar.n3 .fbar-lbl { color:#00e07a; }
+.freq-bar.n4 .fbar-lbl { color:#00b8d4; }
+.freq-bar.n5 .fbar-lbl { color:#a855f7; }
+.freq-bar.n6 .fbar-lbl { color:#e040fb; }
 .freq-legend { display: flex; gap: 12px; margin-top: 10px; font-size: 10px; color: var(--dim); flex-wrap: wrap; }
 .freq-legend span { display: flex; align-items: center; gap: 4px; }
 .freq-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
@@ -936,7 +948,7 @@ async function loadFrequency() {
     const v=freq[n]||0;
     const h=maxV>0?Math.max(6,Math.round((v/maxV)*98)):6;
     const tag=hotSet.has(n)?'hot':coldSet.has(n)?'cold':'';
-    cont.innerHTML+=`<div class="freq-bar ${tag}">
+    cont.innerHTML+=`<div class="freq-bar n${n} ${tag}">
       <div class="fbar" style="height:${h}px"><span class="fbar-val">${v}</span></div>
       <div class="fbar-lbl">${n}</div></div>`;
   });
