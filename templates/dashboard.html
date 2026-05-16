@@ -155,6 +155,12 @@ body {
 }
 .digit-box.pop { animation: dbox-pop .28s ease; }
 @keyframes dbox-pop { 0%,100%{transform:scale(1)} 50%{transform:scale(1.11)} }
+.digit-box.digit-n1 { color:#ff4757; border-color:rgba(255,71,87,.5);  background:rgba(255,71,87,.06);  text-shadow:0 0 12px rgba(255,71,87,.7);  box-shadow:0 0 18px rgba(255,71,87,.22),  inset 0 0 12px rgba(255,71,87,.08); }
+.digit-box.digit-n2 { color:#f5c842; border-color:rgba(245,200,66,.5); background:rgba(245,200,66,.06); text-shadow:0 0 12px rgba(245,200,66,.7); box-shadow:0 0 18px rgba(245,200,66,.22), inset 0 0 12px rgba(245,200,66,.08); }
+.digit-box.digit-n3 { color:#00e07a; border-color:rgba(0,224,122,.5);  background:rgba(0,224,122,.06);  text-shadow:0 0 12px rgba(0,224,122,.7);  box-shadow:0 0 18px rgba(0,224,122,.22),  inset 0 0 12px rgba(0,224,122,.08); }
+.digit-box.digit-n4 { color:#00e5ff; border-color:rgba(0,229,255,.5);  background:rgba(0,229,255,.06);  text-shadow:0 0 12px rgba(0,229,255,.7);  box-shadow:0 0 18px rgba(0,229,255,.22),  inset 0 0 12px rgba(0,229,255,.08); }
+.digit-box.digit-n5 { color:#a855f7; border-color:rgba(168,85,247,.5); background:rgba(168,85,247,.06); text-shadow:0 0 12px rgba(168,85,247,.7); box-shadow:0 0 18px rgba(168,85,247,.22), inset 0 0 12px rgba(168,85,247,.08); }
+.digit-box.digit-n6 { color:#e040fb; border-color:rgba(224,64,251,.5); background:rgba(224,64,251,.06); text-shadow:0 0 12px rgba(224,64,251,.7); box-shadow:0 0 18px rgba(224,64,251,.22), inset 0 0 12px rgba(224,64,251,.08); }
 
 .meta-row {
   display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 0;
@@ -669,11 +675,15 @@ async function loadNextPrediction() {
   ['d1','d2','d3'].forEach((id,i)=>{
     const el = document.getElementById(id);
     const v = nums[i]??'?';
-    if (el && el.textContent!==String(v)) {
-      el.textContent = v;
-      el.classList.remove('pop');
-      void el.offsetWidth;
-      el.classList.add('pop');
+    if (el) {
+      if (el.textContent!==String(v)) {
+        el.textContent = v;
+        el.classList.remove('pop');
+        void el.offsetWidth;
+        el.classList.add('pop');
+      }
+      [1,2,3,4,5,6].forEach(n=>el.classList.remove('digit-n'+n));
+      if (typeof v==='number') el.classList.add('digit-n'+v);
     }
   });
 
