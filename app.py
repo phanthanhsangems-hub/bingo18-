@@ -894,10 +894,7 @@ def multi_preview():
         if USE_POSTGRES:
             cur.execute("""
                 WITH sized AS (
-                    SELECT draw_number,
-                           CASE WHEN sum_value <= 9 THEN 'NHO'
-                                WHEN sum_value <= 11 THEN 'HOA'
-                                ELSE 'LON' END AS sz
+                    SELECT draw_number, size_category AS sz
                     FROM draw_history
                     ORDER BY draw_number DESC LIMIT 2000
                 )
@@ -909,10 +906,7 @@ def multi_preview():
         else:
             cur.execute("""
                 WITH sized AS (
-                    SELECT draw_number,
-                           CASE WHEN sum_value <= 9 THEN 'NHO'
-                                WHEN sum_value <= 11 THEN 'HOA'
-                                ELSE 'LON' END AS sz
+                    SELECT draw_number, size_category AS sz
                     FROM draw_history
                     ORDER BY draw_number DESC LIMIT 2000
                 )
@@ -6515,10 +6509,7 @@ def _tg_cmd_next(conn, reply):
     if USE_POSTGRES:
         cur.execute("""
             WITH sized AS (
-                SELECT draw_number,
-                       CASE WHEN sum_value <= 9 THEN 'NHO'
-                            WHEN sum_value <= 11 THEN 'HOA'
-                            ELSE 'LON' END AS sz
+                SELECT draw_number, size_category AS sz
                 FROM draw_history ORDER BY draw_number DESC LIMIT 2000
             )
             SELECT a.sz, b.sz, COUNT(*)::int
@@ -6528,10 +6519,7 @@ def _tg_cmd_next(conn, reply):
     else:
         cur.execute("""
             WITH sized AS (
-                SELECT draw_number,
-                       CASE WHEN sum_value <= 9 THEN 'NHO'
-                            WHEN sum_value <= 11 THEN 'HOA'
-                            ELSE 'LON' END AS sz
+                SELECT draw_number, size_category AS sz
                 FROM draw_history ORDER BY draw_number DESC LIMIT 2000
             )
             SELECT a.sz, b.sz, COUNT(*)
