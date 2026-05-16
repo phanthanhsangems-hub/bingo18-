@@ -981,19 +981,23 @@ async function loadVoterStats() {
   const el=document.getElementById('voter-stats-body');
   if (!el) return;
   if (!data?.voters?.length) { el.innerHTML='<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu</span>'; return; }
-  // Build fresh WR lookup {voter: wr}
+  // Build fresh WR lookup {voter: {wr, n}}
   const freshMap={};
-  if (fresh?.voters) for (const v of fresh.voters) if (v.total>=5) freshMap[v.voter]=v.win_rate;
+  if (fresh?.voters) for (const v of fresh.voters) if (v.total>=5) freshMap[v.voter]={wr:v.win_rate,n:v.total};
   let html=`<table class="vs-table">
-    <thead><tr><th>Model</th><th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint">Fresh</th></tr></thead><tbody>`;
+    <thead><tr><th>Model</th><th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint (z-score)">Fresh (z)</th></tr></thead><tbody>`;
   for (const v of data.voters) {
     const wr=Math.round((v.win_rate||0)*100);
     const edge=v.edge>=0?'+'+Math.round(v.edge*100)+'%':Math.round(v.edge*100)+'%';
     const cls=v.edge>=0.05?'good':v.edge>=0?'':v.edge>=-0.05?'warn':'bad';
-    const fw=freshMap[v.voter];
-    const fCell=fw!=null
-      ? `<span style="color:${fw>=0.375?'var(--green)':fw<0.25?'var(--red)':'var(--gold)'}">${Math.round(fw*100)}%</span>`
-      : '<span style="color:var(--dim)">—</span>';
+    const fd=freshMap[v.voter];
+    let fCell='<span style="color:var(--dim)">—</span>';
+    if (fd) {
+      const fw=fd.wr, fn=fd.n;
+      const z=((fw-0.375)/Math.sqrt(0.375*0.625/fn)).toFixed(1);
+      const col=fw>=0.375?'var(--green)':fw<0.25?'var(--red)':'var(--gold)';
+      fCell=`<span style="color:${col}">${Math.round(fw*100)}% <span style="font-size:10px;color:var(--muted)">(z${z})</span></span>`;
+    }
     html+=`<tr>
       <td>${v.voter}</td>
       <td class="r" style="color:var(--muted)">${v.wins}/${v.total}</td>
