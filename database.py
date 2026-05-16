@@ -502,6 +502,7 @@ class DatabaseManager:
                 INSERT INTO prediction_results
                     (prediction_id, draw_number, actual_numbers, match_count, is_win, is_win_size, is_win_sum)
                 VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph})
+                ON CONFLICT (prediction_id) DO NOTHING
             """, (prediction_id, draw_number,
                   json.dumps(actual_numbers), match_count, is_win, is_win_size, is_win_sum))
             conn.commit()
