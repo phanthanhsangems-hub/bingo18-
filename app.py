@@ -6617,8 +6617,10 @@ def _tg_cmd_votertrend(conn, reply, n: int = 500, batch: int = 25):
 
 
 # ── Telegram /compare ─────────────────────────────────────────
-def _tg_cmd_compare(conn, reply, n: int = 100):
-    """P66+P95: Ranked voter WR table + per-SIZE WR breakdown for last N draws."""
+def _tg_cmd_compare(conn, reply, n: int = 100, since: str = None):
+    """P66+P95: Ranked voter WR table + per-SIZE WR breakdown for last N draws.
+    Pass since= to filter to fresh-only (post-checkpoint mode).
+    """
     import json as _json
     n = max(20, min(n, 500))
     cur = conn.cursor()
@@ -6627,18 +6629,33 @@ def _tg_cmd_compare(conn, reply, n: int = 100):
         reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
         return
 
-    cur.execute("""
-        SELECT p.vote_breakdown,
-            CASE
-                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
-                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
-                ELSE 'LON'
-            END AS actual_size
-        FROM predictions p
-        JOIN prediction_results pr ON pr.prediction_id = p.id
-        WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
-        ORDER BY p.draw_number DESC LIMIT %s
-    """, (n,))
+    if since:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+              AND p.created_at > %s
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (since, n))
+    else:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (n,))
     rows = cur.fetchall()
 
     if not rows:
@@ -6678,8 +6695,9 @@ def _tg_cmd_compare(conn, reply, n: int = 100):
     voters_sorted = sorted(acc.items(),
                            key=lambda x: x[1]['wins'] / max(x[1]['total'], 1), reverse=True)
 
+    fresh_tag = " · 🔬 FRESH" if since else ""
     lines = [
-        f"📊 <b>COMPARE VOTER WR · P95</b> ({len(rows)} kỳ)",
+        f"📊 <b>COMPARE VOTER WR</b> ({len(rows)} kỳ){fresh_tag}",
         "━━━━━━━━━━━━━━━━━━",
     ]
 
@@ -7040,7 +7058,7 @@ def telegram_webhook():
                 "/history  — 10 kỳ gần nhất\n"
                 "/voters [N|fresh] — WR + per-SIZE WR + conf + decay per voter; 'fresh' → post-checkpoint only\n"
                 "/abstain  — Markov abstain rate + SIZE distribution\n"
-                "/compare [N] — Ranked voter WR bảng (mặc định 100 kỳ)\n"
+                "/compare [N|fresh] — Ranked voter WR bảng; 'fresh' → post-checkpoint only\n"
                 "/stats    — Thống kê tổng hợp\n"
                 "/status   — Trạng thái hệ thống\n"
                 "/calibration [N] — Brier score, ECE, confidence gap theo SIZE\n"
@@ -7085,8 +7103,10 @@ def telegram_webhook():
                     _tg_cmd_history(conn2, reply, n)
                 elif cmd == "/compare":
                     parts = text_msg.split()
+                    fresh_mode = any(p.lower() == 'fresh' for p in parts[1:])
                     n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 100
-                    _tg_cmd_compare(conn2, reply, n)
+                    _tg_cmd_compare(conn2, reply, n,
+                                    since=_CHECKPOINT_TS if fresh_mode else None)
                 elif cmd == "/trend":
                     _tg_cmd_trend(conn2, reply)
                 elif cmd == "/dow":
