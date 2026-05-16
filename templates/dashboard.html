@@ -328,7 +328,15 @@ circle.fill {
   font-weight: 700; font-size: 12px;
   background: rgba(255,255,255,.07); color: var(--text);
 }
-.nchip.hit { background: rgba(0,229,255,.18); color: var(--cyan); box-shadow: 0 0 8px rgba(0,229,255,.4); }
+.nchip.n1 { background: rgba(255,71,87,.16);  color: #ff4757; }
+.nchip.n2 { background: rgba(245,200,66,.16); color: #c99b00; }
+.nchip.n3 { background: rgba(0,224,122,.16);  color: #00e07a; }
+.nchip.n4 { background: rgba(0,229,255,.16);  color: #00b8d4; }
+.nchip.n5 { background: rgba(168,85,247,.16); color: #a855f7; }
+.nchip.n6 { background: rgba(224,64,251,.16); color: #e040fb; }
+[data-theme="light"] .nchip.n2 { color: #a07800; }
+[data-theme="light"] .nchip.n4 { color: #0077a0; }
+.nchip.hit { background: rgba(0,229,255,.25); color: var(--cyan); box-shadow: 0 0 8px rgba(0,229,255,.5); }
 .verdict {
   display: inline-block; padding: 2px 9px; border-radius: 4px;
   font-size: 11px; font-weight: 700; letter-spacing: .04em;
@@ -607,7 +615,7 @@ function sizeOf(sum) { return sum <= 9 ? 'NHỎ' : sum <= 11 ? 'HÒA' : 'LỚN';
 function buildNumRow(nums, hits=[]) {
   if (!nums||!nums.length) return '---';
   const hs = new Set(hits);
-  return nums.map(n=>`<span class="nchip${hs.has(n)?' hit':''}">${n}</span>`).join('');
+  return nums.map(n=>`<span class="nchip n${n}${hs.has(n)?' hit':''}">${n}</span>`).join('');
 }
 function hits(pred, actual) {
   if (!pred||!actual) return [];
