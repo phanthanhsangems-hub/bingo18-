@@ -6830,6 +6830,7 @@ def _tg_cmd_checkpoint(conn, reply):
     cur.execute("""
         SELECT p.vote_breakdown->'all_votes'->>'ml' AS ml_vote,
                p.vote_breakdown->>'final_size'       AS final_size,
+               p.vote_breakdown->>'majority_size'    AS majority_size,
                pr.is_win_size
         FROM predictions p
         JOIN prediction_results pr ON pr.prediction_id = p.id
@@ -6840,13 +6841,13 @@ def _tg_cmd_checkpoint(conn, reply):
     eval_rows = cur.fetchall()
 
     n_eval = len(eval_rows)
-    n_wins = sum(1 for _, _, w in eval_rows if w)
+    n_wins = sum(1 for _, _, _, w in eval_rows if w)
     wr_fresh = n_wins / n_eval if n_eval else None
 
     ml_acc = defaultdict(lambda: {'w': 0, 't': 0})
     ctrl_w, ctrl_t, over_w, over_t = 0, 0, 0, 0
-    size_acc = defaultdict(lambda: {'w': 0, 't': 0})  # pre-reg #3: WR by predicted SIZE
-    for ml_vote, final_size, is_win in eval_rows:
+    size_acc = defaultdict(lambda: {'w': 0, 't': 0})  # pre-reg #3: WR by majority_size
+    for ml_vote, final_size, majority_size, is_win in eval_rows:
         if ml_vote:
             ml_acc[ml_vote]['t'] += 1
             if is_win:
@@ -6858,10 +6859,11 @@ def _tg_cmd_checkpoint(conn, reply):
             else:
                 over_t += 1
                 over_w += (1 if is_win else 0)
-        if final_size:
-            size_acc[final_size]['t'] += 1
+        maj = majority_size or final_size
+        if maj:
+            size_acc[maj]['t'] += 1
             if is_win:
-                size_acc[final_size]['w'] += 1
+                size_acc[maj]['w'] += 1
 
     progress = min(n_fresh / CHECKPOINT_N, 1.0)
     filled   = round(progress * 20)
@@ -6901,7 +6903,7 @@ def _tg_cmd_checkpoint(conn, reply):
             batches  = [chrono[i:i + 25] for i in range(0, len(chrono), 25)]
             trend_lines = []
             for bi, batch in enumerate(batches):
-                bw  = sum(1 for _, _, w in batch if w)
+                bw  = sum(1 for _, _, _, w in batch if w)
                 bwr = bw / len(batch)
                 bi_icon = '🟢' if bwr >= BASELINE else '🔴'
                 trend_lines.append(f"  {bi_icon} B{bi+1}: {bwr:.0%} ({bw}/{len(batch)})")
