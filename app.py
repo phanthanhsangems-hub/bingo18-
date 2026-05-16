@@ -410,29 +410,29 @@ def health_check():
             "status":           "error",
         }
 
-    # ── Sequence gap check ────────────────────────────────────
+    # ── Sequence gap check (recent 500 draws only — old gaps from watcher downtime are not actionable)
     try:
         if USE_POSTGRES:
             cur.execute("""
                 SELECT COUNT(*) FROM (
                     SELECT LEAD(draw_number) OVER (ORDER BY draw_number) - draw_number - 1 AS gap
-                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 2000) s
+                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 500) s
                 ) g WHERE gap > 0
             """)
         else:
             cur.execute("""
                 SELECT COUNT(*) FROM (
                     SELECT LEAD(draw_number) OVER (ORDER BY draw_number) - draw_number - 1 AS gap
-                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 2000)
+                    FROM (SELECT draw_number FROM draw_history ORDER BY draw_number DESC LIMIT 500)
                 ) WHERE gap > 0
             """)
         gap_count = (cur.fetchone() or [0])[0] or 0
         result["components"]["sequence"] = {
-            "gaps_in_last_2000": gap_count,
+            "gaps_in_last_500": gap_count,
             "status": "warning" if gap_count > 0 else "ok",
         }
     except Exception:
-        result["components"]["sequence"] = {"gaps_in_last_2000": None, "status": "ok"}
+        result["components"]["sequence"] = {"gaps_in_last_500": None, "status": "ok"}
 
     # ── Model health ──────────────────────────────────────────
     _MS_THRESHOLD   = 3.0   # % multiset exact match
