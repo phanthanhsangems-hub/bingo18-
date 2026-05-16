@@ -73,9 +73,12 @@ def _check_checkpoint_alert():
         if already_sent:
             conn.close()
             return
-        # Fetch ml_controls/overridden for the alert body
+        # Fetch ml stats for the alert body
         import math as _math
         _BASELINE = 0.375
+        ctrl_str = over_str = z_ctrl = None
+        z_lon_str = "n/a"
+        ship_p171 = False
         try:
             cur.execute("""
                 SELECT
@@ -88,6 +91,11 @@ def _check_checkpoint_alert():
                                (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END),
                   SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
                                (p.vote_breakdown->>'final_size')
+                              AND pr.is_win_size THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                              AND p.vote_breakdown->>'final_size' = 'LON' THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                              AND p.vote_breakdown->>'final_size' = 'LON'
                               AND pr.is_win_size THEN 1 ELSE 0 END)
                 FROM predictions p
                 JOIN prediction_results pr ON pr.prediction_id = p.id
@@ -96,15 +104,27 @@ def _check_checkpoint_alert():
                   AND p.vote_breakdown->'all_votes'->>'ml' IS NOT NULL
             """, (_CHECKPOINT_TS,))
             r2 = cur.fetchone()
-            ctrl_t, ctrl_w, over_t, over_w = (int(x or 0) for x in r2)
+            ctrl_t, ctrl_w, over_t, over_w, lon_t, lon_w = (int(x or 0) for x in r2)
             wr_ctrl = ctrl_w / ctrl_t if ctrl_t > 0 else None
-            z_ctrl  = ((wr_ctrl - _BASELINE) / _math.sqrt(_BASELINE * (1 - _BASELINE) / ctrl_t)
-                       if wr_ctrl is not None and ctrl_t >= 10 else None)
-            ctrl_str = (f"{wr_ctrl*100:.1f}% (n={ctrl_t}, z={z_ctrl:+.2f})"
-                        if z_ctrl is not None else f"{ctrl_w}/{ctrl_t}")
+            z_ctrl_val = ((wr_ctrl - _BASELINE) / _math.sqrt(_BASELINE * (1 - _BASELINE) / ctrl_t)
+                          if wr_ctrl is not None and ctrl_t >= 10 else None)
+            ctrl_str = (f"{wr_ctrl*100:.1f}% (n={ctrl_t}, z={z_ctrl_val:+.2f})"
+                        if z_ctrl_val is not None else f"{ctrl_w}/{ctrl_t}")
             over_str = f"{over_w/over_t*100:.1f}% (n={over_t})" if over_t > 0 else "n/a"
+            if z_ctrl_val is not None and z_ctrl_val <= -2.0:
+                ship_p171 = True
+            if lon_t >= 10:
+                wr_lon = lon_w / lon_t
+                z_lon  = (wr_lon - _BASELINE) / _math.sqrt(_BASELINE * (1 - _BASELINE) / lon_t)
+                z_lon_str = f"{wr_lon*100:.1f}% (n={lon_t}, z={z_lon:+.2f})"
+                if z_lon <= -2.0:
+                    ship_p171 = True
         except Exception:
-            ctrl_str = over_str = "n/a"
+            ctrl_str = ctrl_str or "n/a"
+            over_str = over_str or "n/a"
+        action_line = ("🚨 <b>ĐIỀU KIỆN ĐẠT — SHIP P171: xóa ml voter!</b>"
+                       if ship_p171 else
+                       "⏳ Chưa đủ z ≤ −2.0 — chạy /checkpoint kiểm tra chi tiết")
         cur.execute(
             "INSERT INTO alert_log (alert_key, message) VALUES (%s, %s)",
             (_CHECKPOINT_ALERT_KEY, f"Checkpoint reached: {n_fresh}/{_CHECKPOINT_N} fresh predictions")
@@ -116,18 +136,14 @@ def _check_checkpoint_alert():
         now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
         TelegramBot().send_message(
             f"✅ <b>CHECKPOINT ĐẠT {_CHECKPOINT_N} DỰ ĐOÁN!</b>\n\n"
-            f"Đã có <b>{n_fresh}</b> predictions kể từ p128 deploy.\n"
-            f"Sẵn sàng validate pre-registered candidates:\n\n"
-            f"1️⃣ <b>ML-LON anti-correlation</b> (pre-reg)\n"
-            f"   WR khi ml=LON AND final=LON — ngưỡng z ≤ −2.0\n"
-            f"   → nếu đạt: redirect ML LON → NHO\n\n"
-            f"2️⃣ <b>ML controls vs overridden</b> (post-hoc, pre-reg lại)\n"
+            f"Đã có <b>{n_fresh}</b> predictions kể từ p128 deploy.\n\n"
+            f"1️⃣ <b>ML-LON (pre-reg #1)</b>\n"
+            f"   {z_lon_str}\n\n"
+            f"2️⃣ <b>ML controls (pre-reg #2)</b>\n"
             f"   ctrl: {ctrl_str}\n"
-            f"   override: {over_str}\n"
-            f"   → nếu z_ctrl ≤ −2.0: xem xét bỏ ml khỏi ensemble\n\n"
-            f"3️⃣ <b>WR by majority_size</b>\n"
-            f"   So sánh WR NHO vs LON trên fresh data\n\n"
-            f"Dùng /checkpoint để xem z-scores đầy đủ.\n"
+            f"   override: {over_str}\n\n"
+            f"3️⃣ <b>WR by SIZE</b> → /checkpoint\n\n"
+            f"{action_line}\n"
             f"Time: {now_vn} VN"
         )
     except Exception:
