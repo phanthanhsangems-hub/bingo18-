@@ -1057,7 +1057,8 @@ async function updateCheckpoint() {
     const mc=d.ml_controls;
     if (mc&&mc.n>=5) {
       const cp=Math.round(mc.wr*100);
-      ctrlEl.textContent='ctrl '+cp+'%';
+      const z=((mc.wr-0.375)/Math.sqrt(0.375*0.625/mc.n)).toFixed(1);
+      ctrlEl.textContent='ctrl '+cp+'% (z='+z+')';
       ctrlEl.style.color=mc.wr<0.25?'var(--red)':mc.wr<0.375?'var(--gold)':'var(--green)';
     } else { ctrlEl.textContent=''; }
     const etaEl=document.getElementById('cp-eta');
