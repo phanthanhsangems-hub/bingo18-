@@ -533,6 +533,7 @@ footer a:hover { opacity: 1; }
     <div class="card">
       <div class="panel-ttl">Voter Win Rate</div>
       <div id="voter-stats-body"><span class="loading">Đang tải</span></div>
+      <div id="voter-fresh-note" style="display:none;font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--border);padding-top:6px"></div>
     </div>
 
     <div class="card">
@@ -971,28 +972,44 @@ async function loadSizeDist(n) {
 }
 
 // ── loadVoterStats ───────────────────────────────────────────
+const _CHECKPOINT_SINCE='2026-05-15T16:15:00';
 async function loadVoterStats() {
-  const data=await fetchJSON('/api/voter-stats?n=200');
+  const [data, fresh]=await Promise.all([
+    fetchJSON('/api/voter-stats?n=200'),
+    fetchJSON('/api/voter-stats?n=500&since='+_CHECKPOINT_SINCE),
+  ]);
   const el=document.getElementById('voter-stats-body');
   if (!el) return;
   if (!data?.voters?.length) { el.innerHTML='<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu</span>'; return; }
+  // Build fresh WR lookup {voter: wr}
+  const freshMap={};
+  if (fresh?.voters) for (const v of fresh.voters) if (v.total>=5) freshMap[v.voter]=v.win_rate;
   let html=`<table class="vs-table">
-    <thead><tr><th>Model</th><th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th></tr></thead><tbody>`;
+    <thead><tr><th>Model</th><th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint">Fresh</th></tr></thead><tbody>`;
   for (const v of data.voters) {
     const wr=Math.round((v.win_rate||0)*100);
     const edge=v.edge>=0?'+'+Math.round(v.edge*100)+'%':Math.round(v.edge*100)+'%';
     const cls=v.edge>=0.05?'good':v.edge>=0?'':v.edge>=-0.05?'warn':'bad';
+    const fw=freshMap[v.voter];
+    const fCell=fw!=null
+      ? `<span style="color:${fw>=0.375?'var(--green)':fw<0.25?'var(--red)':'var(--gold)'}">${Math.round(fw*100)}%</span>`
+      : '<span style="color:var(--dim)">—</span>';
     html+=`<tr>
       <td>${v.voter}</td>
       <td class="r" style="color:var(--muted)">${v.wins}/${v.total}</td>
       <td class="r"><span class="vs-wr ${cls}">${wr}%</span></td>
-      <td class="r"><span class="vs-wr ${cls}">${edge}</span></td></tr>`;
+      <td class="r"><span class="vs-wr ${cls}">${edge}</span></td>
+      <td class="r">${fCell}</td></tr>`;
   }
   html+='</tbody></table>';
   if (data.markov_abstain_rate!=null)
     html+=`<div style="font-size:11px;color:var(--muted);margin-top:8px">markov abstain: ${Math.round(data.markov_abstain_rate*100)}%</div>`;
-  if (data.note) html+=`<div style="font-size:11px;color:var(--muted);margin-top:4px">${data.note}</div>`;
   el.innerHTML=html;
+  const noteEl=document.getElementById('voter-fresh-note');
+  if (noteEl&&fresh?.rows_analyzed>=5) {
+    noteEl.style.display='block';
+    noteEl.textContent=`Fresh col: ${fresh.rows_analyzed} kỳ post-checkpoint (SIZE vote accuracy)`;
+  }
 }
 
 // ── refreshAll ───────────────────────────────────────────────

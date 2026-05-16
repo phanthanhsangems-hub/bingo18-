@@ -2851,27 +2851,46 @@ def voter_health():
 @app.route('/api/voter-stats')
 @limiter.limit("30 per minute")
 def voter_stats():
-    """Per-voter SIZE accuracy from stored vote_breakdown (last N predictions)."""
+    """Per-voter SIZE accuracy from stored vote_breakdown (last N predictions).
+    Optional: ?since=2026-05-15T16:15:00 to filter to predictions after that timestamp.
+    """
     try:
-        n    = min(int(request.args.get('n', 200)), 1000)
-        conn = db.get_connection()
-        cur  = conn.cursor()
+        n     = min(int(request.args.get('n', 200)), 1000)
+        since = request.args.get('since', '')   # ISO timestamp string or empty
+        conn  = db.get_connection()
+        cur   = conn.cursor()
 
         # Fetch vote_breakdown + actual SIZE for each evaluated prediction
         if USE_POSTGRES:
-            cur.execute("""
-                SELECT p.vote_breakdown,
-                    CASE
-                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
-                        WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
-                        ELSE 'LON'
-                    END AS actual_size
-                FROM predictions p
-                JOIN prediction_results pr ON pr.prediction_id = p.id
-                WHERE p.vote_breakdown IS NOT NULL
-                  AND pr.actual_numbers IS NOT NULL
-                ORDER BY p.draw_number DESC LIMIT %s
-            """, (n,))
+            if since:
+                cur.execute("""
+                    SELECT p.vote_breakdown,
+                        CASE
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS actual_size
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.vote_breakdown IS NOT NULL
+                      AND pr.actual_numbers IS NOT NULL
+                      AND p.created_at > %s
+                    ORDER BY p.draw_number DESC LIMIT %s
+                """, (since, n))
+            else:
+                cur.execute("""
+                    SELECT p.vote_breakdown,
+                        CASE
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                            WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                            ELSE 'LON'
+                        END AS actual_size
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.vote_breakdown IS NOT NULL
+                      AND pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC LIMIT %s
+                """, (n,))
         else:
             cur.execute("""
                 SELECT p.vote_breakdown, 'NHO' as actual_size
@@ -2936,9 +2955,12 @@ def voter_stats():
 
         markov_abstain_rate = round(markov_abstain_count / len(rows), 3) if rows else 0
         note = f"Phân tích {len(rows)} kỳ. Mỗi voter: SIZE vote của họ vs actual SIZE (baseline ~37.5%)"
-        return jsonify({'n': n, 'rows_analyzed': len(rows), 'voters': voter_list, 'note': note,
-                        'markov_abstain_rate': markov_abstain_rate,
-                        'markov_abstain_count': markov_abstain_count})
+        resp = {'n': n, 'rows_analyzed': len(rows), 'voters': voter_list, 'note': note,
+                'markov_abstain_rate': markov_abstain_rate,
+                'markov_abstain_count': markov_abstain_count}
+        if since:
+            resp['since'] = since
+        return jsonify(resp)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
