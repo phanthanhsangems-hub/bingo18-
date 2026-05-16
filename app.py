@@ -2617,7 +2617,7 @@ def checkpoint_api():
         row   = cur.fetchone()
         n_eval = int(row[0])
         n_wins = int(row[1] or 0)
-        # Pre-reg hypothesis #2: ml_controls vs ml_overridden
+        # Pre-reg hypothesis #1 + #2: ml_controls vs overridden + ML-LON specific
         cur.execute("""
             SELECT
               SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
@@ -2629,7 +2629,12 @@ def checkpoint_api():
                              (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END) AS over_t,
               SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
                              (p.vote_breakdown->>'final_size')
-                            AND pr.is_win_size THEN 1 ELSE 0 END)               AS over_w
+                            AND pr.is_win_size THEN 1 ELSE 0 END)               AS over_w,
+              SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                            AND p.vote_breakdown->>'final_size' = 'LON' THEN 1 ELSE 0 END) AS lon_t,
+              SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                            AND p.vote_breakdown->>'final_size' = 'LON'
+                            AND pr.is_win_size THEN 1 ELSE 0 END)               AS lon_w
             FROM predictions p
             JOIN prediction_results pr ON pr.prediction_id = p.id
             WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
@@ -2637,11 +2642,16 @@ def checkpoint_api():
               AND p.vote_breakdown->'all_votes'->>'ml' IS NOT NULL
         """, (CHECKPOINT_TS,))
         r2 = cur.fetchone()
-        ctrl_t, ctrl_w, over_t, over_w = (int(x or 0) for x in r2)
+        ctrl_t, ctrl_w, over_t, over_w, lon_t, lon_w = (int(x or 0) for x in r2)
         conn.close()
+        import math as _math
+        _B = 0.375
         wr_fresh  = round(n_wins / n_eval, 4) if n_eval > 0 else None
         wr_ctrl   = round(ctrl_w / ctrl_t, 4) if ctrl_t > 0 else None
         wr_over   = round(over_w / over_t, 4) if over_t > 0 else None
+        wr_lon    = round(lon_w  / lon_t,  4) if lon_t  > 0 else None
+        z_ctrl    = round((wr_ctrl - _B) / _math.sqrt(_B * (1 - _B) / ctrl_t), 2) if wr_ctrl and ctrl_t >= 10 else None
+        z_lon     = round((wr_lon  - _B) / _math.sqrt(_B * (1 - _B) / lon_t),  2) if wr_lon  and lon_t  >= 10 else None
         remain    = max(0, CHECKPOINT_N - n_fresh)
         eta_h     = round(remain / 10, 1)   # ~10 draws/h during game hours
         return jsonify({
@@ -2653,8 +2663,9 @@ def checkpoint_api():
             'eta_hours':   eta_h,
             'ready':       n_fresh >= CHECKPOINT_N,
             'progress':    round(min(n_fresh / CHECKPOINT_N, 1.0), 3),
-            'ml_controls': {'n': ctrl_t, 'wins': ctrl_w, 'wr': wr_ctrl},
+            'ml_controls':  {'n': ctrl_t, 'wins': ctrl_w, 'wr': wr_ctrl, 'z': z_ctrl},
             'ml_overridden': {'n': over_t, 'wins': over_w, 'wr': wr_over},
+            'ml_lon':       {'n': lon_t,  'wins': lon_w,  'wr': wr_lon,  'z': z_lon},
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500

@@ -1058,11 +1058,13 @@ async function updateCheckpoint() {
       wrEl.style.color=col;
     } else { wrEl.textContent=''; }
     const ctrlEl=document.getElementById('cp-ctrl');
-    const mc=d.ml_controls;
+    const mc=d.ml_controls, ml=d.ml_lon;
     if (mc&&mc.n>=5) {
       const cp=Math.round(mc.wr*100);
-      const z=((mc.wr-0.375)/Math.sqrt(0.375*0.625/mc.n)).toFixed(1);
-      ctrlEl.textContent='ctrl '+cp+'% (z='+z+')';
+      const zc=mc.z!=null?mc.z.toFixed(1):((mc.wr-0.375)/Math.sqrt(0.375*0.625/mc.n)).toFixed(1);
+      let ctrlTxt='ctrl '+cp+'% (z='+zc+')';
+      if (ml&&ml.n>=10&&ml.z!=null) ctrlTxt+=' · LON z='+ml.z.toFixed(1);
+      ctrlEl.textContent=ctrlTxt;
       ctrlEl.style.color=mc.wr<0.25?'var(--red)':mc.wr<0.375?'var(--gold)':'var(--green)';
     } else { ctrlEl.textContent=''; }
     const etaEl=document.getElementById('cp-eta');
