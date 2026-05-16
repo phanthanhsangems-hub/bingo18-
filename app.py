@@ -6766,6 +6766,7 @@ def _tg_cmd_checkpoint(conn, reply):
 
     ml_acc = defaultdict(lambda: {'w': 0, 't': 0})
     ctrl_w, ctrl_t, over_w, over_t = 0, 0, 0, 0
+    size_acc = defaultdict(lambda: {'w': 0, 't': 0})  # pre-reg #3: WR by predicted SIZE
     for ml_vote, final_size, is_win in eval_rows:
         if ml_vote:
             ml_acc[ml_vote]['t'] += 1
@@ -6778,6 +6779,10 @@ def _tg_cmd_checkpoint(conn, reply):
             else:
                 over_t += 1
                 over_w += (1 if is_win else 0)
+        if final_size:
+            size_acc[final_size]['t'] += 1
+            if is_win:
+                size_acc[final_size]['w'] += 1
 
     progress = min(n_fresh / CHECKPOINT_N, 1.0)
     filled   = round(progress * 20)
@@ -6845,6 +6850,16 @@ def _tg_cmd_checkpoint(conn, reply):
                 wr_o = over_w / over_t
                 io   = '🟢' if wr_o >= BASELINE else '🔴'
                 lines.append(f"  {io} overridden: {wr_o:.1%} (n={over_t})")
+
+        # Pre-reg hypothesis #3: WR by predicted SIZE (majority_size)
+        size_data = [(sz, size_acc[sz]) for sz in ['NHO', 'LON', 'HOA'] if size_acc[sz]['t'] >= 5]
+        if size_data:
+            lines.append("")
+            lines.append("📏 WR by pred SIZE (pre-reg #3):")
+            for sz, sd in size_data:
+                wr_s = sd['w'] / sd['t']
+                ic_s = '🟢' if wr_s >= BASELINE else '🔴'
+                lines.append(f"  {ic_s} {sz}: {wr_s:.1%} (n={sd['t']})")
     else:
         lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
 
