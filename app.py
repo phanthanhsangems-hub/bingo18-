@@ -2534,19 +2534,24 @@ def adaptive_state():
         if USE_POSTGRES:
             cur.execute("""
                 SELECT
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_nho,
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_hoa,
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_lon,
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS act_nho,
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_hoa,
-                    SUM(CASE WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_lon,
+                    SUM(CASE WHEN pred_sum <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_nho,
+                    SUM(CASE WHEN pred_sum BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_hoa,
+                    SUM(CASE WHEN pred_sum >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS pred_lon,
+                    SUM(CASE WHEN act_sum  <= 9  THEN 1 ELSE 0 END)::float / COUNT(*) AS act_nho,
+                    SUM(CASE WHEN act_sum  BETWEEN 10 AND 11 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_hoa,
+                    SUM(CASE WHEN act_sum  >= 12 THEN 1 ELSE 0 END)::float / COUNT(*) AS act_lon,
                     COUNT(*) AS n
-                FROM predictions p
-                JOIN prediction_results pr ON pr.prediction_id = p.id
-                WHERE p.model_name = 'majority_vote'
-                  AND pr.actual_numbers IS NOT NULL
-                ORDER BY p.draw_number DESC
-                LIMIT 100
+                FROM (
+                    SELECT
+                        (SELECT SUM(v::int) FROM json_array_elements_text(p.predicted_numbers::json) v) AS pred_sum,
+                        (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v)  AS act_sum
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.model_name = 'majority_vote'
+                      AND pr.actual_numbers IS NOT NULL
+                    ORDER BY p.draw_number DESC
+                    LIMIT 100
+                ) sub
             """)
             row = cur.fetchone()
             if row and row[6] and int(row[6]) >= 10:
