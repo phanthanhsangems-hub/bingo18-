@@ -1012,7 +1012,9 @@ async function loadVoterStats() {
   const noteEl=document.getElementById('voter-fresh-note');
   if (noteEl&&fresh?.rows_analyzed>=5) {
     noteEl.style.display='block';
-    noteEl.textContent=`Fresh col: ${fresh.rows_analyzed} kỳ post-checkpoint (SIZE vote accuracy)`;
+    let freshNote=`Fresh col: ${fresh.rows_analyzed} kỳ post-checkpoint (SIZE vote accuracy)`;
+    if (fresh.markov_abstain_rate!=null) freshNote+=` · markov abstain ${Math.round(fresh.markov_abstain_rate*100)}%`;
+    noteEl.textContent=freshNote;
   }
 }
 
