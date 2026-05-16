@@ -3934,20 +3934,48 @@ def daily_summary():
                 alert_section += f" · Gần nhất: {alert_recent_msg[:60]}"
             alert_section += "\n"
 
-        # Checkpoint progress (show until reached)
+        # Checkpoint progress (show until reached) — include fresh WR + ml_controls
         checkpoint_line = ""
         if _USE_PG:
+            import math as _math2
             try:
                 conn2 = db.get_connection()
                 cur2  = conn2.cursor()
                 cur2.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (_CHECKPOINT_TS,))
                 n_fresh = int(cur2.fetchone()[0])
+                # Fresh WR + ml_controls
+                cur2.execute("""
+                    SELECT COUNT(*),
+                           SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                                        (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                                        (p.vote_breakdown->>'final_size')
+                                        AND pr.is_win_size THEN 1 ELSE 0 END)
+                    FROM predictions p
+                    JOIN prediction_results pr ON pr.prediction_id = p.id
+                    WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+                      AND p.vote_breakdown IS NOT NULL
+                """, (_CHECKPOINT_TS,))
+                r2 = cur2.fetchone()
                 conn2.close()
-                if n_fresh < 200:
-                    pct = int(n_fresh / 200 * 100)
-                    checkpoint_line = f"🔬 Checkpoint: <b>{n_fresh}/200</b> ({pct}%) — chờ validate\n"
+                n_eval2  = int(r2[0] or 0)
+                n_wins2  = int(r2[1] or 0)
+                ctrl_t2  = int(r2[2] or 0)
+                ctrl_w2  = int(r2[3] or 0)
+                wr_f     = n_wins2 / n_eval2 if n_eval2 else None
+                wr_ctrl  = ctrl_w2 / ctrl_t2 if ctrl_t2 else None
+                wr_f_str = f" · WR {wr_f*100:.1f}%" if wr_f is not None else ""
+                ctrl_str = ""
+                if wr_ctrl is not None and ctrl_t2 >= 5:
+                    z_ctrl = (wr_ctrl - 0.375) / _math2.sqrt(0.375 * 0.625 / ctrl_t2)
+                    ctrl_icon = '🔴' if wr_ctrl < 0.30 else ('🟡' if wr_ctrl < 0.375 else '🟢')
+                    ctrl_str = f" · {ctrl_icon}ctrl {wr_ctrl*100:.0f}%(z{z_ctrl:+.1f})"
+                if n_fresh < _CHECKPOINT_N:
+                    pct = int(n_fresh / _CHECKPOINT_N * 100)
+                    checkpoint_line = f"🔬 Checkpoint: <b>{n_fresh}/{_CHECKPOINT_N}</b> ({pct}%){wr_f_str}{ctrl_str}\n"
                 else:
-                    checkpoint_line = "✅ Checkpoint 200/200 — sẵn sàng validate!\n"
+                    checkpoint_line = f"✅ Checkpoint {_CHECKPOINT_N}/{_CHECKPOINT_N}{wr_f_str}{ctrl_str} — sẵn sàng!\n"
             except Exception:
                 pass
 
