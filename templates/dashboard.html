@@ -422,6 +422,7 @@ footer a:hover { opacity: 1; }
     <div id="cp-bar-wrap"><div id="cp-bar" style="width:0%"></div></div>
     <span id="cp-pct">0 / 200</span>
     <span id="cp-wr" style="color:var(--muted);font-size:12px"></span>
+    <span id="cp-ctrl" style="color:var(--muted);font-size:12px"></span>
     <span id="cp-eta" style="color:var(--muted);font-size:12px"></span>
   </div>
 
@@ -1035,6 +1036,13 @@ async function updateCheckpoint() {
       wrEl.textContent='WR '+wrPct+'%';
       wrEl.style.color=col;
     } else { wrEl.textContent=''; }
+    const ctrlEl=document.getElementById('cp-ctrl');
+    const mc=d.ml_controls;
+    if (mc&&mc.n>=5) {
+      const cp=Math.round(mc.wr*100);
+      ctrlEl.textContent='ctrl '+cp+'%';
+      ctrlEl.style.color=mc.wr<0.25?'var(--red)':mc.wr<0.375?'var(--gold)':'var(--green)';
+    } else { ctrlEl.textContent=''; }
     const etaEl=document.getElementById('cp-eta');
     if (d.eta_hours>0) {
       const etaStr=d.eta_hours<1?Math.round(d.eta_hours*60)+'m':d.eta_hours+'h';

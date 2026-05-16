@@ -2565,10 +2565,33 @@ def checkpoint_api():
         row   = cur.fetchone()
         n_eval = int(row[0])
         n_wins = int(row[1] or 0)
+        # Pre-reg hypothesis #2: ml_controls vs ml_overridden
+        cur.execute("""
+            SELECT
+              SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                             (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END) AS ctrl_t,
+              SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
+                             (p.vote_breakdown->>'final_size')
+                            AND pr.is_win_size THEN 1 ELSE 0 END)               AS ctrl_w,
+              SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
+                             (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END) AS over_t,
+              SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') <>
+                             (p.vote_breakdown->>'final_size')
+                            AND pr.is_win_size THEN 1 ELSE 0 END)               AS over_w
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+              AND p.vote_breakdown IS NOT NULL
+              AND p.vote_breakdown->'all_votes'->>'ml' IS NOT NULL
+        """, (CHECKPOINT_TS,))
+        r2 = cur.fetchone()
+        ctrl_t, ctrl_w, over_t, over_w = (int(x or 0) for x in r2)
         conn.close()
-        wr_fresh = round(n_wins / n_eval, 4) if n_eval > 0 else None
-        remain   = max(0, CHECKPOINT_N - n_fresh)
-        eta_h    = round(remain / 10, 1)   # ~10 draws/h during game hours
+        wr_fresh  = round(n_wins / n_eval, 4) if n_eval > 0 else None
+        wr_ctrl   = round(ctrl_w / ctrl_t, 4) if ctrl_t > 0 else None
+        wr_over   = round(over_w / over_t, 4) if over_t > 0 else None
+        remain    = max(0, CHECKPOINT_N - n_fresh)
+        eta_h     = round(remain / 10, 1)   # ~10 draws/h during game hours
         return jsonify({
             'n_fresh':     n_fresh,
             'n_target':    CHECKPOINT_N,
@@ -2578,6 +2601,8 @@ def checkpoint_api():
             'eta_hours':   eta_h,
             'ready':       n_fresh >= CHECKPOINT_N,
             'progress':    round(min(n_fresh / CHECKPOINT_N, 1.0), 3),
+            'ml_controls': {'n': ctrl_t, 'wins': ctrl_w, 'wr': wr_ctrl},
+            'ml_overridden': {'n': over_t, 'wins': over_w, 'wr': wr_over},
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -6628,24 +6653,34 @@ def _tg_cmd_checkpoint(conn, reply):
 
     cur.execute("""
         SELECT p.vote_breakdown->'all_votes'->>'ml' AS ml_vote,
+               p.vote_breakdown->>'final_size'       AS final_size,
                pr.is_win_size
         FROM predictions p
         JOIN prediction_results pr ON pr.prediction_id = p.id
         WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+          AND p.vote_breakdown IS NOT NULL
         ORDER BY p.draw_number DESC
     """, (CHECKPOINT_TS,))
     eval_rows = cur.fetchall()
 
     n_eval = len(eval_rows)
-    n_wins = sum(1 for _, w in eval_rows if w)
+    n_wins = sum(1 for _, _, w in eval_rows if w)
     wr_fresh = n_wins / n_eval if n_eval else None
 
     ml_acc = defaultdict(lambda: {'w': 0, 't': 0})
-    for ml_vote, is_win in eval_rows:
+    ctrl_w, ctrl_t, over_w, over_t = 0, 0, 0, 0
+    for ml_vote, final_size, is_win in eval_rows:
         if ml_vote:
             ml_acc[ml_vote]['t'] += 1
             if is_win:
                 ml_acc[ml_vote]['w'] += 1
+        if ml_vote and final_size:
+            if ml_vote == final_size:
+                ctrl_t += 1
+                ctrl_w += (1 if is_win else 0)
+            else:
+                over_t += 1
+                over_w += (1 if is_win else 0)
 
     progress = min(n_fresh / CHECKPOINT_N, 1.0)
     filled   = round(progress * 20)
@@ -6689,15 +6724,30 @@ def _tg_cmd_checkpoint(conn, reply):
                 continue
             wr_sz   = a['w'] / a['t']
             icon    = '✅' if wr_sz >= BASELINE else '❌'
-            signal  = ' ← pre-registered signal' if sz == 'LON' else ''
+            signal  = ' ← pre-reg #1' if sz == 'LON' else ''
             lines.append(f"  {icon} {sz}: {wr_sz:.1%} (n={a['t']}){signal}")
 
         ml_lon = ml_acc.get('LON', {'w': 0, 't': 0})
         if ml_lon['t'] >= 10:
             wr_lon = ml_lon['w'] / ml_lon['t']
             z = (wr_lon - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ml_lon['t'])
-            act = " → CAN THIỆP" if z <= -2.0 else " (chờ thêm)" if z > -2.0 else ""
-            lines += ["", f"   z-score ML LON: <b>{z:+.2f}</b>  (ngưỡng ≤−2.0){act}"]
+            act = " → CAN THIỆP" if z <= -2.0 and n_fresh >= CHECKPOINT_N else " (chờ n=200)"
+            lines += ["", f"   z ML LON: <b>{z:+.2f}</b>  (≤−2.0 + n=200){act}"]
+
+        # Pre-reg hypothesis #2: ml_controls vs ml_overridden
+        if ctrl_t >= 5 or over_t >= 5:
+            lines.append("")
+            lines.append("📐 ML controls vs overridden (pre-reg #2):")
+            if ctrl_t >= 5:
+                wr_c = ctrl_w / ctrl_t
+                z_c  = (wr_c - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ctrl_t)
+                ic   = '🔴' if wr_c < BASELINE else '🟢'
+                act2 = " → CAN THIỆP" if z_c <= -2.0 and n_fresh >= CHECKPOINT_N else " (chờ n=200)"
+                lines.append(f"  {ic} controls: {wr_c:.1%} (n={ctrl_t}, z={z_c:+.2f}){act2}")
+            if over_t >= 5:
+                wr_o = over_w / over_t
+                io   = '🟢' if wr_o >= BASELINE else '🔴'
+                lines.append(f"  {io} overridden: {wr_o:.1%} (n={over_t})")
     else:
         lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
 
