@@ -6881,8 +6881,11 @@ def _tg_cmd_checkpoint(conn, reply):
         if ml_lon['t'] >= 10:
             wr_lon = ml_lon['w'] / ml_lon['t']
             z = (wr_lon - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ml_lon['t'])
-            act = " → CAN THIỆP" if z <= -2.0 and n_fresh >= CHECKPOINT_N else " (chờ n=200)"
-            lines += ["", f"   z ML LON: <b>{z:+.2f}</b>  (≤−2.0 + n=200){act}"]
+            if z <= -2.0 and n_fresh >= CHECKPOINT_N:
+                act = " → <b>SHIP P171: redirect ml LON→NHO</b>"
+            else:
+                act = f" (cần z≤−2.0, hiện {z:+.2f})" if n_fresh < CHECKPOINT_N else f" (z={z:+.2f} chưa đủ)"
+            lines += ["", f"   z ML LON: <b>{z:+.2f}</b>  (pre-reg #1){act}"]
 
         # Pre-reg hypothesis #2: ml_controls vs ml_overridden
         if ctrl_t >= 5 or over_t >= 5:
@@ -6892,7 +6895,10 @@ def _tg_cmd_checkpoint(conn, reply):
                 wr_c = ctrl_w / ctrl_t
                 z_c  = (wr_c - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ctrl_t)
                 ic   = '🔴' if wr_c < BASELINE else '🟢'
-                act2 = " → CAN THIỆP" if z_c <= -2.0 and n_fresh >= CHECKPOINT_N else " (chờ n=200)"
+                if z_c <= -2.0 and n_fresh >= CHECKPOINT_N:
+                    act2 = " → <b>SHIP P171: xóa ml voter</b>"
+                else:
+                    act2 = f" (cần z≤−2.0+n=200, z={z_c:+.2f})"
                 lines.append(f"  {ic} controls: {wr_c:.1%} (n={ctrl_t}, z={z_c:+.2f}){act2}")
             if over_t >= 5:
                 wr_o = over_w / over_t
@@ -6904,10 +6910,20 @@ def _tg_cmd_checkpoint(conn, reply):
         if size_data:
             lines.append("")
             lines.append("📏 WR by pred SIZE (pre-reg #3):")
+            sz_wrs = {}
             for sz, sd in size_data:
                 wr_s = sd['w'] / sd['t']
                 ic_s = '🟢' if wr_s >= BASELINE else '🔴'
                 lines.append(f"  {ic_s} {sz}: {wr_s:.1%} (n={sd['t']})")
+                sz_wrs[sz] = wr_s
+            # Action hint when LON WR is significantly below NHO on sufficient data
+            nho_t = size_acc['NHO']['t']
+            lon_t = size_acc['LON']['t']
+            if nho_t >= 20 and lon_t >= 20 and n_fresh >= CHECKPOINT_N:
+                nho_wr = sz_wrs.get('NHO', 0)
+                lon_wr = sz_wrs.get('LON', 0)
+                if lon_wr < nho_wr - 0.08:
+                    lines.append(f"  → <b>SHIP P172: block LON majority predictions</b>")
     else:
         lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
 
