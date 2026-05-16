@@ -4978,8 +4978,10 @@ def _tg_cmd_abstain(conn, reply):
 
 
 # ── Telegram /voters ──────────────────────────────────────────
-def _tg_cmd_voters(conn, reply, n: int = 200):
-    """P99: Compact voter table — overall WR, per-SIZE WR, avg conf, decay, streak."""
+def _tg_cmd_voters(conn, reply, n: int = 200, since: str = None):
+    """P99: Compact voter table — overall WR, per-SIZE WR, avg conf, decay, streak.
+    Pass since=timestamp to filter to fresh-only data (post-checkpoint mode).
+    """
     import json as _json
     from collections import defaultdict
     cur = conn.cursor()
@@ -4990,18 +4992,33 @@ def _tg_cmd_voters(conn, reply, n: int = 200):
         reply("⚠️ Chỉ hỗ trợ PostgreSQL.")
         return
 
-    cur.execute("""
-        SELECT p.vote_breakdown,
-            CASE
-                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
-                WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
-                ELSE 'LON'
-            END AS actual_size
-        FROM predictions p
-        JOIN prediction_results pr ON pr.prediction_id = p.id
-        WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
-        ORDER BY p.draw_number DESC LIMIT %s
-    """, (n,))
+    if since:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+              AND p.created_at > %s
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (since, n))
+    else:
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.vote_breakdown IS NOT NULL AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (n,))
     rows = cur.fetchall()
     if not rows:
         reply("⚠️ Chưa đủ dữ liệu vote_breakdown.")
@@ -5056,7 +5073,8 @@ def _tg_cmd_voters(conn, reply, n: int = 200):
     # Include any voters not in fixed order
     all_voters = VOTER_ORDER + [v for v in acc if v not in VOTER_ORDER]
 
-    lines = [f"🗳️ <b>VOTERS v2</b> · {len(rows)} kỳ gần nhất", "━━━━━━━━━━━━━━━━━━"]
+    fresh_tag = " · 🔬 FRESH post-checkpoint" if since else ""
+    lines = [f"🗳️ <b>VOTERS v2</b> · {len(rows)} kỳ{fresh_tag}", "━━━━━━━━━━━━━━━━━━"]
     SIZE_ICON = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
 
     for vname in all_voters:
@@ -7020,7 +7038,7 @@ def telegram_webhook():
                 "/predict  — Dự đoán kỳ tiếp theo\n"
                 "/winrate  — Rolling win rate + streak\n"
                 "/history  — 10 kỳ gần nhất\n"
-                "/voters [N] — WR + per-SIZE WR + conf + decay per voter (mặc định 200 kỳ)\n"
+                "/voters [N|fresh] — WR + per-SIZE WR + conf + decay per voter; 'fresh' → post-checkpoint only\n"
                 "/abstain  — Markov abstain rate + SIZE distribution\n"
                 "/compare [N] — Ranked voter WR bảng (mặc định 100 kỳ)\n"
                 "/stats    — Thống kê tổng hợp\n"
@@ -7051,8 +7069,10 @@ def telegram_webhook():
                     _tg_cmd_winrate(conn2, reply)
                 elif cmd == "/voters":
                     parts = text_msg.split()
+                    fresh_mode = any(p.lower() == 'fresh' for p in parts[1:])
                     n_v = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 200
-                    _tg_cmd_voters(conn2, reply, n_v)
+                    _tg_cmd_voters(conn2, reply, n_v,
+                                   since=_CHECKPOINT_TS if fresh_mode else None)
                 elif cmd == "/abstain":
                     _tg_cmd_abstain(conn2, reply)
                 elif cmd == "/stats":
