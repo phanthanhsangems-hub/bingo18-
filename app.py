@@ -3970,7 +3970,7 @@ def daily_summary():
                 cur2  = conn2.cursor()
                 cur2.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (_CHECKPOINT_TS,))
                 n_fresh = int(cur2.fetchone()[0])
-                # Fresh WR + ml_controls
+                # Fresh WR + ml_controls + ML-LON
                 cur2.execute("""
                     SELECT COUNT(*),
                            SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END),
@@ -3978,6 +3978,11 @@ def daily_summary():
                                         (p.vote_breakdown->>'final_size') THEN 1 ELSE 0 END),
                            SUM(CASE WHEN (p.vote_breakdown->'all_votes'->>'ml') =
                                         (p.vote_breakdown->>'final_size')
+                                        AND pr.is_win_size THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                                        AND p.vote_breakdown->>'final_size' = 'LON' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN p.vote_breakdown->'all_votes'->>'ml' = 'LON'
+                                        AND p.vote_breakdown->>'final_size' = 'LON'
                                         AND pr.is_win_size THEN 1 ELSE 0 END)
                     FROM predictions p
                     JOIN prediction_results pr ON pr.prediction_id = p.id
@@ -3990,6 +3995,8 @@ def daily_summary():
                 n_wins2  = int(r2[1] or 0)
                 ctrl_t2  = int(r2[2] or 0)
                 ctrl_w2  = int(r2[3] or 0)
+                lon_t2   = int(r2[4] or 0)
+                lon_w2   = int(r2[5] or 0)
                 wr_f     = n_wins2 / n_eval2 if n_eval2 else None
                 wr_ctrl  = ctrl_w2 / ctrl_t2 if ctrl_t2 else None
                 wr_f_str = f" · WR {wr_f*100:.1f}%" if wr_f is not None else ""
@@ -3998,6 +4005,10 @@ def daily_summary():
                     z_ctrl = (wr_ctrl - 0.375) / _math2.sqrt(0.375 * 0.625 / ctrl_t2)
                     ctrl_icon = '🔴' if wr_ctrl < 0.30 else ('🟡' if wr_ctrl < 0.375 else '🟢')
                     ctrl_str = f" · {ctrl_icon}ctrl {wr_ctrl*100:.0f}%(z{z_ctrl:+.1f})"
+                if lon_t2 >= 10:
+                    wr_lon2 = lon_w2 / lon_t2
+                    z_lon2  = (wr_lon2 - 0.375) / _math2.sqrt(0.375 * 0.625 / lon_t2)
+                    ctrl_str += f" LON z{z_lon2:+.1f}"
                 if n_fresh < _CHECKPOINT_N:
                     pct = int(n_fresh / _CHECKPOINT_N * 100)
                     checkpoint_line = f"🔬 Checkpoint: <b>{n_fresh}/{_CHECKPOINT_N}</b> ({pct}%){wr_f_str}{ctrl_str}\n"
