@@ -2557,16 +2557,25 @@ def checkpoint_api():
         cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (CHECKPOINT_TS,))
         n_fresh = int(cur.fetchone()[0])
         cur.execute("""
-            SELECT COUNT(*) FROM predictions p
+            SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
+            FROM predictions p
             JOIN prediction_results pr ON pr.prediction_id = p.id
             WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
         """, (CHECKPOINT_TS,))
-        n_eval = int(cur.fetchone()[0])
+        row   = cur.fetchone()
+        n_eval = int(row[0])
+        n_wins = int(row[1] or 0)
         conn.close()
+        wr_fresh = round(n_wins / n_eval, 4) if n_eval > 0 else None
+        remain   = max(0, CHECKPOINT_N - n_fresh)
+        eta_h    = round(remain / 10, 1)   # ~10 draws/h during game hours
         return jsonify({
             'n_fresh':     n_fresh,
             'n_target':    CHECKPOINT_N,
             'n_evaluated': n_eval,
+            'n_wins':      n_wins,
+            'wr_fresh':    wr_fresh,
+            'eta_hours':   eta_h,
             'ready':       n_fresh >= CHECKPOINT_N,
             'progress':    round(min(n_fresh / CHECKPOINT_N, 1.0), 3),
         })
