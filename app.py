@@ -3842,6 +3842,23 @@ def daily_summary():
                 alert_section += f" · Gần nhất: {alert_recent_msg[:60]}"
             alert_section += "\n"
 
+        # Checkpoint progress (show until reached)
+        checkpoint_line = ""
+        if _USE_PG:
+            try:
+                conn2 = db.get_connection()
+                cur2  = conn2.cursor()
+                cur2.execute("SELECT COUNT(*) FROM predictions WHERE created_at > '2026-05-15 16:15:00'")
+                n_fresh = int(cur2.fetchone()[0])
+                conn2.close()
+                if n_fresh < 200:
+                    pct = int(n_fresh / 200 * 100)
+                    checkpoint_line = f"🔬 Checkpoint: <b>{n_fresh}/200</b> ({pct}%) — chờ validate\n"
+                else:
+                    checkpoint_line = "✅ Checkpoint 200/200 — sẵn sàng validate!\n"
+            except Exception:
+                pass
+
         msg = (
             f"{status_icon} <b>TỔNG KẾT {now_vn.strftime('%d/%m/%Y')}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
@@ -3860,6 +3877,7 @@ def daily_summary():
             f"{drift_section}"
             f"{excess_line}"
             f"{alert_section}"
+            f"{checkpoint_line}"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"20 kỳ cuối: {trail}\n"
             f"🕐 {now_vn.strftime('%H:%M')} VN"
