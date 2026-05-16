@@ -6910,12 +6910,14 @@ def _tg_cmd_checkpoint(conn, reply):
             signal  = ' ← pre-reg #1' if sz == 'LON' else ''
             lines.append(f"  {icon} {sz}: {wr_sz:.1%} (n={a['t']}){signal}")
 
+        ship_p171 = ship_p172 = False
         ml_lon = ml_acc.get('LON', {'w': 0, 't': 0})
         if ml_lon['t'] >= 10:
             wr_lon = ml_lon['w'] / ml_lon['t']
             z = (wr_lon - BASELINE) / _math.sqrt(BASELINE * (1 - BASELINE) / ml_lon['t'])
             if z <= -2.0 and n_fresh >= CHECKPOINT_N:
                 act = " → <b>SHIP P171: redirect ml LON→NHO</b>"
+                ship_p171 = True
             else:
                 act = f" (cần z≤−2.0, hiện {z:+.2f})" if n_fresh < CHECKPOINT_N else f" (z={z:+.2f} chưa đủ)"
             lines += ["", f"   z ML LON: <b>{z:+.2f}</b>  (pre-reg #1){act}"]
@@ -6930,6 +6932,7 @@ def _tg_cmd_checkpoint(conn, reply):
                 ic   = '🔴' if wr_c < BASELINE else '🟢'
                 if z_c <= -2.0 and n_fresh >= CHECKPOINT_N:
                     act2 = " → <b>SHIP P171: xóa ml voter</b>"
+                    ship_p171 = True
                 else:
                     act2 = f" (cần z≤−2.0+n=200, z={z_c:+.2f})"
                 lines.append(f"  {ic} controls: {wr_c:.1%} (n={ctrl_t}, z={z_c:+.2f}){act2}")
@@ -6957,6 +6960,20 @@ def _tg_cmd_checkpoint(conn, reply):
                 lon_wr = sz_wrs.get('LON', 0)
                 if lon_wr < nho_wr - 0.08:
                     lines.append(f"  → <b>SHIP P172: block LON majority predictions</b>")
+                    ship_p172 = True
+
+        # Conclusion block when checkpoint is complete
+        if ready and n_eval > 0:
+            lines.append("")
+            lines.append("━━━━━━━━━━━━━━━━━━")
+            if ship_p171 or ship_p172:
+                lines.append("🚨 <b>KẾT LUẬN: CÓ THAY ĐỔI CẦN SHIP (xem hint trên)</b>")
+            else:
+                wr_delta = (wr_fresh - BASELINE) * 100 if wr_fresh else 0
+                delta_str = f"+{wr_delta:.1f}pp" if wr_delta >= 0 else f"{wr_delta:.1f}pp"
+                lines.append(f"✅ <b>KẾT LUẬN: KHÔNG CẦN THAY ĐỔI</b>")
+                lines.append(f"   WR fresh {wr_fresh:.1%} ({delta_str} vs baseline) — hệ thống ổn định")
+                lines.append(f"   3/3 pre-reg hypothesis không đạt ngưỡng → giữ nguyên thuật toán")
     else:
         lines.append("📈 Chưa có kết quả  (game chưa mở hoặc chưa sync)")
 
