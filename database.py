@@ -790,7 +790,8 @@ class DatabaseManager:
 
             cur.execute("""
                 SELECT model_name, win_rate, total_predictions
-                FROM model_stats WHERE window_size=100 ORDER BY win_rate DESC
+                FROM model_stats WHERE window_size=100 AND total_predictions > 0
+                ORDER BY win_rate DESC
             """)
             model_perf = [{'model': r[0], 'win_rate': r[1], 'total': r[2]}
                           for r in cur.fetchall()]
