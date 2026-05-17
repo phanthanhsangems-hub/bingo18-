@@ -78,11 +78,13 @@ body {
 }
 
 /* ── COLOURS ── */
-.good { color: var(--green) !important; }
-.warn { color: var(--gold)  !important; }
-.bad  { color: var(--red)   !important; }
-.cyan { color: var(--cyan)  !important; }
-.gold { color: var(--gold)  !important; }
+.good    { color: var(--green)   !important; }
+.warn    { color: var(--gold)    !important; }
+.bad     { color: var(--red)     !important; }
+.cyan    { color: var(--cyan)    !important; }
+.gold    { color: var(--gold)    !important; }
+.magenta { color: var(--magenta) !important; }
+.purple  { color: var(--purple)  !important; }
 
 /* ── HEADER ── */
 .header {
@@ -126,6 +128,7 @@ body {
   border-radius: var(--rs); font-size: 13px;
 }
 #checkpoint-banner.visible { display: flex; }
+#checkpoint-banner.done { background: rgba(0,224,122,.07); border-color: rgba(0,224,122,.3); }
 #cp-bar-wrap { flex: 1; height: 5px; background: rgba(255,255,255,.08); border-radius: 3px; overflow: hidden; }
 #cp-bar { height: 100%; background: var(--cyan); border-radius: 3px; transition: width .5s ease; }
 #cp-pct { font-weight: 600; color: var(--cyan); white-space: nowrap; }
@@ -204,7 +207,7 @@ body {
 
 /* CONFIDENCE */
 .conf-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin-bottom: 14px; }
-.gauge-wrap { position: relative; display: inline-flex; margin: 0 auto; display: block; text-align: center; margin-bottom: 16px; }
+.gauge-wrap { position: relative; display: block; text-align: center; margin-bottom: 16px; }
 .gauge-wrap svg { width: 150px; height: 150px; }
 circle.track { stroke: rgba(255,255,255,.07); }
 circle.fill {
@@ -354,6 +357,10 @@ circle.fill {
 .nchip.n6 { background: rgba(224,64,251,.16); color: #e040fb; }
 [data-theme="light"] .nchip.n2 { color: #a07800; }
 [data-theme="light"] .nchip.n4 { color: #0077a0; }
+[data-theme="light"] .digit-box.digit-n2 { color: #a07800; border-color: rgba(160,120,0,.4); }
+[data-theme="light"] .digit-box.digit-n4 { color: #0077a0; border-color: rgba(0,119,160,.4); }
+[data-theme="light"] body { background-image: none; }
+[data-theme="light"] .star { display: none; }
 .nchip.hit { background: rgba(0,229,255,.25); color: var(--cyan); box-shadow: 0 0 8px rgba(0,229,255,.5); }
 .verdict {
   display: inline-block; padding: 2px 9px; border-radius: 4px;
@@ -379,6 +386,25 @@ circle.fill {
 .lc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 7px; }
 .lc-lbl  { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
 .lc-bot  { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+/* ── MULTI-PREVIEW ── */
+.mp-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.mp-slot { flex: 1; min-width: 80px; background: rgba(255,255,255,.03); border: 1px solid var(--border); border-radius: var(--rs); padding: 10px 12px; }
+.mp-draw { font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+.mp-sz { font-size: 14px; font-weight: 700; margin-bottom: 2px; }
+.mp-sz.nho { color: var(--cyan); }
+.mp-sz.hoa { color: var(--gold); }
+.mp-sz.lon { color: var(--magenta); }
+.mp-method { font-size: 10px; color: var(--dim); margin-bottom: 7px; }
+.mp-bars { display: flex; flex-direction: column; gap: 4px; }
+.mp-brow { display: flex; align-items: center; gap: 5px; font-size: 10px; }
+.mp-blbl { width: 22px; color: var(--muted); }
+.mp-btrack { flex: 1; height: 5px; background: rgba(255,255,255,.06); border-radius: 3px; overflow: hidden; }
+.mp-bfill { height: 100%; border-radius: 3px; transition: width .5s ease; }
+.mp-bfill.nho { background: var(--cyan); }
+.mp-bfill.hoa { background: var(--gold); }
+.mp-bfill.lon { background: var(--magenta); }
+.mp-bpct { width: 26px; text-align: right; color: var(--dim); }
 
 /* ── FOOTER ── */
 footer {
@@ -518,6 +544,12 @@ footer a:hover { opacity: 1; }
     </div>
   </div>
 
+  <!-- MULTI PREVIEW -->
+  <div class="card" id="multi-preview-card" style="display:none;margin-bottom:12px">
+    <div class="panel-ttl">Dự đoán đa kỳ <span style="color:var(--dim);font-size:11px;font-weight:400;text-transform:none;letter-spacing:0">· N+1 ML / N+2,3 Markov</span></div>
+    <div class="mp-row" id="mp-row"></div>
+  </div>
+
   <!-- QUICK STATS -->
   <div class="stats-row">
     <div class="card stat-card">
@@ -528,6 +560,7 @@ footer a:hover { opacity: 1; }
     <div class="card stat-card">
       <div class="num" id="today-wl" style="font-size:17px;line-height:1.5">---</div>
       <div class="lbl">Hôm nay</div>
+      <div class="note" id="today-best" style="display:none"></div>
     </div>
     <div class="card stat-card">
       <div class="num" id="wins-last50-stat" style="font-size:17px;line-height:1.5">--</div>
@@ -554,6 +587,7 @@ footer a:hover { opacity: 1; }
       <div id="sd-hoa" class="sd-row"></div>
       <div id="sd-lon" class="sd-row"></div>
       <div id="sd-bias-note" class="sd-note"></div>
+      <div id="sd-acc-row" class="sd-note" style="display:none"></div>
     </div>
 
     <div class="card">
@@ -620,7 +654,6 @@ let countdownValue = 30;
 let allPredictions = [];
 let currentFilter = 'all';
 let _nextDrawTime = null;
-let TRANSITION_PROBS = {}, TRANSITION_TOP_SUMS = {};
 
 // ── Helpers ──────────────────────────────────────────────────
 function formatDraw(n) { return n ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '------'; }
@@ -658,7 +691,7 @@ async function fetchJSON(path) {
 
 // ── Clock / Countdown ────────────────────────────────────────
 function updateClock() {
-  updateElem('current-time', new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',hour12:false}));
+  updateElem('current-time', new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Ho_Chi_Minh'}));
 }
 function tickCountdown() {
   const eta = document.getElementById('refresh-eta');
@@ -704,7 +737,15 @@ async function loadNextPrediction() {
   updateElem('pred-model', (data.model_name||'---').toUpperCase().replace('_NUMBER',''));
   const sum = nums.reduce((a,b)=>a+b,0);
   updateElem('pred-sum', sum);
-  updateElem('pred-size', sizeOf(sum));
+  const szEl = document.getElementById('pred-size');
+  if (szEl) {
+    const _SZC = {NHỎ:'cyan',HÒA:'gold',LỚN:'magenta'};
+    const szTxt = sizeOf(sum);
+    const changed = szEl.textContent!==szTxt;
+    szEl.textContent = szTxt;
+    szEl.className = 'v ' + (_SZC[szTxt]||'');
+    if (changed) { szEl.classList.add('update-pulse'); setTimeout(()=>szEl.classList.remove('update-pulse'),600); }
+  }
 
   const conf = data.confidence||0;
   updateElem('conf-value', (Math.round(conf*1000)/10).toFixed(1));
@@ -722,6 +763,19 @@ async function loadNextPrediction() {
   const vbAdapt = document.getElementById('vb-adaptive');
   if (vb&&vb.all_votes&&vbPanel&&vbWrap) {
     const SL = {NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+    // Update Markov field to show actual vote, not state count
+    const markovEl = document.getElementById('pred-markov');
+    if (markovEl) {
+      const _MC = {NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--magenta)'};
+      const mvote = vb.all_votes['markov'];
+      if (mvote) {
+        markovEl.textContent = SL[mvote]||mvote;
+        markovEl.style.color = _MC[mvote]||'';
+      } else if (vb.markov_abstained) {
+        markovEl.textContent = 'abstain';
+        markovEl.style.color = 'var(--dim)';
+      }
+    }
     const tally = {NHO:0,HOA:0,LON:0};
     const det = vb.all_votes_detail||{};
     const win = vb.majority_size||'';
@@ -798,7 +852,12 @@ async function loadLearningStatus() {
   const data = await fetchJSON('/api/learning-status');
   if (!data) return;
   updateElem('learned-24h', (data.learned_last_24h||0)+' kỳ');
-  updateElem('wins-24h', Math.round((data.win_rate_last_24h||0)*100)+'%');
+  const w24=data.total_wins_24h||0, n24=data.learned_last_24h||0;
+  const wr24El=document.getElementById('wins-24h');
+  if (wr24El) {
+    wr24El.textContent = n24>=5 ? `${w24}/${n24}` : Math.round((data.win_rate_last_24h||0)*100)+'%';
+    wr24El.className = 'v '+(data.win_rate_last_24h>=0.375?'good':data.win_rate_last_24h>=0.30?'warn':'bad');
+  }
   const wr50=data.win_rate_last_50;
   if (typeof wr50==='number') {
     const p=Math.round(wr50*100);
@@ -813,17 +872,6 @@ async function loadLearningStatus() {
       note.className='note '+(p>=37.5?'good':'warn');
     }
   }
-  updateElem('pred-markov', data.markov_states_learned||0);
-  try {
-    const pdata=await fetchJSON('/api/predictions?limit=20');
-    const bar=document.getElementById('wl-bar');
-    if (bar&&pdata?.length) {
-      bar.innerHTML=[...pdata].reverse().map(p=>{
-        const cls=(p.actual_numbers?.length)?(p.is_win||p.is_win_size?'win':'loss'):'pend';
-        return `<span class="wl-dot ${cls}" title="#${p.draw_number}"></span>`;
-      }).join('');
-    }
-  } catch(_) {}
   const sk=data.current_streak, st=data.current_streak_type;
   if (sk&&st) {
     const el=document.getElementById('current-streak');
@@ -861,14 +909,35 @@ async function loadPredictions() {
   updateElem('count-all',   allPredictions.filter(p=>p._hasR).length);
   updateElem('count-3',     allPredictions.filter(p=>p._hasR&&p._mc===3).length);
   updateElem('count-2plus', allPredictions.filter(p=>p._hasR&&p._mc>=2).length);
-  updateElem('count-win',   allPredictions.filter(p=>p.is_win===true).length);
-  updateElem('count-loss',  allPredictions.filter(p=>p.is_win===false).length);
+  updateElem('count-win',   allPredictions.filter(p=>(p.is_win_size!=null?p.is_win_size:p.is_win)===true).length);
+  updateElem('count-loss',  allPredictions.filter(p=>(p.is_win_size!=null?p.is_win_size:p.is_win)===false).length);
+  // WL bar — 20 most recent, oldest left
+  const wlBar=document.getElementById('wl-bar');
+  if (wlBar) {
+    wlBar.innerHTML=[...allPredictions].slice(0,20).reverse().map(p=>{
+      const cls=p._hasR?((p.is_win_size!=null?p.is_win_size:p.is_win)?'win':'loss'):'pend';
+      const ps=p.predicted_numbers?.length?sizeOf(p.predicted_numbers.reduce((a,b)=>a+b,0)):'?';
+      const as=p._hasR?sizeOf(p.actual_numbers.reduce((a,b)=>a+b,0)):'';
+      const tip='#'+p.draw_number+' '+ps+(p._hasR&&as&&as!==ps?'→'+as:'')+(p._hasR?' '+(p.is_win_size?'WIN':'THUA'):'');
+      return `<span class="wl-dot ${cls}" title="${tip}"></span>`;
+    }).join('');
+  }
   let tw=0, tl=0;
-  const today=new Date().toISOString().slice(0,10);
+  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'});
   data.forEach(p=>{
-    if (p.prediction_time?.slice(0,10)===today) { if (p.is_win===true) tw++; else if (p.is_win===false) tl++; }
+    const pDate=p.prediction_time?new Date(p.prediction_time.replace(' ','T')+'Z').toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}):'';
+    if (pDate===today) {
+      const w=p.is_win_size!=null?p.is_win_size:p.is_win;
+      if (w===true) tw++; else if (w===false) tl++;
+    }
   });
-  updateElem('today-wl', `${tw}W · ${tl}L`);
+  const todayEl=document.getElementById('today-wl');
+  if (todayEl) {
+    const todayTxt=`${tw}W · ${tl}L`;
+    if (todayEl.textContent!==todayTxt) { todayEl.textContent=todayTxt; todayEl.classList.add('update-pulse'); setTimeout(()=>todayEl.classList.remove('update-pulse'),600); }
+    const tot=tw+tl;
+    todayEl.style.color=tot<3?'':tw/tot>=0.375?'var(--green)':tw/tot>=0.25?'var(--gold)':'var(--red)';
+  }
   renderLog();
 }
 function renderLog() {
@@ -878,8 +947,8 @@ function renderLog() {
   let filt=allPredictions;
   if (currentFilter==='3')     filt=allPredictions.filter(p=>p._hasR&&p._mc===3);
   else if (currentFilter==='2plus') filt=allPredictions.filter(p=>p._hasR&&p._mc>=2);
-  else if (currentFilter==='win')   filt=allPredictions.filter(p=>p.is_win===true);
-  else if (currentFilter==='loss')  filt=allPredictions.filter(p=>p.is_win===false);
+  else if (currentFilter==='win')   filt=allPredictions.filter(p=>(p.is_win_size!=null?p.is_win_size:p.is_win)===true);
+  else if (currentFilter==='loss')  filt=allPredictions.filter(p=>(p.is_win_size!=null?p.is_win_size:p.is_win)===false);
   const disp=filt.slice(0,10);
   tbody.innerHTML=''; cards.innerHTML='';
   if (!disp.length) {
@@ -893,8 +962,9 @@ function renderLog() {
     const sz=hasR?sizeOf(sum):'---';
     const ps=sizeOf(pred.reduce((a,b)=>a+b,0));
     const time=fmtTime(item.prediction_time);
-    const vCls=!hasR?'pending':item.is_win?'win':'loss';
-    const vTxt=!hasR?'Chờ':item.is_win?'WIN':'THUA';
+    const _w=item.is_win_size!=null?item.is_win_size:item.is_win;
+    const vCls=!hasR?'pending':_w?'win':'loss';
+    const vTxt=!hasR?'Chờ':_w?'WIN':'THUA';
     const sCls=!hasR?'pending':item.is_win_size?'win':'loss';
     const sTxt=!hasR?ps:item.is_win_size?ps:`${ps}→${sz}`;
     const res=hasR?buildNumRow(act,act.filter(n=>pred.includes(n))):'<span style="color:var(--muted)">Đang chờ...</span>';
@@ -954,20 +1024,15 @@ async function loadFrequency() {
   });
 }
 
-// ── loadTransitionStats ──────────────────────────────────────
-async function loadTransitionStats() {
-  const data=await fetchJSON('/api/transition-stats');
-  if (!data||data.error||!data.probs) return;
-  for (const [k,v] of Object.entries(data.probs))    TRANSITION_PROBS[+k]=v;
-  for (const [k,v] of Object.entries(data.top_sums)) TRANSITION_TOP_SUMS[+k]=v;
-}
-
 // ── loadSizeDist ─────────────────────────────────────────────
 let _sdN=100;
 async function loadSizeDist(n) {
   _sdN=n||_sdN;
   document.querySelectorAll('.sd-tab').forEach(b=>b.classList.toggle('active',parseInt(b.textContent)===_sdN));
-  const data=await fetchJSON(`/api/size-distribution?n=${_sdN}`);
+  const [data, acc] = await Promise.all([
+    fetchJSON(`/api/size-distribution?n=${_sdN}`),
+    fetchJSON(`/api/size-accuracy?n=${_sdN}`),
+  ]);
   if (!data||data.error) return;
   const dist=data.distribution||{};
   [['sd-nho','NHO','nho','NHỎ'],['sd-hoa','HOA','hoa','HÒA'],['sd-lon','LON','lon','LỚN']].forEach(([id,cat,cls,lbl])=>{
@@ -999,6 +1064,25 @@ async function loadSizeDist(n) {
       bi.className='sd-note '+(mx<8?'ok':'');
     }
   }
+  // SIZE accuracy by prediction type
+  const accEl=document.getElementById('sd-acc-row');
+  if (accEl&&acc&&!acc.error&&acc.by_size) {
+    const SL={NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+    const _SC={NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--magenta)'};
+    const _SB={NHO:0.375,HOA:0.25,LON:0.375};
+    const parts=['NHO','HOA','LON'].map(sz=>{
+      const s=acc.by_size[sz]; if (!s||s.total<5) return null;
+      const wr=Math.round(s.win_rate*100);
+      const ep=Math.round(Math.abs(s.edge*100)), es=s.edge>=0?'+':'-';
+      const edge=es+ep+'pp';
+      const col=s.win_rate>=_SB[sz]+0.04?'var(--green)':s.win_rate<_SB[sz]-0.04?'var(--red)':'var(--muted)';
+      return `<span style="color:var(--muted)">${SL[sz]}</span> <span style="color:${col};font-weight:600">${wr}%</span><span style="color:var(--dim);font-size:9px"> (${edge})</span>`;
+    }).filter(Boolean);
+    if (parts.length) {
+      accEl.innerHTML=`<span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em">WR khi dự đoán:</span> `+parts.join(' · ');
+      accEl.style.display='';
+    }
+  }
 }
 
 // ── loadVoterStats ───────────────────────────────────────────
@@ -1015,7 +1099,7 @@ async function loadVoterStats() {
   const freshMap={};
   if (fresh?.voters) for (const v of fresh.voters) if (v.total>=5) freshMap[v.voter]={wr:v.win_rate,n:v.total};
   let html=`<table class="vs-table">
-    <thead><tr><th>Model</th><th class="r">W/L</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint (z-score)">Fresh (z)</th></tr></thead><tbody>`;
+    <thead><tr><th>Model</th><th class="r">W/N</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint (z-score)">Fresh (z)</th></tr></thead><tbody>`;
   for (const v of data.voters) {
     const wr=Math.round((v.win_rate||0)*100);
     const edge=v.edge>=0?'+'+Math.round(v.edge*100)+'%':Math.round(v.edge*100)+'%';
@@ -1024,9 +1108,10 @@ async function loadVoterStats() {
     let fCell='<span style="color:var(--dim)">—</span>';
     if (fd) {
       const fw=fd.wr, fn=fd.n;
-      const z=((fw-0.375)/Math.sqrt(0.375*0.625/fn)).toFixed(1);
-      const col=fw>=0.375?'var(--green)':fw<0.25?'var(--red)':'var(--gold)';
-      fCell=`<span style="color:${col}">${Math.round(fw*100)}% <span style="font-size:10px;color:var(--muted)">(z${z})</span></span>`;
+      const _z=((fw-0.375)/Math.sqrt(0.375*0.625/fn));
+      const zStr=(_z>=0?'+':'')+_z.toFixed(1);
+      const col=fw>=0.375?'var(--green)':fw<0.30?'var(--red)':'var(--gold)';
+      fCell=`<span style="color:${col}">${Math.round(fw*100)}% <span style="font-size:10px;color:var(--muted)">(z${zStr})</span></span>`;
     }
     html+=`<tr>
       <td>${v.voter}</td>
@@ -1048,6 +1133,65 @@ async function loadVoterStats() {
   }
 }
 
+// ── loadDailyCard ────────────────────────────────────────────
+async function loadDailyCard() {
+  const d = await fetchJSON('/api/daily-card');
+  if (!d||d.error) return;
+  const bestEl = document.getElementById('today-best');
+  if (!bestEl) return;
+  const SL = {NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+  const _SC = {NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--magenta)'};
+  if (d.best_size&&d.best_size.total>=3&&d.best_size.wr>=0.45) {
+    const bs=d.best_size;
+    const col=_SC[bs.size]||'';
+    const wrPct=Math.round(bs.wr*100);
+    bestEl.innerHTML=`best: <span style="color:${col};font-weight:600">${SL[bs.size]||bs.size}</span> ${wrPct}%`;
+    bestEl.style.display='';
+    bestEl.className='note good';
+  } else {
+    bestEl.style.display='none';
+  }
+}
+
+// ── loadMultiPreview ─────────────────────────────────────────
+async function loadMultiPreview() {
+  const data = await fetchJSON('/api/multi-preview');
+  if (!data||data.error) return;
+  const card = document.getElementById('multi-preview-card');
+  const row  = document.getElementById('mp-row');
+  if (!card||!row) return;
+  const SL = {NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+  const steps = [
+    {key:'n1', label:'N+1', method:'ML Ensemble', showConf:true},
+    {key:'n2', label:'N+2', method:'Markov¹', showConf:false},
+    {key:'n3', label:'N+3', method:'Markov²', showConf:false},
+  ];
+  row.innerHTML = steps.map(({key,label,method,showConf}) => {
+    const d = data[key]; if (!d) return '';
+    const sz = d.predicted_size||'';
+    const probs = d.size_probs||{};
+    const bars = ['NHO','HOA','LON'].map(s => {
+      const pct = probs[s]!=null ? Math.round(probs[s]*100) : 0;
+      return `<div class="mp-brow">
+        <span class="mp-blbl">${SL[s]}</span>
+        <div class="mp-btrack"><div class="mp-bfill ${s.toLowerCase()}" style="width:${pct}%"></div></div>
+        <span class="mp-bpct">${pct}%</span>
+      </div>`;
+    }).join('');
+    const szProb = showConf&&sz&&probs[sz]!=null ? Math.round(probs[sz]*100) : null;
+    const confTag = szProb!=null
+      ? `<span style="color:var(--muted);font-size:10px;margin-left:5px">${szProb}%</span>`
+      : '';
+    return `<div class="mp-slot">
+      <div class="mp-draw">${label} · <span style="color:var(--dim)">#${formatDraw(d.draw_number)}</span></div>
+      <div class="mp-sz ${sz.toLowerCase()}">${SL[sz]||sz}${confTag}</div>
+      <div class="mp-method">${method}</div>
+      <div class="mp-bars">${bars}</div>
+    </div>`;
+  }).join('');
+  card.style.display = '';
+}
+
 // ── refreshAll ───────────────────────────────────────────────
 async function refreshAll() {
   countdownValue=30;
@@ -1058,7 +1202,8 @@ async function refreshAll() {
     loadStatistics(),
     loadPredictions(),
     loadFrequency(),
-    loadTransitionStats(),
+    loadMultiPreview(),
+    loadDailyCard(),
     loadSizeDist(),
     loadVoterStats(),
   ]);
@@ -1078,7 +1223,40 @@ function toggleTheme() {
 async function updateCheckpoint() {
   try {
     const d=await fetchJSON('/api/checkpoint');
-    if (!d||d.ready) { document.getElementById('checkpoint-banner').classList.remove('visible'); return; }
+    if (!d) return;
+    const banner=document.getElementById('checkpoint-banner');
+    if (d.ready) {
+      banner.classList.add('visible','done');
+      document.getElementById('cp-bar').style.width='100%';
+      document.getElementById('cp-bar').style.background='var(--green)';
+      document.getElementById('cp-pct').style.color='var(--green)';
+      document.getElementById('cp-pct').textContent='✅ '+d.n_target+' / '+d.n_target;
+      document.getElementById('cp-label').textContent='✅ Checkpoint';
+      const wrEl=document.getElementById('cp-wr');
+      if (d.wr_fresh!=null) {
+        const wrPct=Math.round(d.wr_fresh*100);
+        const col=d.wr_fresh>=0.375?'var(--green)':'var(--red)';
+        const nEv=d.n_evaluated||d.n_target;
+        const _zd=nEv>=5?(d.wr_fresh-0.375)/Math.sqrt(0.375*0.625/nEv):null;
+        const zvD=_zd!=null?(_zd>=0?'+':'')+_zd.toFixed(1):'?';
+        wrEl.textContent='WR '+wrPct+'% (z='+zvD+') — DONE';
+        wrEl.style.color=col;
+      }
+      const ctrlDoneEl=document.getElementById('cp-ctrl');
+      const mcD=d.ml_controls, mlD=d.ml_lon;
+      if (mcD&&mcD.n>=5) {
+        const cpD=Math.round(mcD.wr*100);
+        const _zcDv=mcD.z!=null?mcD.z:((mcD.wr-0.375)/Math.sqrt(0.375*0.625/mcD.n));
+        const zcD=(_zcDv>=0?'+':'')+_zcDv.toFixed(1);
+        let ctrlTxtD='ctrl '+cpD+'% (z='+zcD+')';
+        if (mlD&&mlD.n>=10&&mlD.z!=null) ctrlTxtD+=' · LON z='+( mlD.z>=0?'+':'')+mlD.z.toFixed(1);
+        ctrlDoneEl.textContent=ctrlTxtD;
+        ctrlDoneEl.style.color=mcD.wr<0.25?'var(--red)':mcD.wr<0.375?'var(--gold)':'var(--green)';
+      } else { ctrlDoneEl.textContent=''; }
+      document.getElementById('cp-eta').textContent='';
+      return;
+    }
+    banner.classList.remove('done');
     const pct=Math.round((d.n_fresh/d.n_target)*100);
     document.getElementById('cp-bar').style.width=pct+'%';
     document.getElementById('cp-pct').textContent=d.n_fresh+' / '+d.n_target;
@@ -1086,16 +1264,19 @@ async function updateCheckpoint() {
     if (d.wr_fresh!=null&&d.n_evaluated>=5) {
       const wrPct=Math.round(d.wr_fresh*100);
       const col=d.wr_fresh>=0.375?'var(--green)':'var(--red)';
-      wrEl.textContent='WR '+wrPct+'%';
+      const _zr=(d.wr_fresh-0.375)/Math.sqrt(0.375*0.625/d.n_evaluated);
+      const zvR=(_zr>=0?'+':'')+_zr.toFixed(1);
+      wrEl.textContent='WR '+wrPct+'% (z='+zvR+')';
       wrEl.style.color=col;
     } else { wrEl.textContent=''; }
     const ctrlEl=document.getElementById('cp-ctrl');
     const mc=d.ml_controls, ml=d.ml_lon;
     if (mc&&mc.n>=5) {
       const cp=Math.round(mc.wr*100);
-      const zc=mc.z!=null?mc.z.toFixed(1):((mc.wr-0.375)/Math.sqrt(0.375*0.625/mc.n)).toFixed(1);
+      const _zcv=mc.z!=null?mc.z:((mc.wr-0.375)/Math.sqrt(0.375*0.625/mc.n));
+      const zc=(_zcv>=0?'+':'')+_zcv.toFixed(1);
       let ctrlTxt='ctrl '+cp+'% (z='+zc+')';
-      if (ml&&ml.n>=10&&ml.z!=null) ctrlTxt+=' · LON z='+ml.z.toFixed(1);
+      if (ml&&ml.n>=10&&ml.z!=null) ctrlTxt+=' · LON z='+( ml.z>=0?'+':'')+ml.z.toFixed(1);
       ctrlEl.textContent=ctrlTxt;
       ctrlEl.style.color=mc.wr<0.25?'var(--red)':mc.wr<0.375?'var(--gold)':'var(--green)';
     } else { ctrlEl.textContent=''; }
