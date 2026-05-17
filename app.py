@@ -56,6 +56,36 @@ _CHECKPOINT_N  = 200
 _CHECKPOINT_ALERT_KEY = 'checkpoint_200_reached'
 
 
+def _get_checkpoint_config(cur):
+    """Đọc checkpoint_ts và checkpoint_n từ system_config, fallback về hardcoded defaults."""
+    try:
+        cur.execute(
+            "SELECT config_key, config_value FROM system_config "
+            "WHERE config_key IN ('checkpoint_ts','checkpoint_n')"
+        )
+        cfg = {r[0]: r[1] for r in cur.fetchall()}
+        ts = cfg.get('checkpoint_ts', _CHECKPOINT_TS)
+        n  = int(cfg.get('checkpoint_n', _CHECKPOINT_N))
+        return ts, n
+    except Exception:
+        return _CHECKPOINT_TS, _CHECKPOINT_N
+
+
+def _save_checkpoint_config(cur, ts: str, n: int):
+    """Lưu checkpoint_ts và checkpoint_n vào system_config (upsert)."""
+    for key, val, desc in [
+        ('checkpoint_ts', ts,    'Checkpoint start timestamp (UTC)'),
+        ('checkpoint_n',  str(n), 'Checkpoint target n'),
+    ]:
+        cur.execute("""
+            INSERT INTO system_config (config_key, config_value, description)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (config_key) DO UPDATE
+              SET config_value = EXCLUDED.config_value,
+                  updated_at   = NOW()
+        """, (key, val, desc))
+
+
 def _check_checkpoint_alert():
     """P152: Gửi Telegram alert khi đạt 200 fresh predictions. Dùng alert_log để dedup qua restarts."""
     if not USE_POSTGRES:
@@ -2673,6 +2703,7 @@ def checkpoint_api():
             return jsonify({'n_fresh': 0, 'n_target': CHECKPOINT_N, 'ready': False, 'n_evaluated': 0, 'progress': 0.0})
         conn = db.get_connection()
         cur  = conn.cursor()
+        CHECKPOINT_TS, CHECKPOINT_N = _get_checkpoint_config(cur)
         cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (CHECKPOINT_TS,))
         n_fresh = int(cur.fetchone()[0])
         cur.execute("""
@@ -3547,6 +3578,26 @@ def prediction_gap():
         return jsonify({"max_draw": max_draw, "max_pred": max_pred, "gap": gap})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/admin/reset-checkpoint', methods=['POST'])
+@limiter.limit("10 per hour")
+def admin_reset_checkpoint():
+    """Reset checkpoint_ts và checkpoint_n trong system_config."""
+    if request.headers.get('X-Admin-Key') != config.ADMIN_SECRET_KEY:
+        return jsonify({"error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    n    = int(body.get('n', 200))
+    ts   = body.get('ts') or datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        _save_checkpoint_config(cur, ts, n)
+        conn.commit()
+        conn.close()
+        return jsonify({'ok': True, 'checkpoint_ts': ts, 'checkpoint_n': n})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/admin/backfill-draw-times', methods=['POST'])
@@ -6897,6 +6948,7 @@ def _tg_cmd_checkpoint(conn, reply):
         return
 
     cur = conn.cursor()
+    CHECKPOINT_TS, CHECKPOINT_N = _get_checkpoint_config(cur)
 
     cur.execute("SELECT COUNT(*) FROM predictions WHERE created_at > %s", (CHECKPOINT_TS,))
     n_fresh = cur.fetchone()[0]
@@ -7287,12 +7339,13 @@ def telegram_webhook():
                 "/wincal [N] — Lịch WR N ngày qua dạng lưới 7 cột (mặc định 28 ngày)\n"
                 "/next       — Preview N+1 (hiện tại) + N+2/N+3 theo Markov\n"
                 "/votertrend [n] [batch] — WR từng voter qua 5 batch gần nhất (mặc định n=500 batch=25)\n"
-                "/checkpoint  — Trạng thái validation checkpoint (X/200 kỳ, WR, z-score ML)",
+                "/checkpoint  — Trạng thái validation checkpoint (X/200 kỳ, WR, z-score ML)\n"
+                "/new_checkpoint [N] — Reset checkpoint mới từ bây giờ (mặc định N=200)",
                 markup=_tg_main_keyboard()
             )
             return jsonify({"ok": True})
 
-        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/wincal", "/next", "/votertrend", "/checkpoint"):
+        if cmd in ("/predict", "/winrate", "/stats", "/status", "/history", "/voters", "/abstain", "/compare", "/trend", "/dow", "/hourly", "/calibration", "/explain", "/health", "/top", "/recap", "/autotune", "/alerts", "/wincal", "/next", "/votertrend", "/checkpoint", "/new_checkpoint"):
             conn2 = None
             try:
                 conn2 = db.get_connection()
@@ -7367,6 +7420,21 @@ def telegram_webhook():
                     _tg_cmd_votertrend(conn2, reply, n_vt, batch_vt)
                 elif cmd == "/checkpoint":
                     _tg_cmd_checkpoint(conn2, reply)
+                elif cmd == "/new_checkpoint":
+                    parts = text_msg.split()
+                    n_cp = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 200
+                    ts_cp = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+                    cur2 = conn2.cursor()
+                    _save_checkpoint_config(cur2, ts_cp, n_cp)
+                    conn2.commit()
+                    from zoneinfo import ZoneInfo
+                    ts_vn = datetime.utcnow().astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')
+                    reply(
+                        f"✅ <b>Checkpoint mới đã được đặt!</b>\n"
+                        f"📅 Từ: <code>{ts_cp} UTC</code> ({ts_vn} VN)\n"
+                        f"🎯 Target: <b>{n_cp}</b> kỳ\n"
+                        f"Dùng /checkpoint để theo dõi tiến độ."
+                    )
             except Exception as ce:
                 _wlog.error("Command %s error: %s", cmd, ce)
                 reply(f"❌ Lỗi: {str(ce)[:200]}")
