@@ -686,6 +686,26 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
                 # voter recovered → remove from alerted set so next reset alerts again
                 _reset_alerted_voters.discard(name)
 
+        # P146: ml_voter_mult_override — hard cap from system_config (0.0 = disable ML)
+        try:
+            conn_cfg = db.get_connection()
+            cur_cfg  = conn_cfg.cursor()
+            ph_cfg   = db._ph()
+            cur_cfg.execute(
+                f"SELECT config_value FROM system_config WHERE config_key = {ph_cfg}",
+                ('ml_voter_mult_override',)
+            )
+            row_cfg = cur_cfg.fetchone()
+            conn_cfg.close()
+            if row_cfg is not None:
+                cap     = float(row_cfg[0])
+                current = multipliers.get('ml', 1.0)
+                multipliers['ml'] = min(current, cap)
+                logger.info("P146 ml_voter_mult_override cap=%.3f → ml mult %.3f→%.3f",
+                            cap, current, multipliers['ml'])
+        except Exception as _cfg_e:
+            logger.debug("ml_voter_mult_override read error: %s", _cfg_e)
+
         _voter_weight_cache = multipliers
         _voter_weight_ts    = current_draw
         if multipliers:
