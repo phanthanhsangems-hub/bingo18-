@@ -1120,7 +1120,12 @@ async function loadSizeDist(n) {
     else if (lonExcess>20) { bi.textContent=`⚠ LỚN dư: pred ${lp}% vs actual ${la}% (+${Math.round(lonExcess)}pp) — SizePredictor đang điều chỉnh`; bi.className='sd-note warn'; }
     else {
       const mx=Math.max(Math.abs(np-na),Math.abs(hp-ha),Math.abs(lp-la));
-      bi.textContent=mx<8?`✓ Cân bằng · NHỎ ${np}% HÒA ${hp}% LỚN ${lp}%`:`NHỎ ${np}% HÒA ${hp}% LỚN ${lp}%`;
+      const dc=(p,a)=>Math.abs(p-a)<8?'var(--green)':Math.abs(p-a)<16?'var(--gold)':'var(--red)';
+      const pfx=mx<8?'✓ ':'';
+      bi.innerHTML=`${pfx}`
+        +`<span style="color:var(--cyan)">NHỎ</span> <span style="color:${dc(np,na)}">${np}→${na}%</span> · `
+        +`<span style="color:var(--gold)">HÒA</span> <span style="color:${dc(hp,ha)}">${hp}→${ha}%</span> · `
+        +`<span style="color:var(--magenta)">LỚN</span> <span style="color:${dc(lp,la)}">${lp}→${la}%</span>`;
       bi.className='sd-note '+(mx<8?'ok':'');
     }
   }
