@@ -830,6 +830,74 @@ def get_number_frequency():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/cold-streaks')
+def cold_streaks():
+    """Kỳ chưa ra cho số 1-6 và tất cả bộ 3 số (sorted combo)."""
+    try:
+        conn = db.get_connection()
+        cur = conn.cursor()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                WITH draws AS (
+                  SELECT draw_number,
+                    (SELECT array_agg(v::int) FROM jsonb_array_elements_text(numbers::jsonb) v) AS nums
+                  FROM draw_history
+                ),
+                exploded AS (SELECT draw_number, unnest(nums) AS num FROM draws),
+                last_seen AS (
+                  SELECT num, MAX(draw_number) AS last_draw
+                  FROM exploded WHERE num BETWEEN 1 AND 6 GROUP BY num
+                ),
+                mx AS (SELECT MAX(draw_number) AS v FROM draw_history)
+                SELECT ls.num, mx.v - ls.last_draw AS streak
+                FROM last_seen ls, mx ORDER BY num
+            """)
+            num_rows = cur.fetchall()
+
+            cur.execute("""
+                WITH draws AS (
+                  SELECT draw_number,
+                    array_to_string(
+                      ARRAY(SELECT v::int FROM jsonb_array_elements_text(numbers::jsonb) v ORDER BY v::int),
+                      ''
+                    ) AS combo
+                  FROM draw_history
+                ),
+                last_seen AS (SELECT combo, MAX(draw_number) AS last_draw FROM draws GROUP BY combo),
+                mx AS (SELECT MAX(draw_number) AS v FROM draw_history)
+                SELECT ls.combo, mx.v - ls.last_draw AS streak
+                FROM last_seen ls, mx ORDER BY streak DESC
+            """)
+            combo_rows = cur.fetchall()
+        else:
+            cur.execute("SELECT draw_number, numbers FROM draw_history ORDER BY draw_number DESC")
+            all_draws = cur.fetchall()
+            max_draw = all_draws[0][0] if all_draws else 0
+            num_last, combo_last = {}, {}
+            for draw_num, nums_raw in all_draws:
+                try:
+                    nums = sorted(json.loads(nums_raw))
+                except Exception:
+                    continue
+                for n in nums:
+                    if n not in num_last:
+                        num_last[n] = draw_num
+                key = ''.join(str(n) for n in nums)
+                if key not in combo_last:
+                    combo_last[key] = draw_num
+            num_rows = [(n, max_draw - num_last.get(n, max_draw)) for n in range(1, 7)]
+            combo_rows = sorted([(c, max_draw - v) for c, v in combo_last.items()], key=lambda x: -x[1])
+
+        conn.close()
+        return jsonify({
+            "numbers": {str(r[0]): r[1] for r in num_rows},
+            "combos":  [{"combo": r[0], "streak": r[1]} for r in combo_rows],
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/api/transition-stats')
 def get_transition_stats():
     """P(next_size | prev_sum) and top-3 next sums, computed from full draw history."""

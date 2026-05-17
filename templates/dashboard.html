@@ -320,6 +320,15 @@ circle.fill {
 .freq-legend { display: flex; gap: 12px; margin-top: 10px; font-size: 10px; color: var(--dim); flex-wrap: wrap; }
 .freq-legend span { display: flex; align-items: center; gap: 4px; }
 .freq-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+#cold-numbers { display:flex; justify-content:space-around; margin-top:8px; padding-top:6px; border-top:1px solid var(--border); }
+.cn-item { text-align:center; flex:1; }
+.cn-lbl { font-size:11px; font-weight:700; }
+.cn-streak { font-size:10px; margin-top:1px; }
+/* COMBO COLD */
+#combo-cold-grid { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
+.cc-chip { display:inline-flex; flex-direction:column; align-items:center; min-width:46px; padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.02); cursor:default; }
+.cc-name { font-size:13px; font-weight:700; letter-spacing:.05em; }
+.cc-kky  { font-size:9px; color:var(--muted); margin-top:2px; }
 
 /* ── HISTORY ── */
 .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -599,12 +608,19 @@ footer a:hover { opacity: 1; }
     <div class="card">
       <div class="panel-ttl">Tần suất số (100 kỳ)</div>
       <div id="freq-bars"><span class="loading">Đang tải</span></div>
+      <div id="cold-numbers"></div>
       <div class="freq-legend">
         <span><i style="background:var(--gold)"></i>Hot</span>
         <span><i style="background:rgba(148,163,184,.35)"></i>Cold</span>
         <span><i style="background:rgba(0,229,255,.3)"></i>Bình thường</span>
       </div>
     </div>
+  </div>
+
+  <!-- COMBO COLD STREAKS -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
+    <div id="combo-cold-grid"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- HISTORY -->
@@ -1024,6 +1040,48 @@ async function loadFrequency() {
   });
 }
 
+// ── loadColdStreaks ───────────────────────────────────────────
+async function loadColdStreaks() {
+  const data = await fetchJSON('/api/cold-streaks');
+  if (!data || data.error) return;
+
+  // Numbers 1-6 streak row
+  const NC = {1:'#ff4757',2:'#c99b00',3:'#00e07a',4:'#00b8d4',5:'#a855f7',6:'#e040fb'};
+  const nEl = document.getElementById('cold-numbers');
+  if (nEl && data.numbers) {
+    nEl.innerHTML = [1,2,3,4,5,6].map(n => {
+      const s = data.numbers[n] ?? '?';
+      const col = s === 0 ? 'var(--green)' : s <= 3 ? 'var(--cyan)' : s > 30 ? 'var(--red)' : 'var(--muted)';
+      return `<div class="cn-item">
+        <div class="cn-lbl" style="color:${NC[n]}">${n}</div>
+        <div class="cn-streak" style="color:${col}">${s}kỳ</div>
+      </div>`;
+    }).join('');
+  }
+
+  // Combo grid
+  const gEl = document.getElementById('combo-cold-grid');
+  const sub = document.getElementById('combo-cold-sub');
+  if (gEl && data.combos) {
+    if (sub) sub.textContent = `· ${data.combos.length} bộ`;
+    gEl.innerHTML = data.combos.map(({combo, streak}) => {
+      const col = streak === 0 ? 'var(--green)'
+        : streak <= 10  ? 'var(--cyan)'
+        : streak <= 50  ? 'var(--text)'
+        : streak <= 150 ? 'var(--gold)'
+        : 'var(--red)';
+      const bg = streak > 150 ? 'rgba(255,71,87,.07)'
+        : streak > 50 ? 'rgba(245,200,66,.06)'
+        : 'rgba(255,255,255,.02)';
+      const digits = combo.split('').join('·');
+      return `<div class="cc-chip" style="background:${bg}" title="${digits} — chưa ra ${streak} kỳ">
+        <div class="cc-name" style="color:${col}">${digits}</div>
+        <div class="cc-kky">${streak}kỳ</div>
+      </div>`;
+    }).join('');
+  }
+}
+
 // ── loadSizeDist ─────────────────────────────────────────────
 let _sdN=100;
 async function loadSizeDist(n) {
@@ -1202,6 +1260,7 @@ async function refreshAll() {
     loadStatistics(),
     loadPredictions(),
     loadFrequency(),
+    loadColdStreaks(),
     loadMultiPreview(),
     loadDailyCard(),
     loadSizeDist(),
