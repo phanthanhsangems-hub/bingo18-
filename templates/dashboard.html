@@ -1113,9 +1113,11 @@ async function loadSizeDist(n) {
   const hp=dist.HOA?.pred_pct||0,ha=dist.HOA?.actual_pct||0;
   const bi=document.getElementById('sd-bias-note');
   if (bi) {
-    if (np>70)           { bi.textContent=`⚠ NHỎ bias: pred ${np}% vs actual ${na}%`; bi.className='sd-note warn'; }
+    const lonExcess = lp - la;
+    if (np>70)             { bi.textContent=`⚠ NHỎ bias: pred ${np}% vs actual ${na}%`; bi.className='sd-note warn'; }
     else if (lp<10&&la>25) { bi.textContent=`⚠ LỚN thiếu: pred ${lp}% vs actual ${la}%`; bi.className='sd-note warn'; }
-    else if (hp>30)      { bi.textContent=`⚠ HOA dư: pred ${hp}% vs actual ${ha}%`; bi.className='sd-note warn'; }
+    else if (hp>30)        { bi.textContent=`⚠ HOA dư: pred ${hp}% vs actual ${ha}%`; bi.className='sd-note warn'; }
+    else if (lonExcess>20) { bi.textContent=`⚠ LỚN dư: pred ${lp}% vs actual ${la}% (+${Math.round(lonExcess)}pp) — SizePredictor đang điều chỉnh`; bi.className='sd-note warn'; }
     else {
       const mx=Math.max(Math.abs(np-na),Math.abs(hp-ha),Math.abs(lp-la));
       bi.textContent=mx<8?`✓ Cân bằng · NHỎ ${np}% HÒA ${hp}% LỚN ${lp}%`:`NHỎ ${np}% HÒA ${hp}% LỚN ${lp}%`;
