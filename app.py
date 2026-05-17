@@ -983,7 +983,6 @@ def multi_preview():
                 JOIN sized b ON b.draw_number = a.draw_number + 1
                 GROUP BY a.sz, b.sz
             """)
-        conn.close()
 
         # Build SIZE→SIZE transition: trans[from_sz][to_sz] = probability
         from collections import defaultdict
@@ -1012,6 +1011,7 @@ def multi_preview():
 
         n2_probs = apply_transition(n1_probs)
         n3_probs = apply_transition(n2_probs)
+        conn.close()
 
         def top_size(probs): return max(probs, key=probs.get)
 
