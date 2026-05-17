@@ -2710,7 +2710,24 @@ def checkpoint_api():
         """, (CHECKPOINT_TS,))
         r2 = cur.fetchone()
         ctrl_t, ctrl_w, over_t, over_w, lon_t, lon_w = (int(x or 0) for x in r2)
+        # WR per batch of 25 (trend)
+        cur.execute("""
+            WITH fresh AS (
+                SELECT pr.is_win_size,
+                    ROW_NUMBER() OVER (ORDER BY p.created_at) AS rn
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.created_at > %s AND pr.is_win_size IS NOT NULL
+            )
+            SELECT ((rn-1)/25)+1 AS batch,
+                COUNT(*)::int AS n,
+                SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END)::int AS wins
+            FROM fresh GROUP BY batch ORDER BY batch
+        """, (CHECKPOINT_TS,))
+        batch_rows = cur.fetchall()
         conn.close()
+        batches = [{'batch': r[0], 'n': r[1], 'wins': r[2],
+                    'wr': round(r[2]/r[1], 4) if r[1] else 0} for r in batch_rows]
         import math as _math
         _B = 0.375
         wr_fresh  = round(n_wins / n_eval, 4) if n_eval > 0 else None
@@ -2733,6 +2750,7 @@ def checkpoint_api():
             'ml_controls':  {'n': ctrl_t, 'wins': ctrl_w, 'wr': wr_ctrl, 'z': z_ctrl},
             'ml_overridden': {'n': over_t, 'wins': over_w, 'wr': wr_over},
             'ml_lon':       {'n': lon_t,  'wins': lon_w,  'wr': wr_lon,  'z': z_lon},
+            'batches':      batches[-10:],
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500

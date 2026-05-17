@@ -132,6 +132,9 @@ body {
 #cp-bar-wrap { flex: 1; height: 5px; background: rgba(255,255,255,.08); border-radius: 3px; overflow: hidden; }
 #cp-bar { height: 100%; background: var(--cyan); border-radius: 3px; transition: width .5s ease; }
 #cp-pct { font-weight: 600; color: var(--cyan); white-space: nowrap; }
+#cp-trend { width:100%; display:flex; gap:3px; align-items:flex-end; height:36px; margin-top:7px; padding-top:7px; border-top:1px solid rgba(255,255,255,.07); }
+.cp-batch { flex:1; border-radius:2px 2px 0 0; min-width:6px; transition:height .4s ease; cursor:default; position:relative; }
+.cp-batch-lbl { position:absolute; bottom:-14px; left:50%; transform:translateX(-50%); font-size:8px; color:var(--dim); white-space:nowrap; }
 
 /* ── MAIN GRID (hero + conf) ── */
 .main-grid {
@@ -485,6 +488,7 @@ footer a:hover { opacity: 1; }
     <span id="cp-wr" style="color:var(--muted);font-size:12px"></span>
     <span id="cp-ctrl" style="color:var(--muted);font-size:12px"></span>
     <span id="cp-eta" style="color:var(--muted);font-size:12px"></span>
+    <div id="cp-trend" style="display:none"></div>
   </div>
 
   <!-- HERO + CONFIDENCE -->
@@ -1351,6 +1355,24 @@ async function updateCheckpoint() {
       const etaStr=d.eta_hours<1?Math.round(d.eta_hours*60)+'m':d.eta_hours+'h';
       etaEl.textContent='ETA ~'+etaStr;
     } else { etaEl.textContent=''; }
+    // WR trend mini-bars
+    const tEl=document.getElementById('cp-trend');
+    if (tEl&&d.batches&&d.batches.length>=2) {
+      tEl.style.display='flex';
+      const BASE=0.375, MAX_H=32;
+      const last=d.batches.length-1;
+      tEl.innerHTML=d.batches.map((b,i)=>{
+        const wr=b.wr||0, pct=Math.round(wr*100);
+        const h=Math.max(3,Math.round((wr/0.7)*MAX_H));
+        const col=wr>=BASE?`rgba(0,224,122,${0.3+0.7*(wr-BASE)/(0.7-BASE)})`
+                          :`rgba(255,71,87,${0.3+0.7*(BASE-wr)/BASE})`;
+        const isLast=i===last;
+        const border=isLast?'2px solid rgba(255,255,255,.4)':'none';
+        return `<div class="cp-batch" style="height:${h}px;background:${col};outline:${border}" title="Batch ${b.batch} · n=${b.n} · WR=${pct}%">
+          ${isLast?`<div class="cp-batch-lbl">${pct}%</div>`:''}
+        </div>`;
+      }).join('');
+    } else if (tEl) { tEl.style.display='none'; }
     document.getElementById('checkpoint-banner').classList.add('visible');
   } catch(_) {}
 }
