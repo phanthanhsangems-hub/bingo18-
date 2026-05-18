@@ -7573,6 +7573,122 @@ def api_max3d_stats():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route('/api/search-history')
+@limiter.limit("30 per minute")
+def search_history():
+    """Tìm kiếm lịch sử: sau khi ra bộ số / tổng X thì kỳ tiếp theo thường ra gì."""
+    import re as _re
+    q    = request.args.get('q', '').strip()
+    mode = request.args.get('mode', 'numbers')  # 'numbers' | 'sum'
+    if not q:
+        return jsonify({"error": "Thiếu tham số q"}), 400
+
+    query_nums = None  # sorted list[int] len=3, each 1-6
+    query_sum  = None  # int 3-18
+
+    if mode == 'sum':
+        try:
+            s = int(q)
+            if 3 <= s <= 18:
+                query_sum = s
+        except ValueError:
+            pass
+    else:
+        raw_digits = [int(c) for c in _re.sub(r'[^\d]', '', q) if c.isdigit()]
+        if len(raw_digits) == 3 and all(1 <= n <= 6 for n in raw_digits):
+            query_nums = sorted(raw_digits)
+
+    if query_nums is None and query_sum is None:
+        return jsonify({"error": "Query không hợp lệ. Ví dụ: '356' hoặc tổng '14'"}), 400
+
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT d.draw_number, d.numbers, d.sum_value, d.size_category,
+                   n.numbers, n.sum_value, n.size_category
+            FROM draw_history d
+            LEFT JOIN draw_history n ON n.draw_number = d.draw_number + 1
+            ORDER BY d.draw_number
+        """)
+        rows = cur.fetchall()
+        conn.close()
+
+        from collections import Counter
+        matches, has_next = [], []
+        for draw_num, nums_raw, sum_val, size, nn_raw, nn_sum, nn_size in rows:
+            nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            nums_int = [int(n) for n in nums]
+            if query_nums is not None:
+                if sorted(nums_int) != query_nums:
+                    continue
+            else:
+                if sum_val != query_sum:
+                    continue
+            next_nums = []
+            if nn_raw:
+                next_nums = json.loads(nn_raw) if isinstance(nn_raw, str) else (nn_raw or [])
+                next_nums = [int(n) for n in next_nums]
+            m = dict(draw_number=draw_num, numbers=nums_int, sum=sum_val, size=size,
+                     next_numbers=next_nums, next_sum=nn_sum, next_size=nn_size)
+            matches.append(m)
+            if next_nums:
+                has_next.append(m)
+
+        n_found, n_next = len(matches), len(has_next)
+        if n_found == 0:
+            return jsonify({"query": q, "mode": mode, "occurrences": 0,
+                            "message": "Không tìm thấy kỳ nào khớp"})
+
+        num_freq  = Counter()
+        sum_freq  = Counter()
+        size_freq = Counter()
+        combo_freq = Counter()
+        for m in has_next:
+            nn = m['next_numbers']
+            for n in nn:
+                num_freq[n] += 1
+            if m['next_sum']:
+                sum_freq[m['next_sum']] += 1
+            if m['next_size']:
+                size_freq[m['next_size']] += 1
+            combo_freq[tuple(sorted(nn))] += 1
+
+        return jsonify({
+            "query": q, "mode": mode,
+            "query_value": query_nums or query_sum,
+            "occurrences": n_found,
+            "has_next": n_next,
+            "next_number_freq": [
+                {"number": n, "count": num_freq.get(n, 0),
+                 "pct": round(num_freq.get(n, 0) / (n_next * 3) * 100, 1) if n_next else 0}
+                for n in range(1, 7)
+            ],
+            "next_sum_top": [
+                {"sum": s, "count": c,
+                 "size": "NHO" if s <= 9 else ("HOA" if s <= 11 else "LON"),
+                 "pct": round(c / n_next * 100, 1)}
+                for s, c in sum_freq.most_common(8)
+            ],
+            "next_size_dist": {s: round(size_freq.get(s, 0) / n_next * 100, 1)
+                               for s in ["NHO", "HOA", "LON"]} if n_next else {},
+            "next_combo_top": [
+                {"numbers": list(k), "count": v,
+                 "pct": round(v / n_next * 100, 1)}
+                for k, v in combo_freq.most_common(8)
+            ],
+            "recent_examples": [
+                {"draw_number": m['draw_number'], "numbers": m['numbers'],
+                 "sum": m['sum'], "size": m['size'],
+                 "next_numbers": m['next_numbers'],
+                 "next_sum": m['next_sum'], "next_size": m['next_size']}
+                for m in reversed(matches[-5:])
+            ],
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route('/telegram/set-webhook', methods=['POST'])
 def set_telegram_webhook():
     """One-time setup: register webhook URL with Telegram."""

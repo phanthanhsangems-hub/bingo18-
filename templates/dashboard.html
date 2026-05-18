@@ -434,6 +434,35 @@ footer a:hover { opacity: 1; }
 /* UPDATE FLASH */
 @keyframes upflash { 0%,100%{opacity:.5} 50%{opacity:1} }
 .update-pulse { animation: upflash .5s ease; }
+
+/* SEARCH */
+.srch-tab{background:none;border:none;color:var(--muted);font-size:12px;padding:4px 12px;border-radius:6px;cursor:pointer;transition:.15s}
+.srch-tab.active{background:var(--cyan);color:#000;font-weight:600}
+.srch-occ{display:inline-block;background:rgba(0,229,255,.12);border:1px solid rgba(0,229,255,.25);
+  color:var(--cyan);border-radius:20px;padding:2px 12px;font-size:12px;font-weight:600;margin-bottom:12px}
+.srch-section{margin-bottom:14px}
+.srch-section-ttl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px}
+.srch-num-bars{display:flex;gap:6px;align-items:flex-end;height:54px}
+.srch-num-bar-wrap{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}
+.srch-num-bar-bg{width:100%;background:rgba(255,255,255,.06);border-radius:4px 4px 0 0;position:relative;overflow:hidden;height:38px}
+.srch-num-bar-fill{position:absolute;bottom:0;left:0;right:0;border-radius:4px 4px 0 0;transition:.3s}
+.srch-num-label{font-size:11px;font-weight:700;color:var(--text)}
+.srch-num-pct{font-size:10px;color:var(--muted)}
+.srch-size-row{display:flex;gap:8px}
+.srch-size-box{flex:1;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:var(--rs);
+  padding:8px;text-align:center}
+.srch-size-box .val{font-size:18px;font-weight:700}
+.srch-size-box .lbl{font-size:11px;color:var(--muted);margin-top:2px}
+.srch-combo-table{width:100%;border-collapse:collapse;font-size:12px}
+.srch-combo-table th{color:var(--muted);font-weight:500;padding:4px 6px;text-align:left;border-bottom:1px solid var(--border)}
+.srch-combo-table td{padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.04)}
+.srch-combo-table tr:last-child td{border-bottom:none}
+.srch-pill{display:inline-block;background:rgba(168,85,247,.15);border:1px solid rgba(168,85,247,.3);
+  border-radius:4px;padding:1px 6px;font-weight:700;font-size:12px;letter-spacing:.05em}
+.srch-example-row{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:12px}
+.srch-example-row:last-child{border-bottom:none}
+.srch-arrow{color:var(--muted);font-size:16px}
+.sz-nho{color:#00e07a}.sz-hoa{color:#f5c842}.sz-lon{color:#ff6b6b}
 </style>
 <link rel="manifest" href="/static/manifest.json">
 <meta name="theme-color" content="#1a0533">
@@ -625,6 +654,30 @@ footer a:hover { opacity: 1; }
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
     <div id="combo-cold-grid"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- SEARCH HISTORY -->
+  <div class="card" style="margin-bottom:14px" id="search-card">
+    <div class="panel-ttl">Tra cứu lịch sử</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
+      <div style="display:flex;gap:6px;background:rgba(255,255,255,0.04);border-radius:var(--rs);padding:3px">
+        <button class="srch-tab active" data-mode="numbers" onclick="setSrchMode('numbers',this)">Bộ số</button>
+        <button class="srch-tab" data-mode="sum" onclick="setSrchMode('sum',this)">Tổng</button>
+      </div>
+      <input id="srch-input" type="text" placeholder="VD: 356 hoặc 3 5 6" maxlength="10"
+        style="flex:1;min-width:120px;background:rgba(255,255,255,0.06);border:1px solid var(--border);
+               border-radius:var(--rs);padding:7px 12px;color:var(--text);font-size:14px;outline:none"
+        onkeydown="if(event.key==='Enter')doSearch()" />
+      <button onclick="doSearch()"
+        style="background:var(--cyan);color:#000;border:none;border-radius:var(--rs);
+               padding:7px 18px;font-weight:600;font-size:13px;cursor:pointer;white-space:nowrap">
+        Tìm kiếm
+      </button>
+    </div>
+    <div id="srch-hint" style="font-size:11px;color:var(--muted);margin-bottom:10px">
+      Nhập 3 chữ số 1-6 · VD: <b>356</b> hoặc <b>1 1 4</b> (số lặp được)
+    </div>
+    <div id="srch-result"></div>
   </div>
 
   <!-- HISTORY -->
@@ -1375,6 +1428,126 @@ async function updateCheckpoint() {
     } else if (tEl) { tEl.style.display='none'; }
     document.getElementById('checkpoint-banner').classList.add('visible');
   } catch(_) {}
+}
+
+// ── Search history ──────────────────────────────────────────
+let _srchMode = 'numbers';
+function setSrchMode(mode, btn) {
+  _srchMode = mode;
+  document.querySelectorAll('.srch-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const inp = document.getElementById('srch-input');
+  inp.placeholder = mode === 'sum' ? 'VD: 14' : 'VD: 356 hoặc 3 5 6';
+  document.getElementById('srch-hint').innerHTML = mode === 'sum'
+    ? 'Nhập tổng 3-18 · VD: <b>14</b>'
+    : 'Nhập 3 chữ số 1-6 · VD: <b>356</b> hoặc <b>1 1 4</b> (số lặp được)';
+  document.getElementById('srch-result').innerHTML = '';
+}
+function doSearch() {
+  const q = document.getElementById('srch-input').value.trim();
+  if (!q) return;
+  const el = document.getElementById('srch-result');
+  el.innerHTML = '<span class="loading">Đang tìm...</span>';
+  fetch(`/api/search-history?q=${encodeURIComponent(q)}&mode=${_srchMode}`)
+    .then(r => r.json()).then(renderSrch).catch(e => { el.innerHTML = `<span style="color:var(--red)">Lỗi: ${e}</span>`; });
+}
+function szClass(s){return s==='NHO'?'sz-nho':s==='HOA'?'sz-hoa':'sz-lon';}
+function renderSrch(d) {
+  const el = document.getElementById('srch-result');
+  if (d.error) { el.innerHTML = `<span style="color:var(--red)">${d.error}</span>`; return; }
+  if (d.occurrences === 0) { el.innerHTML = `<div style="color:var(--muted);font-size:13px">Không tìm thấy kỳ nào khớp.</div>`; return; }
+
+  const qLabel = d.mode === 'sum'
+    ? `Tổng <b>${d.query_value}</b>`
+    : `Bộ <b>${(d.query_value||[]).join(' - ')}</b>`;
+  const n = d.has_next;
+
+  // Number frequency bars
+  const maxPct = Math.max(...(d.next_number_freq||[]).map(x=>x.pct), 1);
+  const barColors = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  const numBars = (d.next_number_freq||[]).map((x,i) => `
+    <div class="srch-num-bar-wrap">
+      <div class="srch-num-bar-bg">
+        <div class="srch-num-bar-fill" style="height:${Math.round(x.pct/maxPct*100)}%;background:${barColors[i]}88"></div>
+      </div>
+      <div class="srch-num-label">${x.number}</div>
+      <div class="srch-num-pct">${x.pct}%</div>
+    </div>`).join('');
+
+  // Size dist
+  const sd = d.next_size_dist || {};
+  const sizeBoxes = ['NHO','HOA','LON'].map(s => {
+    const col = s==='NHO'?'var(--green)':s==='HOA'?'var(--gold)':'var(--red)';
+    return `<div class="srch-size-box">
+      <div class="val" style="color:${col}">${sd[s]||0}%</div>
+      <div class="lbl">${s}</div>
+    </div>`;
+  }).join('');
+
+  // Top combos
+  const comboRows = (d.next_combo_top||[]).slice(0,6).map(c =>
+    `<tr><td><span class="srch-pill">${c.numbers.join(' ')}</span></td>
+     <td style="text-align:right">${c.count}</td>
+     <td style="text-align:right;color:var(--muted)">${c.pct}%</td></tr>`
+  ).join('');
+
+  // Top sums
+  const sumRows = (d.next_sum_top||[]).slice(0,6).map(s =>
+    `<tr><td><b>${s.sum}</b></td>
+     <td class="${szClass(s.size)}">${s.size}</td>
+     <td style="text-align:right">${s.count}</td>
+     <td style="text-align:right;color:var(--muted)">${s.pct}%</td></tr>`
+  ).join('');
+
+  // Recent examples
+  const exRows = (d.recent_examples||[]).map(e => {
+    const nums = (e.numbers||[]).join(' ');
+    const nn = (e.next_numbers||[]).join(' ');
+    const sizeTag = e.size ? `<span class="${szClass(e.size)}">${e.size}</span>` : '';
+    const nSizeTag = e.next_size ? `<span class="${szClass(e.next_size)}">${e.next_size}</span>` : '';
+    return `<div class="srch-example-row">
+      <span style="color:var(--muted);min-width:52px">#${e.draw_number}</span>
+      <span class="srch-pill">${nums}</span><span style="color:var(--muted);font-size:11px">Σ${e.sum}</span>${sizeTag}
+      <span class="srch-arrow">→</span>
+      <span class="srch-pill" style="border-color:rgba(0,229,255,.3);background:rgba(0,229,255,.08)">${nn||'—'}</span>
+      ${nn ? `<span style="color:var(--muted);font-size:11px">Σ${e.next_sum}</span>${nSizeTag}` : ''}
+    </div>`;
+  }).join('');
+
+  el.innerHTML = `
+    <span class="srch-occ">${qLabel} · xuất hiện <b>${d.occurrences}</b> lần · phân tích ${n} kỳ tiếp theo</span>
+
+    <div class="srch-section">
+      <div class="srch-section-ttl">Tần suất từng số kỳ sau</div>
+      <div class="srch-num-bars">${numBars}</div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+      <div class="srch-section">
+        <div class="srch-section-ttl">Phân bổ SIZE kỳ sau</div>
+        <div class="srch-size-row">${sizeBoxes}</div>
+      </div>
+      <div class="srch-section">
+        <div class="srch-section-ttl">Tổng phổ biến nhất</div>
+        <table class="srch-combo-table">
+          <thead><tr><th>Tổng</th><th>Size</th><th>Số lần</th><th>%</th></tr></thead>
+          <tbody>${sumRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="srch-section">
+      <div class="srch-section-ttl">Bộ 3 số hay xuất hiện nhất sau đó</div>
+      <table class="srch-combo-table">
+        <thead><tr><th>Bộ số</th><th>Số lần</th><th>%</th></tr></thead>
+        <tbody>${comboRows}</tbody>
+      </table>
+    </div>
+
+    <div class="srch-section">
+      <div class="srch-section-ttl">5 lần gần nhất</div>
+      ${exRows}
+    </div>`;
 }
 
 refreshAll();
