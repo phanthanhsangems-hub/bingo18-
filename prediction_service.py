@@ -1031,7 +1031,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
 
     # Bầu SIZE: confidence × accuracy-multiplier × streak-decay
-    _FIXED_VOTERS = {'prior_lon', 'prior_nho'}
+    # P147: prior_lon stays fixed (eff=1.0) as LON anchor.
+    # prior_nho now WR-penalized so NHO doesn't dominate when actual LON > NHO.
+    _FIXED_VOTERS = {'prior_lon'}
     _mults  = voter_multipliers or {}
     _decay  = _get_voter_decay()   # populated by _get_voter_multipliers call above
     _eff_mults: dict = {}          # final effective multiplier per voter (for detail logging)
@@ -1042,7 +1044,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         else:
             wr_mult    = _mults.get(v['name'], 1.0)
             decay_mult = _decay.get(v['name'], {}).get('decay', 1.0)
-            eff = wr_mult * decay_mult
+            eff = max(0.5, wr_mult * decay_mult)  # floor 0.5 keeps prior_nho always active
         _eff_mults[v['name']] = eff
         size_weights[v['size']] += v['conf'] * eff
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
