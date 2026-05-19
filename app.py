@@ -894,10 +894,14 @@ def cold_streaks():
                     ) AS combo
                   FROM draw_history
                 ),
-                last_seen AS (SELECT combo, MAX(draw_number) AS last_draw FROM draws GROUP BY combo),
+                combo_stats AS (
+                  SELECT combo, COUNT(*) AS freq, MAX(draw_number) AS last_draw
+                  FROM draws GROUP BY combo
+                ),
                 mx AS (SELECT MAX(draw_number) AS v FROM draw_history)
-                SELECT ls.combo, mx.v - ls.last_draw AS streak
-                FROM last_seen ls, mx ORDER BY streak DESC
+                SELECT cs.combo, mx.v - cs.last_draw AS streak, cs.freq
+                FROM combo_stats cs, mx
+                ORDER BY streak DESC
             """)
             combo_rows = cur.fetchall()
         else:
@@ -917,12 +921,22 @@ def cold_streaks():
                 if key not in combo_last:
                     combo_last[key] = draw_num
             num_rows = [(n, max_draw - num_last.get(n, max_draw)) for n in range(1, 7)]
-            combo_rows = sorted([(c, max_draw - v) for c, v in combo_last.items()], key=lambda x: -x[1])
+            combo_freq = {}
+            for draw_num, nums_raw in all_draws:
+                try:
+                    key = ''.join(str(n) for n in sorted(json.loads(nums_raw)))
+                    combo_freq[key] = combo_freq.get(key, 0) + 1
+                except Exception:
+                    continue
+            combo_rows = sorted(
+                [(c, max_draw - v, combo_freq.get(c, 0)) for c, v in combo_last.items()],
+                key=lambda x: -x[1]
+            )
 
         conn.close()
         return jsonify({
             "numbers": {str(r[0]): r[1] for r in num_rows},
-            "combos":  [{"combo": r[0], "streak": r[1]} for r in combo_rows],
+            "combos":  [{"combo": r[0], "streak": r[1], "freq": r[2]} for r in combo_rows],
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500

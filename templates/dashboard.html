@@ -328,10 +328,22 @@ circle.fill {
 .cn-lbl { font-size:11px; font-weight:700; }
 .cn-streak { font-size:10px; margin-top:1px; }
 /* COMBO COLD */
-#combo-cold-grid { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
-.cc-chip { display:inline-flex; flex-direction:column; align-items:center; min-width:46px; padding:5px 7px; border-radius:7px; border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.02); cursor:default; }
-.cc-name { font-size:13px; font-weight:700; letter-spacing:.05em; }
-.cc-kky  { font-size:9px; color:var(--muted); margin-top:2px; }
+#combo-cold-grid { margin-top:10px; }
+.cc-columns { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; }
+@media(max-width:700px){ .cc-columns{grid-template-columns:repeat(4,1fr);} }
+@media(max-width:480px){ .cc-columns{grid-template-columns:repeat(2,1fr);} }
+.cc-col { background:rgba(255,255,255,.025); border:1px solid var(--border); border-radius:var(--rs); padding:6px 5px; min-height:40px; }
+.cc-col-hd { font-size:10px; font-weight:700; text-align:center; padding:2px 0 6px; border-bottom:1px solid var(--border); margin-bottom:5px; letter-spacing:.04em; }
+.cc-chip { display:flex; align-items:center; justify-content:space-between; padding:3px 5px; border-radius:5px; margin-bottom:3px; border:1px solid rgba(255,255,255,.06); cursor:default; gap:4px; }
+.cc-chip:last-child { margin-bottom:0; }
+.cc-name { font-size:12px; font-weight:700; letter-spacing:.06em; white-space:nowrap; }
+.cc-kky  { font-size:9px; color:var(--muted); white-space:nowrap; }
+.cc-freq { font-size:9px; background:rgba(255,255,255,.08); border-radius:3px; padding:0 3px; }
+/* hot combo row */
+.cc-hot-row { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:10px; }
+.cc-hot-chip { display:inline-flex; align-items:center; gap:4px; background:rgba(245,200,66,.1); border:1px solid rgba(245,200,66,.25); border-radius:6px; padding:3px 8px; font-size:12px; font-weight:700; }
+.cc-hot-chip .hf { font-size:10px; color:var(--gold); font-weight:400; }
+.cc-section-lbl { font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:5px; }
 
 /* ── HISTORY ── */
 .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -1116,27 +1128,56 @@ async function loadColdStreaks() {
     }).join('');
   }
 
-  // Combo grid
   const gEl = document.getElementById('combo-cold-grid');
   const sub = document.getElementById('combo-cold-sub');
-  if (gEl && data.combos) {
-    if (sub) sub.textContent = `· ${data.combos.length} bộ`;
-    gEl.innerHTML = data.combos.map(({combo, streak}) => {
-      const col = streak === 0 ? 'var(--green)'
-        : streak <= 10  ? 'var(--cyan)'
-        : streak <= 50  ? 'var(--text)'
-        : streak <= 150 ? 'var(--gold)'
-        : 'var(--red)';
-      const bg = streak > 150 ? 'rgba(255,71,87,.07)'
-        : streak > 50 ? 'rgba(245,200,66,.06)'
-        : 'rgba(255,255,255,.02)';
-      const digits = combo.split('').join('·');
-      return `<div class="cc-chip" style="background:${bg}" title="${digits} — chưa ra ${streak} kỳ">
-        <div class="cc-name" style="color:${col}">${digits}</div>
-        <div class="cc-kky">${streak}kỳ</div>
-      </div>`;
-    }).join('');
-  }
+  if (!gEl || !data.combos) return;
+  if (sub) sub.textContent = `· ${data.combos.length} bộ`;
+
+  const fmtCombo = c => c.split('').join('·');
+
+  // ── Hot: top 10 theo tần suất ──────────────────────────────
+  const hotTop = [...data.combos].sort((a,b) => (b.freq||0)-(a.freq||0)).slice(0,10);
+  const hotHtml = `
+    <div class="cc-section-lbl">🔥 Ra nhiều nhất (top 10)</div>
+    <div class="cc-hot-row">${hotTop.map(({combo,freq,streak})=>
+      `<div class="cc-hot-chip" title="Ra ${freq} lần · chưa ra ${streak} kỳ">
+        ${fmtCombo(combo)} <span class="hf">${freq}x</span>
+       </div>`).join('')}
+    </div>`;
+
+  // ── 7 cột theo nhóm kỳ chưa ra ───────────────────────────
+  const BUCKETS = [
+    { label:'Vừa ra',   min:0,   max:0,    col:'var(--green)',   bg:'rgba(0,224,122,.08)',  brd:'rgba(0,224,122,.2)'  },
+    { label:'1–5 kỳ',   min:1,   max:5,    col:'var(--cyan)',    bg:'rgba(0,229,255,.06)',  brd:'rgba(0,229,255,.15)' },
+    { label:'6–20 kỳ',  min:6,   max:20,   col:'var(--text)',    bg:'rgba(255,255,255,.02)',brd:'rgba(255,255,255,.07)'},
+    { label:'21–50 kỳ', min:21,  max:50,   col:'var(--text)',    bg:'rgba(255,255,255,.02)',brd:'rgba(255,255,255,.07)'},
+    { label:'51–150 kỳ',min:51,  max:150,  col:'var(--gold)',    bg:'rgba(245,200,66,.06)', brd:'rgba(245,200,66,.2)' },
+    { label:'151–300kỳ',min:151, max:300,  col:'#ff9f43',       bg:'rgba(255,159,67,.07)', brd:'rgba(255,159,67,.2)' },
+    { label:'300+ kỳ',  min:301, max:99999,col:'var(--red)',     bg:'rgba(255,71,87,.08)',  brd:'rgba(255,71,87,.2)'  },
+  ];
+
+  const colsHtml = BUCKETS.map(b => {
+    const items = data.combos
+      .filter(({streak}) => streak >= b.min && streak <= b.max)
+      .sort((a,z) => z.streak - a.streak);
+    const hdrCol = items.length === 0 ? 'var(--dim)' : b.col;
+    const chips = items.map(({combo,streak,freq}) =>
+      `<div class="cc-chip" style="background:${b.bg};border-color:${b.brd}"
+            title="${fmtCombo(combo)} — chưa ra ${streak} kỳ · ra ${freq} lần">
+         <span class="cc-name" style="color:${b.col}">${fmtCombo(combo)}</span>
+         <span class="cc-kky">${streak}k</span>
+         <span class="cc-freq">${freq}x</span>
+       </div>`
+    ).join('');
+    return `<div class="cc-col">
+      <div class="cc-col-hd" style="color:${hdrCol}">${b.label}<br>
+        <span style="font-weight:400;opacity:.7">${items.length} bộ</span>
+      </div>
+      ${chips || '<div style="color:var(--dim);font-size:10px;text-align:center;padding:4px">—</div>'}
+    </div>`;
+  }).join('');
+
+  gEl.innerHTML = hotHtml + `<div class="cc-columns">${colsHtml}</div>`;
 }
 
 // ── loadSizeDist ─────────────────────────────────────────────
