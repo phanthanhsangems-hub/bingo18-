@@ -334,11 +334,11 @@ circle.fill {
 @media(max-width:480px){ .cc-columns{grid-template-columns:repeat(2,1fr);} }
 .cc-col { background:rgba(255,255,255,.025); border:1px solid var(--border); border-radius:var(--rs); padding:6px 5px; min-height:40px; }
 .cc-col-hd { font-size:10px; font-weight:700; text-align:center; padding:2px 0 6px; border-bottom:1px solid var(--border); margin-bottom:5px; letter-spacing:.04em; }
-.cc-chip { display:flex; align-items:center; justify-content:space-between; padding:3px 5px; border-radius:5px; margin-bottom:3px; border:1px solid rgba(255,255,255,.06); cursor:default; gap:4px; }
+.cc-chip { display:flex; align-items:center; justify-content:space-between; padding:3px 5px; border-radius:5px; margin-bottom:3px; border:1px solid rgba(255,255,255,.06); cursor:default; gap:4px; white-space:nowrap; overflow:hidden; }
 .cc-chip:last-child { margin-bottom:0; }
 .cc-name { font-size:12px; font-weight:700; letter-spacing:.06em; white-space:nowrap; }
-.cc-kky  { font-size:9px; color:var(--muted); white-space:nowrap; }
-.cc-freq { font-size:9px; background:rgba(255,255,255,.08); border-radius:3px; padding:0 3px; }
+.cc-kky  { font-size:9px; color:var(--cyan); white-space:nowrap; font-weight:600; }
+.cc-freq { font-size:9px; color:var(--muted); white-space:nowrap; }
 /* hot combo row */
 .cc-hot-row { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:10px; }
 .cc-hot-chip { display:inline-flex; align-items:center; gap:4px; background:rgba(245,200,66,.1); border:1px solid rgba(245,200,66,.25); border-radius:6px; padding:3px 8px; font-size:12px; font-weight:700; }
@@ -1163,9 +1163,9 @@ async function loadColdStreaks() {
     const hdrCol = items.length === 0 ? 'var(--dim)' : b.col;
     const chips = items.map(({combo,streak,freq}) =>
       `<div class="cc-chip" style="background:${b.bg};border-color:${b.brd}"
-            title="${fmtCombo(combo)} — chưa ra ${streak} kỳ · ra ${freq} lần">
+            title="${fmtCombo(combo)} — chưa ra ${streak} kỳ · đã ra ${freq} lần">
          <span class="cc-name" style="color:${b.col}">${fmtCombo(combo)}</span>
-         <span class="cc-kky">${streak}k</span>
+         <span class="cc-kky">${streak}kỳ</span>
          <span class="cc-freq">${freq}x</span>
        </div>`
     ).join('');
