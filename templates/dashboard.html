@@ -328,22 +328,46 @@ circle.fill {
 .cn-lbl { font-size:11px; font-weight:700; }
 .cn-streak { font-size:10px; margin-top:1px; }
 /* COMBO COLD */
-#combo-cold-grid { margin-top:10px; }
-.cc-columns { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; }
-@media(max-width:700px){ .cc-columns{grid-template-columns:repeat(4,1fr);} }
-@media(max-width:480px){ .cc-columns{grid-template-columns:repeat(2,1fr);} }
-.cc-col { background:rgba(255,255,255,.025); border:1px solid var(--border); border-radius:var(--rs); padding:6px 5px; min-height:40px; }
-.cc-col-hd { font-size:10px; font-weight:700; text-align:center; padding:2px 0 6px; border-bottom:1px solid var(--border); margin-bottom:5px; letter-spacing:.04em; }
-.cc-chip { display:flex; align-items:center; justify-content:space-between; padding:3px 5px; border-radius:5px; margin-bottom:3px; border:1px solid rgba(255,255,255,.06); cursor:default; gap:4px; white-space:nowrap; overflow:hidden; }
+#combo-cold-grid { margin-top:12px; }
+.cc-columns { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; }
+.cc-col { background:rgba(255,255,255,.025); border:1px solid var(--border); border-radius:var(--rs); padding:9px 7px; min-height:40px; }
+.cc-col-hd { font-size:11px; font-weight:700; text-align:center; padding:2px 0 8px; border-bottom:1px solid var(--border); margin-bottom:7px; letter-spacing:.04em; }
+.cc-chip { display:flex; align-items:center; justify-content:space-between; padding:5px 7px; border-radius:6px; margin-bottom:5px; border:1px solid rgba(255,255,255,.06); cursor:default; gap:5px; white-space:nowrap; overflow:hidden; }
 .cc-chip:last-child { margin-bottom:0; }
-.cc-name { font-size:12px; font-weight:700; letter-spacing:.06em; white-space:nowrap; }
-.cc-kky  { font-size:9px; color:var(--cyan); white-space:nowrap; font-weight:600; }
-.cc-freq { font-size:9px; color:var(--muted); white-space:nowrap; }
+.cc-name { font-size:13px; font-weight:700; letter-spacing:.06em; white-space:nowrap; }
+.cc-kky  { font-size:10px; color:var(--cyan); white-space:nowrap; font-weight:600; }
+.cc-freq { font-size:10px; color:var(--muted); white-space:nowrap; }
 /* hot combo row */
-.cc-hot-row { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:10px; }
-.cc-hot-chip { display:inline-flex; align-items:center; gap:4px; background:rgba(245,200,66,.1); border:1px solid rgba(245,200,66,.25); border-radius:6px; padding:3px 8px; font-size:12px; font-weight:700; }
-.cc-hot-chip .hf { font-size:10px; color:var(--gold); font-weight:400; }
-.cc-section-lbl { font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:5px; }
+.cc-hot-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+.cc-hot-chip { display:inline-flex; align-items:center; gap:5px; background:rgba(245,200,66,.1); border:1px solid rgba(245,200,66,.25); border-radius:7px; padding:5px 10px; font-size:13px; font-weight:700; }
+.cc-hot-chip .hf { font-size:11px; color:var(--gold); font-weight:400; }
+.cc-section-lbl { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:7px; }
+.cc-filter { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; align-items:center; padding:5px 0; }
+.cc-flt-btn { padding:3px 10px; border-radius:10px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.04); color:var(--flt-c,var(--muted)); border-color:color-mix(in srgb,var(--flt-c,#fff) 25%,transparent); cursor:pointer; font-size:12px; font-weight:600; transition:.15s; }
+.cc-flt-btn:hover { opacity:.85; }
+.cc-flt-btn.active { background:color-mix(in srgb,var(--flt-c,var(--cyan)) 18%,transparent); border-color:var(--flt-c,var(--cyan)); color:var(--flt-c,var(--cyan)); }
+.cc-chip.cc-hidden { display:none; }
+.cc-sum { font-size:10px; white-space:nowrap; font-weight:600; }
+.cc-chip-freeze { border-width:1.5px !important; animation:cc-freeze-pulse 1.8s ease-in-out infinite; }
+@keyframes cc-freeze-pulse {
+  0%,100% { box-shadow:0 0 0 0 rgba(255,100,100,.0); }
+  50%      { box-shadow:0 0 8px 3px rgba(255,80,80,.4); }
+}
+.cc-freeze-badge { font-size:10px; margin-left:1px; }
+/* top 10 cards */
+.cc-top-grid { display:flex; flex-wrap:wrap; gap:9px; margin-bottom:14px; }
+.cc-top-card { flex:0 0 calc(20% - 8px); min-width:90px; background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:10px; padding:12px 8px; text-align:center; }
+.cc-top-card.cc-top-freeze { animation:cc-freeze-pulse 1.8s ease-in-out infinite; }
+.cc-top-rank { font-size:10px; color:var(--dim); margin-bottom:2px; }
+.cc-top-combo { font-size:16px; font-weight:800; letter-spacing:.1em; margin:3px 0; }
+.cc-top-streak { font-size:26px; font-weight:800; line-height:1.1; }
+.cc-top-meta { font-size:10px; color:var(--muted); margin-top:4px; }
+@media(max-width:700px){ .cc-top-card{flex:0 0 calc(33.3% - 6px);} }
+@media(max-width:480px){ .cc-top-card{flex:0 0 calc(50% - 5px);} }
+/* column limit & expand */
+.cc-col.cc-col-empty { display:none; }
+.cc-col-more { font-size:11px; color:var(--cyan); cursor:pointer; text-align:center; padding:5px 0 2px; margin-top:4px; border-top:1px solid var(--border); }
+.cc-col-more:hover { opacity:.75; }
 
 /* ── HISTORY ── */
 .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -1110,19 +1134,26 @@ async function loadFrequency() {
 }
 
 // ── loadColdStreaks ───────────────────────────────────────────
+const _CC_NC = {1:'#ff4757',2:'#c99b00',3:'#00e07a',4:'#00b8d4',5:'#a855f7',6:'#e040fb'};
+const _CC_SZPAL = {
+  NHO: {c:'#00e07a', bg:'rgba(0,224,122,.08)',  bd:'rgba(0,224,122,.25)' },
+  HOA: {c:'#f5c842', bg:'rgba(245,200,66,.08)', bd:'rgba(245,200,66,.25)'},
+  LON: {c:'#ff6b7a', bg:'rgba(255,71,87,.09)',  bd:'rgba(255,71,87,.25)' },
+};
+function _ccComboSize(c) { const s=c.split('').reduce((a,d)=>a+parseInt(d),0); return s<=9?'NHO':s<=11?'HOA':'LON'; }
+let _ccMinStreak=0, _ccNumFilter=0, _ccSzFilter='';
+
 async function loadColdStreaks() {
   const data = await fetchJSON('/api/cold-streaks');
   if (!data || data.error) return;
 
-  // Numbers 1-6 streak row
-  const NC = {1:'#ff4757',2:'#c99b00',3:'#00e07a',4:'#00b8d4',5:'#a855f7',6:'#e040fb'};
   const nEl = document.getElementById('cold-numbers');
   if (nEl && data.numbers) {
     nEl.innerHTML = [1,2,3,4,5,6].map(n => {
       const s = data.numbers[n] ?? '?';
       const col = s === 0 ? 'var(--green)' : s <= 3 ? 'var(--cyan)' : s > 30 ? 'var(--red)' : 'var(--muted)';
       return `<div class="cn-item">
-        <div class="cn-lbl" style="color:${NC[n]}">${n}</div>
+        <div class="cn-lbl" style="color:${_CC_NC[n]}">${n}</div>
         <div class="cn-streak" style="color:${col}">${s}kỳ</div>
       </div>`;
     }).join('');
@@ -1134,50 +1165,149 @@ async function loadColdStreaks() {
   if (sub) sub.textContent = `· ${data.combos.length} bộ`;
 
   const fmtCombo = c => c.split('').join('·');
+  const comboSum = c => c.split('').reduce((a,d)=>a+parseInt(d),0);
+  // Tạo tất cả hoán vị duy nhất của combo (đã sorted canonical)
+  function comboPerms(c) {
+    const ds = c.split(''), res = new Set();
+    (function perm(rem, cur){ if(!rem.length){res.add(cur);return;} rem.forEach((d,i)=>perm([...rem.slice(0,i),...rem.slice(i+1)],cur+d)); })(ds,'');
+    return [...res].sort().map(p=>p.split('').join('·')).join(' / ');
+  }
+  const sorted   = [...data.combos].sort((a,b) => b.streak - a.streak);
+
+  // ── TOP 10 chưa ra lâu nhất ─────────────────────────────────
+  const top10Html = `
+    <div class="cc-section-lbl">🧊 Top 10 chưa ra lâu nhất</div>
+    <div class="cc-top-grid">${sorted.slice(0,10).map(({combo,streak,freq},i)=>{
+      const sz = _ccComboSize(combo);
+      const sp = _CC_SZPAL[sz];
+      const sm = comboSum(combo);
+      const sc = streak>=200?'#ff4757':streak>=100?'#ff9f43':streak>=50?'var(--gold)':'var(--text)';
+      const perms = comboPerms(combo);
+      return `<div class="cc-top-card${streak>=200?' cc-top-freeze':''}"
+                   title="Cụm: ${perms}\n${streak}kỳ chưa ra · ${freq} lần · tổng ${sm} (${sz})">
+        <div class="cc-top-rank">#${i+1}</div>
+        <div class="cc-top-combo" style="color:${sp.c}">${fmtCombo(combo)}</div>
+        <div class="cc-top-streak" style="color:${sc}">${streak}<span style="font-size:11px;font-weight:400">kỳ</span></div>
+        <div class="cc-top-meta"><span style="color:${sp.c};font-weight:600">${sz}</span> · =${sm} · ${freq}x</div>
+        <div style="font-size:9px;color:var(--dim);margin-top:2px;letter-spacing:.02em">${perms}</div>
+      </div>`;
+    }).join('')}</div>`;
+
+  // ── Filter bar ─────────────────────────────────────────────
+  const filterHtml = `<div class="cc-filter" id="cc-filter-bar" style="border-bottom:1px solid var(--border);padding-bottom:7px;margin-bottom:8px;">
+    <span style="font-size:10px;color:var(--muted)">Streak:</span>
+    ${[0,10,50,100,200].map(t=>`<button class="cc-flt-btn${t===0?' active':''}" onclick="ccMinStreak(${t})">${t===0?'Tất cả':'≥'+t}</button>`).join('')}
+    <span style="font-size:10px;color:var(--muted);margin-left:6px">Số:</span>
+    ${[1,2,3,4,5,6].map(n=>`<button class="cc-flt-btn" style="--flt-c:${_CC_NC[n]}" onclick="ccFilter(${n})">${n}</button>`).join('')}
+    <span style="font-size:10px;color:var(--muted);margin-left:6px">SIZE:</span>
+    ${['NHO','HOA','LON'].map(sz=>`<button class="cc-flt-btn" style="--flt-c:${_CC_SZPAL[sz].c}" onclick="ccFilterSize('${sz}')">${sz}</button>`).join('')}
+    <button class="cc-flt-btn" style="margin-left:6px;font-size:10px" onclick="ccResetFilters()">↺</button>
+  </div>`;
 
   // ── Hot: top 10 theo tần suất ──────────────────────────────
-  const hotTop = [...data.combos].sort((a,b) => (b.freq||0)-(a.freq||0)).slice(0,10);
+  const hotTop = [...data.combos].sort((a,b)=>(b.freq||0)-(a.freq||0)).slice(0,10);
   const hotHtml = `
     <div class="cc-section-lbl">🔥 Ra nhiều nhất (top 10)</div>
-    <div class="cc-hot-row">${hotTop.map(({combo,freq,streak})=>
-      `<div class="cc-hot-chip" title="Ra ${freq} lần · chưa ra ${streak} kỳ">
-        ${fmtCombo(combo)} <span class="hf">${freq}x</span>
-       </div>`).join('')}
-    </div>`;
+    <div class="cc-hot-row" style="margin-bottom:10px">${hotTop.map(({combo,freq,streak})=>{
+      const sp=_CC_SZPAL[_ccComboSize(combo)]; const sm=comboSum(combo);
+      return `<div class="cc-hot-chip" style="border-color:${sp.bd}" title="Ra ${freq} lần · chưa ra ${streak}kỳ · tổng ${sm}">
+        <span style="color:${sp.c}">${fmtCombo(combo)}</span>
+        <span style="font-size:9px;color:${sp.c};opacity:.7">=<b>${sm}</b></span>
+        <span class="hf">${freq}x</span></div>`;
+    }).join('')}</div>`;
 
-  // ── 7 cột theo nhóm kỳ chưa ra ───────────────────────────
+  // ── 7 cột ──────────────────────────────────────────────────
   const BUCKETS = [
-    { label:'Vừa ra',   min:0,   max:0,    col:'var(--green)',   bg:'rgba(0,224,122,.08)',  brd:'rgba(0,224,122,.2)'  },
-    { label:'1–5 kỳ',   min:1,   max:5,    col:'var(--cyan)',    bg:'rgba(0,229,255,.06)',  brd:'rgba(0,229,255,.15)' },
-    { label:'6–20 kỳ',  min:6,   max:20,   col:'var(--text)',    bg:'rgba(255,255,255,.02)',brd:'rgba(255,255,255,.07)'},
-    { label:'21–50 kỳ', min:21,  max:50,   col:'var(--text)',    bg:'rgba(255,255,255,.02)',brd:'rgba(255,255,255,.07)'},
-    { label:'51–150 kỳ',min:51,  max:150,  col:'var(--gold)',    bg:'rgba(245,200,66,.06)', brd:'rgba(245,200,66,.2)' },
-    { label:'151–300kỳ',min:151, max:300,  col:'#ff9f43',       bg:'rgba(255,159,67,.07)', brd:'rgba(255,159,67,.2)' },
-    { label:'300+ kỳ',  min:301, max:99999,col:'var(--red)',     bg:'rgba(255,71,87,.08)',  brd:'rgba(255,71,87,.2)'  },
+    { label:'Vừa ra',    min:0,   max:0,     col:'var(--green)'  },
+    { label:'1–5 kỳ',    min:1,   max:5,     col:'var(--cyan)'   },
+    { label:'6–20 kỳ',   min:6,   max:20,    col:'var(--text)'   },
+    { label:'21–50 kỳ',  min:21,  max:50,    col:'var(--text)'   },
+    { label:'51–150 kỳ', min:51,  max:150,   col:'var(--gold)'   },
+    { label:'151–300 kỳ',min:151, max:300,   col:'#ff9f43'       },
+    { label:'300+ kỳ',   min:301, max:99999, col:'var(--red)'    },
   ];
+  const MAX_V = 12;
 
   const colsHtml = BUCKETS.map(b => {
     const items = data.combos
-      .filter(({streak}) => streak >= b.min && streak <= b.max)
-      .sort((a,z) => z.streak - a.streak);
-    const hdrCol = items.length === 0 ? 'var(--dim)' : b.col;
-    const chips = items.map(({combo,streak,freq}) =>
-      `<div class="cc-chip" style="background:${b.bg};border-color:${b.brd}"
-            title="${fmtCombo(combo)} — chưa ra ${streak} kỳ · đã ra ${freq} lần">
-         <span class="cc-name" style="color:${b.col}">${fmtCombo(combo)}</span>
+      .filter(({streak})=>streak>=b.min&&streak<=b.max)
+      .sort((a,z)=>z.streak-a.streak);
+    const hdrCol = items.length===0?'var(--dim)':b.col;
+    const chips = items.map(({combo,streak,freq},i) => {
+      const sz=_ccComboSize(combo), sp=_CC_SZPAL[sz], sm=comboSum(combo);
+      const cold=streak>=200, ov=i>=MAX_V;
+      return `<div class="cc-chip${cold?' cc-chip-freeze':''}"
+                   data-nums="${combo}" data-size="${sz}" data-streak="${streak}"${ov?' data-overflow="1"':''}
+                   style="background:${sp.bg};border-color:${sp.bd}"
+                   title="Cụm: ${comboPerms(combo)}\n${streak}kỳ · ${freq}x · =${sm} (${sz})">
+         <span class="cc-name" style="color:${sp.c}">${fmtCombo(combo)}</span>${cold?'<span class="cc-freeze-badge">❄</span>':''}
+         <span class="cc-sum" style="color:${sp.c};opacity:.7">${sm}</span>
          <span class="cc-kky">${streak}kỳ</span>
          <span class="cc-freq">${freq}x</span>
-       </div>`
-    ).join('');
-    return `<div class="cc-col">
+       </div>`;
+    }).join('');
+    const moreBtn = items.length>MAX_V
+      ? `<div class="cc-col-more" onclick="ccExpandCol(this)">+${items.length-MAX_V} bộ nữa ▾</div>`
+      : '';
+    return `<div class="cc-col" data-colmin="${b.min}" data-colmax="${b.max}">
       <div class="cc-col-hd" style="color:${hdrCol}">${b.label}<br>
         <span style="font-weight:400;opacity:.7">${items.length} bộ</span>
       </div>
-      ${chips || '<div style="color:var(--dim);font-size:10px;text-align:center;padding:4px">—</div>'}
+      ${chips||'<div style="color:var(--dim);font-size:10px;text-align:center;padding:4px">—</div>'}${moreBtn}
     </div>`;
   }).join('');
 
-  gEl.innerHTML = hotHtml + `<div class="cc-columns">${colsHtml}</div>`;
+  gEl.innerHTML = top10Html + filterHtml + hotHtml + `<div class="cc-columns">${colsHtml}</div>`;
+  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter='';
+  _ccApplyFilters();
+}
+
+function _ccApplyFilters() {
+  document.querySelectorAll('#combo-cold-grid .cc-chip').forEach(chip => {
+    const overflow = chip.dataset.overflow==='1';
+    const numOk    = _ccNumFilter===0 || (chip.dataset.nums||'').includes(String(_ccNumFilter));
+    const szOk     = !_ccSzFilter     || chip.dataset.size===_ccSzFilter;
+    const stOk     = (parseInt(chip.dataset.streak)||0) >= _ccMinStreak;
+    chip.classList.toggle('cc-hidden', overflow || !(numOk && szOk && stOk));
+  });
+  document.querySelectorAll('#combo-cold-grid .cc-col').forEach(col => {
+    const vis = col.querySelectorAll('.cc-chip:not(.cc-hidden)').length;
+    col.classList.toggle('cc-col-empty', vis===0);
+  });
+}
+function ccExpandCol(btn) {
+  btn.closest('.cc-col').querySelectorAll('[data-overflow]').forEach(c=>c.removeAttribute('data-overflow'));
+  btn.remove();
+  _ccApplyFilters();
+}
+function ccMinStreak(n) {
+  _ccMinStreak=n;
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>{
+    const t=b.textContent.trim();
+    if(t==='Tất cả'||t.startsWith('≥')) b.classList.toggle('active',t===(n===0?'Tất cả':'≥'+n));
+  });
+  _ccApplyFilters();
+}
+function ccFilter(n) {
+  _ccNumFilter = _ccNumFilter===n?0:n;
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>{
+    if(/^[1-6]$/.test(b.textContent.trim())) b.classList.toggle('active',b.textContent.trim()===String(_ccNumFilter));
+  });
+  _ccApplyFilters();
+}
+function ccFilterSize(sz) {
+  _ccSzFilter = _ccSzFilter===sz?'':sz;
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>{
+    if(['NHO','HOA','LON'].includes(b.textContent.trim())) b.classList.toggle('active',b.textContent.trim()===_ccSzFilter);
+  });
+  _ccApplyFilters();
+}
+function ccResetFilters() {
+  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter='';
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>b.classList.remove('active'));
+  const allBtn=document.querySelector('#cc-filter-bar .cc-flt-btn');
+  if(allBtn) allBtn.classList.add('active');
+  _ccApplyFilters();
 }
 
 // ── loadSizeDist ─────────────────────────────────────────────

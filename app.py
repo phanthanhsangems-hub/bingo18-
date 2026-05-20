@@ -34,6 +34,7 @@ _TG_SLOW_COOLDOWN_SEC = 8     # heavier commands get longer cooldown
 # ── P0 Alert throttle ─────────────────────────────────────────
 _last_alert_ts: float      = 0.0
 _ALERT_COOLDOWN_SEC        = 600   # 10 minutes between Telegram alerts
+_consecutive_db_errors: int = 0   # debounce: chỉ alert khi >= 2 lần fail liên tiếp
 
 # ── Sync lag alert ────────────────────────────────────────────
 _last_sync_alert_ts: float = 0.0
@@ -49,6 +50,15 @@ _BIAS_HOA_THRESHOLD        = 30.0  # alert nếu predicted HOA% > 30 (actual ~20
 _last_lon_excess_alert_ts: float = 0.0
 _LON_EXCESS_ALERT_COOLDOWN_SEC   = 1800   # max 1 alert/30 phút
 _LON_EXCESS_CONSEC_THRESHOLD     = 3      # alert khi consecutive_excess >= 3
+
+# ── Triple drought alert ───────────────────────────────────────
+_last_triple_alert_ts: float = 0.0
+_TRIPLE_ALERT_COOLDOWN_SEC   = 3600   # max 1 alert/1h
+_TRIPLE_WARN_START           = 20     # alert đầu tiên — trước đa số triple (median=25)
+_TRIPLE_WARN_STEP            = 25     # re-alert mỗi 25 kỳ (~2.5h)
+_TRIPLE_DROUGHT_P90          = 95     # p90 gap lịch sử (hạn hán hiếm)
+_TRIPLE_DROUGHT_P95          = 139    # p95 gap lịch sử (cực hiếm)
+_triple_drought_notified_gap: int = 0  # gap lúc gửi alert gần nhất (reset khi triple xảy ra)
 
 
 _CHECKPOINT_TS = '2026-05-15 16:15:00'
@@ -248,6 +258,85 @@ def _check_lon_excess_alert(prediction_result: dict):
         pass
 
 
+def _check_triple_drought_alert():
+    """Alert khi đã lâu chưa có triple (tất cả 3 số giống nhau).
+    p90 gap = 95 kỳ, p95 gap = 139 kỳ (từ 64k draws lịch sử).
+    """
+    global _last_triple_alert_ts, _triple_drought_notified_gap
+    try:
+        now_t = _time.monotonic()
+        if now_t - _last_triple_alert_ts < _TRIPLE_ALERT_COOLDOWN_SEC:
+            return
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT draw_number,
+                       (numbers::json->>0)::int AS n1,
+                       (numbers::json->>1)::int AS n2,
+                       (numbers::json->>2)::int AS n3
+                FROM draw_history
+                ORDER BY draw_number DESC
+                LIMIT 200
+            """)
+        else:
+            cur.execute("""
+                SELECT draw_number,
+                       json_extract(numbers, '$[0]') AS n1,
+                       json_extract(numbers, '$[1]') AS n2,
+                       json_extract(numbers, '$[2]') AS n3
+                FROM draw_history
+                ORDER BY draw_number DESC
+                LIMIT 200
+            """)
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return
+        latest_draw = rows[0][0]
+        last_triple_draw = None
+        for draw_num, n1, n2, n3 in rows:
+            if n1 == n2 == n3:
+                last_triple_draw = draw_num
+                break
+        if last_triple_draw is None:
+            gap = 200  # ít nhất 200 kỳ
+        else:
+            gap = latest_draw - last_triple_draw
+        # Triple vừa ra → reset
+        if gap < _TRIPLE_WARN_START:
+            _triple_drought_notified_gap = 0
+            return
+        # Re-alert chỉ khi gap tăng thêm ≥ STEP kỳ so với lần alert trước
+        if gap < _triple_drought_notified_gap + _TRIPLE_WARN_STEP:
+            return
+        _last_triple_alert_ts = now_t
+        _triple_drought_notified_gap = gap
+        cum_prob = round((1 - 0.9722 ** gap) * 100, 1)
+        next10   = round((1 - 0.9722 ** 10) * 100, 1)
+        if gap >= _TRIPLE_DROUGHT_P95:
+            level, note = "🚨", "cực hiếm — top 5% hạn hán lịch sử"
+        elif gap >= _TRIPLE_DROUGHT_P90:
+            level, note = "🔥", "hiếm — top 10% hạn hán lịch sử"
+        elif gap >= 47:
+            level, note = "⚠️", "trên trung bình (avg=47kỳ)"
+        else:
+            level, note = "🎲", f"đang tích lũy (median=25kỳ)"
+        from telegram_bot import TelegramBot
+        from zoneinfo import ZoneInfo
+        TelegramBot().send_message(
+            f"{level} <b>Triple Alert · {gap} kỳ chưa có triple</b>\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"Kỳ triple cuối: <b>#{last_triple_draw}</b> · {note}\n"
+            f"📊 Xác suất tích lũy đã thoát: <b>{cum_prob}%</b>\n"
+            f"🎲 P(triple trong 10 kỳ tới): <b>{next10}%</b>\n"
+            f"💡 Mỗi kỳ luôn là 2.78% — cân nhắc <b>Bộ 3 bất kỳ ×20</b>\n"
+            f"⏱ {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"
+        )
+    except Exception:
+        pass
+
+
 # ── Rate Limiting ─────────────────────────────────────────────
 # Dùng memory storage (Cloud Run stateless – mỗi instance độc lập)
 limiter = Limiter(
@@ -369,6 +458,7 @@ def auto_predict_cron():
         _check_sync_lag()
         _check_lon_excess_alert(result)
         _check_checkpoint_alert()
+        _check_triple_drought_alert()
         return jsonify({"status": "success", "data": result})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -418,31 +508,41 @@ def health_check():
         "components": {},
     }
 
-    # ── Database health ───────────────────────────────────────
+    # ── Database health (retry 1× trước khi báo lỗi) ─────────
     db_start = _time.monotonic()
     conn = None
-    try:
-        conn = db.get_connection()
-        cur  = conn.cursor()
-        cur.execute("SELECT 1")
-        cur.fetchone()
-        latency_ms = round((_time.monotonic() - db_start) * 1000)
-        db_status  = "error" if latency_ms > 1000 else "ok"
-        result["components"]["database"] = {
-            "connected":        True,
-            "query_latency_ms": latency_ms,
-            "status":           db_status,
-        }
-    except Exception as e:
+    _db_exc = None
+    for _attempt in range(2):
+        try:
+            conn     = db.get_connection()
+            cur      = conn.cursor()
+            cur.execute("SELECT 1")
+            cur.fetchone()
+            _db_exc  = None
+            break
+        except Exception as e:
+            _db_exc = e
+            if conn:
+                try: conn.close()
+                except Exception: pass
+                conn = None
+            if _attempt == 0:
+                _time.sleep(1)   # chờ 1s rồi thử lần 2
+    if _db_exc:
         result["components"]["database"] = {
             "connected":        False,
             "query_latency_ms": None,
             "status":           "error",
         }
         result["status"] = "error"
-        if conn:
-            conn.close()
         return jsonify(result), 503
+    latency_ms = round((_time.monotonic() - db_start) * 1000)
+    db_status  = "error" if latency_ms > 1000 else "ok"
+    result["components"]["database"] = {
+        "connected":        True,
+        "query_latency_ms": latency_ms,
+        "status":           db_status,
+    }
 
     # ── Sync health ───────────────────────────────────────────
     try:
@@ -617,8 +717,13 @@ def health_check():
     except Exception:
         pass
 
-    # ── Throttled Telegram alert on ERROR ─────────────────────
+    # ── Throttled Telegram alert on ERROR (debounce: 2 lần liên tiếp) ──
+    global _consecutive_db_errors
     if result["status"] == "error":
+        _consecutive_db_errors += 1
+    else:
+        _consecutive_db_errors = 0
+    if result["status"] == "error" and _consecutive_db_errors >= 2:
         now_t = _time.monotonic()
         if now_t - _last_alert_ts > _ALERT_COOLDOWN_SEC:
             _last_alert_ts = now_t
@@ -885,6 +990,7 @@ def cold_streaks():
             """)
             num_rows = cur.fetchall()
 
+            # sorted canonical — 1-1-4 == 4-1-1 == 1-4-1 (nhóm hoán vị cùng cụm)
             cur.execute("""
                 WITH draws AS (
                   SELECT draw_number,
@@ -908,26 +1014,20 @@ def cold_streaks():
             cur.execute("SELECT draw_number, numbers FROM draw_history ORDER BY draw_number DESC")
             all_draws = cur.fetchall()
             max_draw = all_draws[0][0] if all_draws else 0
-            num_last, combo_last = {}, {}
+            num_last, combo_last, combo_freq = {}, {}, {}
             for draw_num, nums_raw in all_draws:
                 try:
-                    nums = sorted(json.loads(nums_raw))
+                    nums = json.loads(nums_raw)  # preserve draw order
                 except Exception:
                     continue
                 for n in nums:
                     if n not in num_last:
                         num_last[n] = draw_num
-                key = ''.join(str(n) for n in nums)
+                key = ''.join(str(n) for n in sorted(nums))
+                combo_freq[key] = combo_freq.get(key, 0) + 1
                 if key not in combo_last:
                     combo_last[key] = draw_num
             num_rows = [(n, max_draw - num_last.get(n, max_draw)) for n in range(1, 7)]
-            combo_freq = {}
-            for draw_num, nums_raw in all_draws:
-                try:
-                    key = ''.join(str(n) for n in sorted(json.loads(nums_raw)))
-                    combo_freq[key] = combo_freq.get(key, 0) + 1
-                except Exception:
-                    continue
             combo_rows = sorted(
                 [(c, max_draw - v, combo_freq.get(c, 0)) for c, v in combo_last.items()],
                 key=lambda x: -x[1]
@@ -3592,6 +3692,39 @@ def prediction_gap():
         return jsonify({"max_draw": max_draw, "max_pred": max_pred, "gap": gap})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/admin/test-triple-alert', methods=['POST'])
+@limiter.limit("5 per hour")
+def admin_test_triple_alert():
+    """Test triple drought alert với gap giả. Body: {"gap": 25}"""
+    if request.headers.get('X-Admin-Key') != config.ADMIN_SECRET_KEY:
+        return jsonify({"error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    gap  = int(body.get('gap', 25))
+    cum_prob = round((1 - 0.9722 ** gap) * 100, 1)
+    next10   = round((1 - 0.9722 ** 10) * 100, 1)
+    if gap >= _TRIPLE_DROUGHT_P95:
+        level, note = "🚨", "cực hiếm — top 5% hạn hán lịch sử"
+    elif gap >= _TRIPLE_DROUGHT_P90:
+        level, note = "🔥", "hiếm — top 10% hạn hán lịch sử"
+    elif gap >= 47:
+        level, note = "⚠️", "trên trung bình (avg=47kỳ)"
+    else:
+        level, note = "🎲", "đang tích lũy (median=25kỳ)"
+    from telegram_bot import TelegramBot
+    from zoneinfo import ZoneInfo
+    msg = (
+        f"[TEST] {level} <b>Triple Alert · {gap} kỳ chưa có triple</b>\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"Kỳ triple cuối: <b>#TEST</b> · {note}\n"
+        f"📊 Xác suất tích lũy đã thoát: <b>{cum_prob}%</b>\n"
+        f"🎲 P(triple trong 10 kỳ tới): <b>{next10}%</b>\n"
+        f"💡 Mỗi kỳ luôn là 2.78% — cân nhắc <b>Bộ 3 bất kỳ ×20</b>\n"
+        f"⏱ {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"
+    )
+    sent = TelegramBot().send_message(msg)
+    return jsonify({"ok": sent, "gap": gap, "message": msg})
 
 
 @app.route('/api/admin/reset-checkpoint', methods=['POST'])
@@ -7610,7 +7743,7 @@ def search_history():
     else:
         raw_digits = [int(c) for c in _re.sub(r'[^\d]', '', q) if c.isdigit()]
         if len(raw_digits) == 3 and all(1 <= n <= 6 for n in raw_digits):
-            query_nums = sorted(raw_digits)
+            query_nums = raw_digits  # P148: ordered — 1-1-4 ≠ 4-1-1
 
     if query_nums is None and query_sum is None:
         return jsonify({"error": "Query không hợp lệ. Ví dụ: '356' hoặc tổng '14'"}), 400
@@ -7634,7 +7767,7 @@ def search_history():
             nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
             nums_int = [int(n) for n in nums]
             if query_nums is not None:
-                if sorted(nums_int) != query_nums:
+                if nums_int != query_nums:  # P148: exact order match
                     continue
             else:
                 if sum_val != query_sum:

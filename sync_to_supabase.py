@@ -285,14 +285,27 @@ def trigger_prediction():
 # ══════════════════════════════════════════════════════════════
 
 def send_telegram(draw: dict):
-    nums  = " - ".join(str(n) for n in draw['numbers'])
-    total = draw.get('total') or sum(draw['numbers'])
+    nums  = draw['numbers']
+    total = draw.get('total') or sum(nums)
     cat   = 'NHO' if total <= 9 else ('HOA' if total <= 11 else 'LON')
-    msg  = (
+    nums_str = " - ".join(str(n) for n in nums)
+
+    is_triple = len(set(nums)) == 1
+    if is_triple:
+        triple_val = nums[0]
+        header = f"🎰🎰🎰 TRIPLE {triple_val}-{triple_val}-{triple_val} 🎰🎰🎰\n"
+        note   = f"\n⚡ Xác suất: 1/36 (~2.78%) | Trung bình 36 kỳ mới ra 1 lần!"
+    else:
+        header = ""
+        note   = ""
+
+    msg = (
+        f"{header}"
         f"🎯 Bingo18 #{draw['draw_id']}\n"
         f"📅 {draw.get('draw_date','')}\n"
-        f"🔢 {nums}\n"
-        f"📊 Tổng {draw.get('total','?')} | {cat}"
+        f"🔢 {nums_str}\n"
+        f"📊 Tổng {total} | {cat}"
+        f"{note}"
     )
     try:
         requests.post(
@@ -300,6 +313,8 @@ def send_telegram(draw: dict):
             json={"chat_id": TELEGRAM_CHAT, "text": msg},
             timeout=5
         )
+        if is_triple:
+            logger.info(f"🎰 TRIPLE alert sent: {nums[0]}-{nums[0]}-{nums[0]}")
     except Exception as e:
         logger.warning(f"Telegram: {e}")
 
