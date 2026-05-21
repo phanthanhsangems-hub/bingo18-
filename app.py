@@ -4151,6 +4151,40 @@ def daily_summary():
                 alert_today_count = ar[0] or 0
                 alert_recent_msg  = ar[1]
 
+        # ── Combo bộ 3 số ra ≥2 lần hôm nay ─────────────────────────
+        combo_freq_today: list = []
+        if _USE_PG:
+            cur.execute("""
+                SELECT
+                    array_to_string(
+                        ARRAY(SELECT v::int FROM jsonb_array_elements_text(numbers::jsonb) v ORDER BY v::int),
+                        '-'
+                    ) AS combo,
+                    COUNT(*) AS freq
+                FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                GROUP BY combo
+                HAVING COUNT(*) >= 2
+                ORDER BY freq DESC, combo
+            """)
+            combo_freq_today = [(r[0], r[1]) for r in cur.fetchall()]
+        else:
+            cur.execute("SELECT numbers FROM draw_history WHERE date(draw_time, '+7 hours') = date('now', '+7 hours')")
+            import json as _json2
+            _cf = {}
+            for (nums_raw,) in cur.fetchall():
+                try:
+                    _nums = sorted(json.loads(nums_raw) if isinstance(nums_raw, str) else list(nums_raw))
+                    _key = '-'.join(str(n) for n in _nums)
+                    _cf[_key] = _cf.get(_key, 0) + 1
+                except Exception:
+                    pass
+            combo_freq_today = sorted(
+                [(k, v) for k, v in _cf.items() if v >= 2],
+                key=lambda x: (-x[1], x[0])
+            )
+
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -4235,6 +4269,12 @@ def daily_summary():
         if voter_drift_lines:
             drift_section = "📉 <b>Voter conf drift (25→25 kỳ):</b>\n" + "\n".join(voter_drift_lines) + "\n"
 
+        # Combo frequency today (≥2 lần)
+        combo_section = ""
+        if combo_freq_today:
+            lines = [f"  {combo} ×{freq}" for combo, freq in combo_freq_today]
+            combo_section = "🎲 <b>Bộ 3 số ra ≥2 lần hôm nay:</b>\n" + "\n".join(lines) + "\n"
+
         # Alert digest
         alert_section = ""
         if alert_today_count > 0:
@@ -4318,6 +4358,7 @@ def daily_summary():
             f"{drift_section}"
             f"{excess_line}"
             f"{alert_section}"
+            f"{combo_section}"
             f"{checkpoint_line}"
             f"━━━━━━━━━━━━━━━━━━━\n"
             f"20 kỳ cuối: {trail}\n"
