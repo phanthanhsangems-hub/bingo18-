@@ -14,7 +14,7 @@ Cách dùng:
   python sync_to_supabase.py --mode bulk    # sync toàn bộ kỳ còn thiếu
   python sync_to_supabase.py --mode watch   # chạy liên tục mỗi 60s
 """
-import argparse, logging, os, sys, time, re, threading
+import argparse, logging, os, sys, time, re, threading, subprocess
 from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
@@ -491,6 +491,21 @@ def mode_bulk():
         trigger_prediction()
 
 
+def _run_sync_predictions(limit: int = 50):
+    """Backfill predictions for draws inserted by fill_gaps (runs in daemon thread)."""
+    try:
+        result = subprocess.run(
+            [sys.executable, 'sync_predictions.py', '--limit', str(limit)],
+            capture_output=True, text=True, timeout=300,
+        )
+        if result.returncode == 0:
+            logger.info("sync_predictions backfill OK\n%s", result.stdout[-500:].strip())
+        else:
+            logger.warning("sync_predictions exit %d\n%s", result.returncode, result.stderr[-300:].strip())
+    except Exception as e:
+        logger.warning("sync_predictions failed: %s", e)
+
+
 def mode_watch():
     logger.info(f"👀  Watch mode: fetch mỗi {FETCH_INTERVAL}s, fill_gaps mỗi 600s")
 
@@ -525,7 +540,12 @@ def mode_watch():
             if now - last_fill_time >= FILL_GAPS_INTERVAL:
                 filled = fill_gaps(conn, lookback=100)
                 if filled > 0:
-                    logger.info("fill_gaps: đã bù %d kỳ bị miss", filled)
+                    logger.info("fill_gaps: đã bù %d kỳ bị miss — backfill predictions...", filled)
+                    threading.Thread(
+                        target=_run_sync_predictions,
+                        args=(filled + 10,),
+                        daemon=True,
+                    ).start()
                 last_fill_time = now
 
             conn.close()

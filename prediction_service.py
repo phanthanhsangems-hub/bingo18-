@@ -223,15 +223,37 @@ def _build_recent_freq(df, window: int = 30):
 
 
 def _cold_score(combo: tuple, combo_freq: Counter, num_freq: Counter,
-                sum_freq: Counter = None) -> float:
+                sum_freq: Counter = None,
+                pred_num_freq: Counter = None) -> float:
     """Lower = colder = better prediction target.
-    Blends combo-level, number-level, and sum-level recency.
-    18 possible sums → avg ~1.67 appearances per 30 draws; 0.10 weight keeps sum gentle.
+    Blends combo-level, number-level, sum-level recency, plus prediction diversity penalty.
+    pred_num_freq: số lần mỗi number đã được predict gần đây — penalize over-predicted.
     """
     c = combo_freq.get(combo, 0)
     n = sum(num_freq.get(x, 0) for x in combo) / 3.0
     s = (sum_freq.get(sum(combo), 0) / 1.5) if sum_freq else 0.0
-    return c + 0.25 * n + 0.10 * s
+    # B: penalize numbers predicted nhiều gần đây → push toward under-predicted numbers
+    p = (sum(pred_num_freq.get(x, 0) for x in combo) / 3.0 * 0.40) if pred_num_freq else 0.0
+    return c + 0.25 * n + 0.10 * s + p
+
+
+# ── Prediction diversity tracker (B) ────────────────────────
+_pred_diversity_window = 15          # số kỳ gần nhất theo dõi
+_recent_pred_history: list  = []     # list[tuple[int,...]] newest ở cuối
+_recent_pred_nums:  Counter = Counter()  # num → tổng lần xuất hiện trong window
+
+def _update_pred_diversity(numbers: list) -> None:
+    """Cập nhật counter sau mỗi prediction để track over-predicted numbers."""
+    global _recent_pred_history, _recent_pred_nums
+    _recent_pred_history.append(tuple(numbers))
+    if len(_recent_pred_history) > _pred_diversity_window:
+        removed = _recent_pred_history.pop(0)
+        for n in removed:
+            _recent_pred_nums[n] -= 1
+            if _recent_pred_nums[n] <= 0:
+                _recent_pred_nums.pop(n, None)
+    for n in numbers:
+        _recent_pred_nums[n] += 1
 
 
 # ── Dynamic voter weight cache ───────────────────────────────
@@ -971,7 +993,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     trong SIZE đó.
     Returns (numbers, confidence, vote_summary) hoặc (None, 0, {}) nếu lỗi.
     """
-    recent_draws = [row["numbers"] for _, row in df.head(50).iterrows()]
+    recent_draws = [row["numbers"] for _, row in df.head(20).iterrows()]  # A: 50→20
 
     # (name, model, dùng df hay recent_draws)
     # P40: removed cold(29%), ensemble(28.4%), fwbr_w30(25.8%), fwbr_w60(32.3%) —
@@ -1060,8 +1082,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
             logger.warning("WEIGHT_ANOMALY voter='%s' conf=%.4f share=%.0f%% "
                            "(>60%% of total weight — possible conf scale bug)", _v['name'], _v['conf'], _vw / total_weight * 100)
 
-    # P142: HOA precision 18.4% < 25.8% random baseline (n=147, 30d) → block entirely.
-    # Counterfactual: runner-up SIZE wins 38.1% vs current 18.4% (+29 wins over 30d).
+    # P142: HOA precision 18.4% < 25.8% baseline (n=147, 30d) → block entirely.
+    # 90d reanalysis (n=226 HOA-intended): precision=24.3% vs fallback WR=36.7% — block confirmed.
+    # 16h/17h exceptions NOT warranted: 16h fallback WR=36.8% > HOA precision=31.6%.
     _hoa_suppress = _at.get('hoa_suppress', 0.70)  # kept for logging/vote_breakdown
     if majority_size == 'HOA':
         majority_size = 'LON' if size_weights['LON'] >= size_weights['NHO'] else 'NHO'
@@ -1085,7 +1108,8 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     _top = combo_tally.most_common(1)
     best_combo, best_count = _top[0] if _top else (None, 0)
 
-    combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
+    combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=15)  # A: 30→15
+    _pnf = _recent_pred_nums if _recent_pred_nums else None              # B: diversity
 
     if best_count >= 2:
         numbers = list(best_combo)
@@ -1095,7 +1119,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                            if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if all_size_combos:
             numbers = list(min(all_size_combos,
-                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq)))
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf)))
         else:
             best_vote = max(majority_votes, key=lambda v: v['conf'])
             numbers = best_vote['nums']
@@ -1107,7 +1131,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                   if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if target:
             numbers = list(min(target,
-                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq)))
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf)))
 
     vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
 
@@ -1621,6 +1645,7 @@ def run_prediction_cycle() -> dict:
     _sw_total = sum(_sw.values()) or 1
     _tg_vote_tally = {k: round(v / _sw_total * 100) for k, v in _sw.items()} if _sw else (_vote_info or {}).get('size_tally')
     pred_id = db.insert_prediction(next_draw, best_name, numbers, confidence, _vote_info)
+    _update_pred_diversity(numbers)  # B: cập nhật diversity tracker
     telegram.send_prediction(next_draw, best_name, numbers, win_prob,
                              signal=_tg_signal, vote_tally=_tg_vote_tally)
 
