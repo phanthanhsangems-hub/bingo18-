@@ -501,14 +501,14 @@ footer a:hover { opacity: 1; }
 .sz-nho{color:#00e07a}.sz-hoa{color:#f5c842}.sz-lon{color:#ff6b6b}
 
 /* ── DICE ANIMATION ── */
-.d-inner{display:flex;align-items:center;justify-content:center;position:relative;width:100%;height:100%;}
-.d-num{position:relative;z-index:2;pointer-events:none;transition:opacity .15s;}
-.d-dots{position:absolute;inset:7px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);opacity:0;pointer-events:none;transition:opacity .2s;}
+.digit-box{transform-style:preserve-3d;perspective:400px;position:relative;overflow:visible;}
+.d-inner{display:flex;align-items:center;justify-content:center;position:absolute;inset:0;}
+.d-num{position:relative;z-index:2;pointer-events:none;transition:opacity .18s;font-size:inherit;font-family:inherit;font-weight:inherit;}
+.d-dots{position:absolute;inset:8px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);opacity:0;pointer-events:none;transition:opacity .22s;}
 .digit-box.show-dots .d-num{opacity:0;}
 .digit-box.show-dots .d-dots{opacity:1;}
-.dot{width:9px;height:9px;border-radius:50%;background:currentColor;place-self:center;box-shadow:0 0 5px currentColor;}
+.dot{width:10px;height:10px;border-radius:50%;background:currentColor;place-self:center;box-shadow:0 0 6px currentColor;}
 .dot.off{background:transparent!important;box-shadow:none!important;}
-.digit-box{transform-style:preserve-3d;perspective:400px;}
 @keyframes dice-tumble{
   0%  {transform:scale(1)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg);}
   18% {transform:scale(1.13)rotateX(180deg) rotateY(90deg)  rotateZ(18deg);}
@@ -854,11 +854,12 @@ async function loadNextPrediction() {
     if (el) {
       const numEl = el.querySelector('.d-num');
       const cur = numEl ? numEl.textContent : el.textContent;
-      if (cur !== String(v)) spinDice(el, v, i * 160);
+      if (!_diceInit || cur !== String(v)) spinDice(el, v, i * 160);
       [1,2,3,4,5,6].forEach(n=>el.classList.remove('digit-n'+n));
       if (typeof v==='number') el.classList.add('digit-n'+v);
     }
   });
+  _diceInit = true;
 
   updateElem('pred-draw', formatDraw(data.draw_number));
   updateElem('pred-updated', fmtTime(data.prediction_time));
@@ -1742,6 +1743,7 @@ function renderSrch(d) {
 
 // ── Sound engine ─────────────────────────────────────────────
 let _audioCtx = null;
+let _diceInit  = false;
 let _sndOn = localStorage.getItem('bingo18-sound') !== 'off';
 (function(){
   const btn = document.getElementById('snd-toggle');
