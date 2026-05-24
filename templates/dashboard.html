@@ -499,6 +499,27 @@ footer a:hover { opacity: 1; }
 .srch-example-row:last-child{border-bottom:none}
 .srch-arrow{color:var(--muted);font-size:16px}
 .sz-nho{color:#00e07a}.sz-hoa{color:#f5c842}.sz-lon{color:#ff6b6b}
+
+/* ── DICE ANIMATION ── */
+.d-inner{display:flex;align-items:center;justify-content:center;position:relative;width:100%;height:100%;}
+.d-num{position:relative;z-index:2;pointer-events:none;transition:opacity .15s;}
+.d-dots{position:absolute;inset:7px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);opacity:0;pointer-events:none;transition:opacity .2s;}
+.digit-box.show-dots .d-num{opacity:0;}
+.digit-box.show-dots .d-dots{opacity:1;}
+.dot{width:9px;height:9px;border-radius:50%;background:currentColor;place-self:center;box-shadow:0 0 5px currentColor;}
+.dot.off{background:transparent!important;box-shadow:none!important;}
+.digit-box{transform-style:preserve-3d;perspective:400px;}
+@keyframes dice-tumble{
+  0%  {transform:scale(1)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg);}
+  18% {transform:scale(1.13)rotateX(180deg) rotateY(90deg)  rotateZ(18deg);}
+  38% {transform:scale(1.09)rotateX(360deg) rotateY(200deg) rotateZ(36deg);}
+  60% {transform:scale(1.07)rotateX(540deg) rotateY(310deg) rotateZ(54deg);}
+  80% {transform:scale(1.04)rotateX(660deg) rotateY(400deg) rotateZ(68deg);}
+  92% {transform:scale(1.01)rotateX(700deg) rotateY(435deg) rotateZ(74deg);}
+  100%{transform:scale(1)   rotateX(720deg) rotateY(450deg) rotateZ(78deg);}
+}
+.digit-box.rolling{animation:dice-tumble .78s cubic-bezier(.3,0,.35,1.25) forwards;}
+.icon-btn.snd-off{opacity:.4;}
 </style>
 <link rel="manifest" href="/static/manifest.json">
 <meta name="theme-color" content="#1a0533">
@@ -542,6 +563,7 @@ footer a:hover { opacity: 1; }
         <span class="val" id="pred-gap-display">---</span>
       </div>
       <button class="icon-btn" onclick="toggleTheme()" id="theme-toggle">☀️</button>
+      <button class="icon-btn" onclick="toggleSound()" id="snd-toggle" title="Bật/tắt âm thanh">🔊</button>
     </div>
   </header>
 
@@ -568,9 +590,9 @@ footer a:hover { opacity: 1; }
       </div>
 
       <div class="digits">
-        <div class="digit-box" id="d1">?</div>
-        <div class="digit-box" id="d2">?</div>
-        <div class="digit-box" id="d3">?</div>
+        <div class="digit-box" id="d1"><div class="d-inner"><span class="d-num">?</span><div class="d-dots"><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span></div></div></div>
+        <div class="digit-box" id="d2"><div class="d-inner"><span class="d-num">?</span><div class="d-dots"><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span></div></div></div>
+        <div class="digit-box" id="d3"><div class="d-inner"><span class="d-num">?</span><div class="d-dots"><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span><span class="dot off"></span></div></div></div>
       </div>
 
       <div class="meta-row">
@@ -830,12 +852,9 @@ async function loadNextPrediction() {
     const el = document.getElementById(id);
     const v = nums[i]??'?';
     if (el) {
-      if (el.textContent!==String(v)) {
-        el.textContent = v;
-        el.classList.remove('pop');
-        void el.offsetWidth;
-        el.classList.add('pop');
-      }
+      const numEl = el.querySelector('.d-num');
+      const cur = numEl ? numEl.textContent : el.textContent;
+      if (cur !== String(v)) spinDice(el, v, i * 160);
       [1,2,3,4,5,6].forEach(n=>el.classList.remove('digit-n'+n));
       if (typeof v==='number') el.classList.add('digit-n'+v);
     }
@@ -1719,6 +1738,102 @@ function renderSrch(d) {
       <div class="srch-section-ttl">5 lần gần nhất</div>
       ${exRows}
     </div>`;
+}
+
+// ── Sound engine ─────────────────────────────────────────────
+let _audioCtx = null;
+let _sndOn = localStorage.getItem('bingo18-sound') !== 'off';
+(function(){
+  const btn = document.getElementById('snd-toggle');
+  if (btn) { btn.textContent = _sndOn ? '🔊' : '🔇'; btn.classList.toggle('snd-off', !_sndOn); }
+})();
+function toggleSound() {
+  _sndOn = !_sndOn;
+  localStorage.setItem('bingo18-sound', _sndOn ? 'on' : 'off');
+  const btn = document.getElementById('snd-toggle');
+  if (btn) { btn.textContent = _sndOn ? '🔊' : '🔇'; btn.classList.toggle('snd-off', !_sndOn); }
+}
+function _getACtx() {
+  if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (_audioCtx.state === 'suspended') _audioCtx.resume();
+  return _audioCtx;
+}
+function playDiceRoll(delay) {
+  if (!_sndOn) return;
+  try {
+    const ctx = _getACtx();
+    const t0 = ctx.currentTime + (delay||0)/1000;
+    for (let i = 0; i < 9; i++) {
+      const t = t0 + i * 0.07;
+      const osc = ctx.createOscillator();
+      const g   = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = 160 + Math.random() * 280;
+      osc.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.06, t + 0.009);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+      osc.start(t); osc.stop(t + 0.05);
+    }
+  } catch(e) {}
+}
+const _NOTES = [523.25, 587.33, 659.25, 698.46, 783.99, 880.00]; // C5-A5
+function playReveal(value, delay) {
+  if (!_sndOn || typeof value !== 'number') return;
+  try {
+    const ctx = _getACtx();
+    const t0  = ctx.currentTime + (delay||0)/1000;
+    const f   = _NOTES[(value - 1) % 6];
+    [[f, 0.18, 0.38], [f*2, 0.06, 0.18]].forEach(([freq, vol, dur]) => {
+      const osc = ctx.createOscillator();
+      const g   = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = freq;
+      osc.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.start(t0); osc.stop(t0 + dur + 0.01);
+    });
+  } catch(e) {}
+}
+
+// ── Dice spin + dots ─────────────────────────────────────────
+const _DOTS = {
+  1:[0,0,0, 0,1,0, 0,0,0],
+  2:[0,0,1, 0,0,0, 1,0,0],
+  3:[0,0,1, 0,1,0, 1,0,0],
+  4:[1,0,1, 0,0,0, 1,0,1],
+  5:[1,0,1, 0,1,0, 1,0,1],
+  6:[1,0,1, 1,0,1, 1,0,1],
+};
+function _setDots(el, value) {
+  const numEl  = el.querySelector('.d-num');
+  const dotsEl = el.querySelector('.d-dots');
+  if (numEl)  numEl.textContent = String(value);
+  if (!dotsEl) return;
+  const pattern = _DOTS[value] || [];
+  dotsEl.querySelectorAll('.dot').forEach((dot, i) => {
+    dot.classList.toggle('off', !pattern[i]);
+  });
+  if (pattern.length) {
+    el.classList.add('show-dots');
+  } else {
+    el.classList.remove('show-dots');
+  }
+}
+function spinDice(el, value, delay) {
+  delay = delay || 0;
+  el.classList.remove('rolling', 'show-dots');
+  void el.offsetWidth;
+  playDiceRoll(delay);
+  setTimeout(() => {
+    el.classList.add('rolling');
+    setTimeout(() => {
+      el.classList.remove('rolling');
+      _setDots(el, value);
+      playReveal(value);
+    }, 800);
+  }, delay);
 }
 
 refreshAll();
