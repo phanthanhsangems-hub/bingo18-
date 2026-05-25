@@ -479,20 +479,6 @@ def trigger_prediction():
         return jsonify({"error": str(e)}), 500
 
 
-# ── PWA ──────────────────────────────────────────────────────
-@app.route('/sw.js')
-def service_worker():
-    resp = make_response(send_from_directory('static', 'sw.js'))
-    resp.headers['Service-Worker-Allowed'] = '/'
-    resp.headers['Cache-Control'] = 'no-cache'
-    return resp
-
-@app.route('/offline')
-def offline_page():
-    path = os.path.join(os.path.dirname(__file__), 'templates', 'offline.html')
-    with open(path, encoding='utf-8') as f:
-        return f.read()
-
 # ── PWA helpers (#51) ────────────────────────────────────────
 import struct as _struct, zlib as _zlib
 
