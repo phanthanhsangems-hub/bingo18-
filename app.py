@@ -493,6 +493,143 @@ def offline_page():
     with open(path, encoding='utf-8') as f:
         return f.read()
 
+# ── PWA helpers (#51) ────────────────────────────────────────
+import struct as _struct, zlib as _zlib
+
+def _make_png(size: int, r: int, g: int, b: int) -> bytes:
+    """Generate minimal solid-color PNG (no PIL needed)."""
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (_struct.pack('>I', len(data)) + tag + data +
+                _struct.pack('>I', _zlib.crc32(tag + data) & 0xFFFFFFFF))
+    scanline = b'\x00' + bytes([r, g, b] * size)
+    raw = scanline * size
+    return (b'\x89PNG\r\n\x1a\n'
+            + _chunk(b'IHDR', _struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
+            + _chunk(b'IDAT', _zlib.compress(raw))
+            + _chunk(b'IEND', b''))
+
+@app.route('/icon-<int:sz>.png')
+def pwa_icon(sz):
+    png = _make_png(min(sz, 512), 0, 229, 255)  # cyan #00e5ff
+    resp = make_response(png)
+    resp.headers['Content-Type'] = 'image/png'
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+@app.route('/manifest.json')
+def pwa_manifest():
+    return jsonify({
+        "name": "Bingo18 Predictor",
+        "short_name": "Bingo18",
+        "description": "Dự đoán kết quả xổ số Bingo18 real-time",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0d0f14",
+        "theme_color": "#00e5ff",
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ],
+    })
+
+@app.route('/sw.js')
+def service_worker():
+    sw = r"""
+const CACHE = 'bingo18-sw-v1';
+const SHELL = ['/'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
+  self.skipWaiting();
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys =>
+    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+  ));
+  self.clients.claim();
+});
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  // Network-first for API calls
+  if (url.pathname.startsWith('/api/')) {
+    e.respondWith(fetch(e.request).catch(() => new Response('{}', {headers:{'Content-Type':'application/json'}})));
+    return;
+  }
+  // Cache-first for shell
+  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+});
+self.addEventListener('push', e => {
+  const d = e.data?.json() || {};
+  e.waitUntil(self.registration.showNotification(d.title || 'Bingo18', {
+    body: d.body || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: 'bingo18-draw',
+    renotify: true,
+  }));
+});
+"""
+    resp = make_response(sw)
+    resp.headers['Content-Type'] = 'application/javascript'
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+# ── DB monitor (#53) ─────────────────────────────────────────
+@app.route('/api/db-monitor')
+@limiter.limit("20 per minute")
+def db_monitor():
+    import time as _t
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+
+        t0 = _t.time()
+        cur.execute("SELECT 1")
+        ping_ms = round((_t.time() - t0) * 1000, 1)
+
+        t0 = _t.time()
+        cur.execute("SELECT COUNT(*) FROM draw_history")
+        total_draws = cur.fetchone()[0]
+        draw_query_ms = round((_t.time() - t0) * 1000, 1)
+
+        cur.execute("SELECT COUNT(*) FROM predictions")
+        total_preds = cur.fetchone()[0]
+
+        cur.execute("SELECT COUNT(*) FROM prediction_results")
+        total_results = cur.fetchone()[0]
+
+        cur.execute("SELECT MAX(draw_number), MAX(draw_time) FROM draw_history")
+        last_draw_n, last_draw_t = cur.fetchone()
+
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT pg_size_pretty(pg_total_relation_size('draw_history')),
+                       pg_size_pretty(pg_total_relation_size('predictions'))
+            """)
+            sz_row = cur.fetchone()
+            draws_size  = sz_row[0] if sz_row else None
+            preds_size  = sz_row[1] if sz_row else None
+        else:
+            draws_size = preds_size = None
+
+        conn.close()
+        return jsonify({
+            'ping_ms':       ping_ms,
+            'draw_query_ms': draw_query_ms,
+            'total_draws':   int(total_draws),
+            'total_predictions': int(total_preds),
+            'total_results': int(total_results),
+            'last_draw_number': last_draw_n,
+            'last_draw_time':   str(last_draw_t) if last_draw_t else None,
+            'draws_table_size': draws_size,
+            'preds_table_size': preds_size,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── API: Dashboard ────────────────────────────────────────────
 @app.route('/')
 def home():

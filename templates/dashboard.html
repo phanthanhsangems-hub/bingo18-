@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Bingo18 · Dự đoán</title>
+<!-- PWA (#51) -->
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#00e5ff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bingo18">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -659,6 +667,27 @@ footer a:hover { opacity: 1; }
 <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});</script>
 <script>(function(){var t=localStorage.getItem('bingo18-theme');if(t==='light')document.documentElement.setAttribute('data-theme','light');})();</script>
+<script>
+// ── PWA Service Worker (#51) ──────────────────────────────────
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+// ── Browser Notification permission (#52) ────────────────────
+function requestNotifPermission() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+}
+function showBrowserNotif(title, body) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification(title, { body, icon: '/icon-192.png', tag: 'bingo18-draw', renotify: true });
+    setTimeout(() => n.close(), 6000);
+  }
+}
+window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
+</script>
 </head>
 <body>
 <div id="live-toast"></div>
@@ -964,6 +993,19 @@ footer a:hover { opacity: 1; }
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Alert Config <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ngưỡng cảnh báo hiện tại</span></div>
     <div id="alert-config-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- DB MONITOR #53 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">DB Monitor <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· latency &amp; table stats</span></div>
+    <div id="db-monitor-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- PWA install banner #51 -->
+  <div id="pwa-banner" style="display:none;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.25);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;display:flex;align-items:center;gap:10px">
+    <span style="flex:1">📲 Cài Bingo18 như app trên thiết bị này</span>
+    <button id="pwa-install-btn" class="mwr-n-btn active" style="font-size:11px;padding:4px 10px">Cài</button>
+    <button onclick="document.getElementById('pwa-banner').style.display='none'" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">✕</button>
   </div>
 
   <!-- COMBO COLD STREAKS -->
@@ -1843,6 +1885,12 @@ function initSSE() {
       const draw = JSON.parse(e.data);
       if (draw.type !== 'new_draw') return;
       showDrawToast(draw);
+      // #52 Browser notification khi tab ở background
+      try {
+        const nums = Array.isArray(draw.numbers) ? draw.numbers : JSON.parse(draw.numbers||'[]');
+        const szVn = {NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'}[draw.size_category]||draw.size_category||'';
+        showBrowserNotif(`Bingo18 · Kỳ #${draw.draw_number}`, `[${nums.join(', ')}] — ${szVn}`);
+      } catch(_) {}
       // Refresh prediction + stats sau 3s (Cloud Run cần vài giây compute)
       setTimeout(() => {
         loadNextPrediction();
@@ -2401,6 +2449,50 @@ async function loadHotCombosToday() {
   }).join('') + '</div>';
 }
 
+// ── DB Monitor (#53) ─────────────────────────────────────────
+async function loadDbMonitor() {
+  const body = document.getElementById('db-monitor-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/db-monitor');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const latColor = d.ping_ms < 50 ? 'var(--good)' : d.ping_ms < 200 ? 'var(--gold)' : 'var(--red)';
+  const qColor   = d.draw_query_ms < 100 ? 'var(--good)' : d.draw_query_ms < 500 ? 'var(--gold)' : 'var(--red)';
+  body.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px">
+      <div class="pl-stat"><div class="ps-val" style="color:${latColor}">${d.ping_ms}ms</div><div class="ps-lbl">Ping DB</div></div>
+      <div class="pl-stat"><div class="ps-val" style="color:${qColor}">${d.draw_query_ms}ms</div><div class="ps-lbl">Query</div></div>
+      <div class="pl-stat"><div class="ps-val">${(d.total_draws||0).toLocaleString()}</div><div class="ps-lbl">Draws</div></div>
+      <div class="pl-stat"><div class="ps-val">${(d.total_predictions||0).toLocaleString()}</div><div class="ps-lbl">Dự đoán</div></div>
+      <div class="pl-stat"><div class="ps-val">${(d.total_results||0).toLocaleString()}</div><div class="ps-lbl">Kết quả</div></div>
+      <div class="pl-stat"><div class="ps-val" style="font-size:11px">#${d.last_draw_number||'—'}</div><div class="ps-lbl">Last draw</div></div>
+    </div>
+    ${d.draws_table_size ? `<div style="font-size:10px;color:var(--muted)">draws: ${d.draws_table_size} · predictions: ${d.preds_table_size}</div>` : ''}`;
+}
+
+// ── PWA install prompt (#51) ──────────────────────────────────
+let _pwaInstallEvent = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  _pwaInstallEvent = e;
+  const banner = document.getElementById('pwa-banner');
+  if (banner) banner.style.display = 'flex';
+});
+window.addEventListener('appinstalled', () => {
+  const banner = document.getElementById('pwa-banner');
+  if (banner) banner.style.display = 'none';
+  _pwaInstallEvent = null;
+});
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.addEventListener('click', async () => {
+    if (!_pwaInstallEvent) return;
+    _pwaInstallEvent.prompt();
+    const { outcome } = await _pwaInstallEvent.userChoice;
+    if (outcome === 'accepted') document.getElementById('pwa-banner').style.display = 'none';
+    _pwaInstallEvent = null;
+  });
+});
+
 // ── loadStreakBadge (#33) ─────────────────────────────────────
 async function loadStreakBadge() {
   const d = await fetchJSON('/api/current-streak');
@@ -2479,6 +2571,7 @@ async function refreshAll() {
     loadComboRank(),
     loadStreakBadge(),
     load3DrawForecast(),
+    loadDbMonitor(),
   ]);
 }
 
