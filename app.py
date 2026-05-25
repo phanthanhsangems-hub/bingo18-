@@ -4964,6 +4964,114 @@ def analytics_export():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Weekly leaderboard ────────────────────────────────────────
+@app.route('/api/weekly-leaderboard')
+@limiter.limit("30 per minute")
+def weekly_leaderboard():
+    """#25 Model WR for last 7 days, sorted by wr desc."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.model_name,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END) AS wins,
+                   ROUND(AVG(p.confidence)::numeric, 3) AS avg_conf
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            JOIN draw_history dh ON dh.draw_number = p.draw_number
+            WHERE pr.is_win_size IS NOT NULL
+              AND dh.draw_time >= NOW() - INTERVAL '7 days'
+            GROUP BY p.model_name
+            ORDER BY (SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)::float
+                      / NULLIF(COUNT(*), 0)) DESC NULLS LAST
+        """)
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        models = []
+        for name, total, wins, avg_conf in rows:
+            total = int(total or 0); wins = int(wins or 0)
+            models.append({
+                "model_name": name, "total": total, "wins": wins,
+                "wr": round(wins / total * 100, 1) if total else 0,
+                "avg_conf": float(avg_conf or 0),
+            })
+        return jsonify({"models": models})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Draw speed monitor ─────────────────────────────────────────
+@app.route('/api/draw-speed')
+@limiter.limit("30 per minute")
+def draw_speed():
+    """#26 Intervals between consecutive draws (minutes). Detect anomalies."""
+    n = min(int(request.args.get('n', 100)), 500)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT draw_number,
+                   draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' AS vn_time,
+                   EXTRACT(EPOCH FROM (draw_time - LAG(draw_time) OVER (ORDER BY draw_number))) / 60
+                       AS gap_min
+            FROM draw_history
+            ORDER BY draw_number DESC LIMIT %s
+        """, (n,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        gaps = [float(r[2]) for r in rows if r[2] is not None]
+        if not gaps:
+            return jsonify({"error": "no data"}), 404
+        avg_g  = sum(gaps) / len(gaps)
+        recent = gaps[:10]  # most recent 10 intervals
+        anomalies = [g for g in gaps if g > avg_g * 2.5 or g < 1]
+        points = [{"draw": int(r[0]), "gap_min": round(float(r[2]), 2)}
+                  for r in rows if r[2] is not None]
+        return jsonify({
+            "avg_gap_min":    round(avg_g, 2),
+            "min_gap_min":    round(min(gaps), 2),
+            "max_gap_min":    round(max(gaps), 2),
+            "recent_avg_min": round(sum(recent) / len(recent), 2) if recent else None,
+            "anomaly_count":  len(anomalies),
+            "points":         list(reversed(points[:50])),
+            "n":              len(gaps),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Combo frequency rank ───────────────────────────────────────
+@app.route('/api/combo-rank')
+@limiter.limit("20 per minute")
+def combo_rank():
+    """#28 Top 10 + Bottom 10 combos by frequency in last N draws."""
+    n = min(int(request.args.get('n', 5000)), 20000)
+    limit = min(int(request.args.get('limit', 10)), 20)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT numbers, COUNT(*) AS cnt
+            FROM draw_history
+            WHERE draw_number > (SELECT MAX(draw_number) - %s FROM draw_history)
+            GROUP BY numbers
+            ORDER BY cnt DESC
+        """, (n,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        def parse(r):
+            nums = json.loads(r[0]) if isinstance(r[0], str) else r[0]
+            return {"numbers": nums, "count": int(r[1])}
+        top    = [parse(r) for r in rows[:limit]]
+        bottom = [parse(r) for r in rows[-limit:] if int(r[1]) <= rows[-1][1] + 1]
+        bottom = list(reversed(bottom))
+        return jsonify({"top": top, "bottom": bottom, "n": n,
+                        "total_combos": len(rows)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── Pair frequency heatmap ────────────────────────────────────
 @app.route('/api/pair-heatmap')
 @limiter.limit("30 per minute")

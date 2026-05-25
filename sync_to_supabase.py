@@ -563,6 +563,52 @@ def check_cold_numbers(conn, cold_alerted: dict):
         logger.info("❄️ Cold number alert: %d chưa ra %d kỳ", num, gap)
 
 
+def check_size_bias(conn, bias_alerted: dict):
+    """
+    #27 — Alert khi SIZE phân bố hôm nay lệch mạnh: một SIZE chiếm >65% draws.
+    Chỉ alert khi có ≥20 kỳ hôm nay để tránh false positive sáng sớm.
+    bias_alerted: {bias_key: True} — reset khi bias hết.
+    """
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT size_category, COUNT(*) AS cnt
+            FROM draw_history
+            WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            GROUP BY size_category
+        """)
+        rows = cur.fetchall()
+        cur.close()
+    except Exception as e:
+        logger.warning(f"check_size_bias query: {e}")
+        return
+
+    total = sum(r[1] for r in rows)
+    if total < 20:
+        return  # chưa đủ sample
+
+    for size_cat, cnt in rows:
+        ratio = cnt / total
+        if ratio < 0.65:
+            bias_alerted.pop(size_cat, None)  # reset nếu bias hết
+            continue
+        if bias_alerted.get(size_cat):
+            continue  # đã alert rồi
+
+        bias_alerted[size_cat] = True
+        sz_emoji = {"NHO": "🟢", "HOA": "🟡", "LON": "🔴"}.get(size_cat, "⚪")
+        msg = (
+            f"📊 SIZE BIAS ALERT {sz_emoji}\n"
+            f"{size_cat} chiếm {round(ratio*100)}% hôm nay ({cnt}/{total} kỳ)!\n"
+            f"Phân bố bất thường — xem xét bet ngược chiều."
+        )
+        _tg_send(msg)
+        logger.info("📊 Size bias: %s %.0f%% (%d/%d)", size_cat, ratio*100, cnt, total)
+
+
 def check_draw_gap(last_draw_time_utc, gap_alerted: dict):
     """
     #24 — Alert khi không có draw mới >15 phút trong giờ hoạt động (7-23h VN).
@@ -881,6 +927,7 @@ def mode_watch():
     streak_alerted:    dict = {}  # streak_key → True
     cold_alerted:      dict = {}  # num → last_alerted_draw_number
     gap_alerted:       dict = {}  # 'alerted_at' → timestamp
+    bias_alerted:      dict = {}  # size_cat → True; reset khi bias hết
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -919,6 +966,8 @@ def mode_watch():
                     check_size_streak(conn, streak_alerted)
                     # #6: cold number alert
                     check_cold_numbers(conn, cold_alerted)
+                    # #27: size bias alert
+                    check_size_bias(conn, bias_alerted)
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
                 check_draw_gap(last_draw_time_utc, gap_alerted)  # #24

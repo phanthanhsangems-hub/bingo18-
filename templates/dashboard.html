@@ -406,6 +406,30 @@ circle.fill {
 .wrh-wr.cold { color:var(--red); }
 .wrh-n { font-size:10px; color:var(--muted); }
 
+/* ── WEEKLY LEADERBOARD ── */
+.wlb-row { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,.04); }
+.wlb-rank { width:24px; font-size:13px; text-align:center; }
+.wlb-name { flex:1; font-size:12px; font-weight:600; }
+.wlb-bar  { width:60px; }
+.wlb-wr   { font-size:13px; font-weight:800; min-width:38px; text-align:right; }
+.wlb-wt   { font-size:10px; color:var(--muted); min-width:40px; text-align:right; }
+/* ── DRAW SPEED ── */
+.ds-stats { display:flex; gap:14px; flex-wrap:wrap; margin-bottom:10px; }
+.ds-stat  { text-align:center; }
+.ds-val   { font-size:18px; font-weight:800; }
+.ds-lbl   { font-size:10px; color:var(--muted); text-transform:uppercase; }
+/* ── COMBO RANK ── */
+.cr-section { margin-bottom:10px; }
+.cr-title   { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin-bottom:6px; }
+.cr-list    { display:flex; flex-wrap:wrap; gap:6px; }
+.cr-chip    { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:7px; border:1px solid var(--border); font-size:12px; font-weight:700; }
+.cr-cnt     { font-size:10px; font-weight:400; }
+/* ── SPARKLINE DOTS ── */
+.spark-row  { display:flex; gap:2px; align-items:center; }
+.spark-dot  { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+.spark-dot.win  { background:var(--green); }
+.spark-dot.loss { background:var(--red); opacity:.7; }
+.spark-dot.pend { background:rgba(255,255,255,.2); }
 /* ── P/L SIMULATION ── */
 .pl-stats { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:10px; }
 .pl-stat  { text-align:center; }
@@ -893,6 +917,31 @@ footer a:hover { opacity: 1; }
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Combo Comeback <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· từng ra ≥2 lần, đang vắng lâu nhất</span></div>
     <div id="combo-comeback-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- WEEKLY LEADERBOARD #25 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Leaderboard tuần <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 ngày qua · is_win_size</span></div>
+    <div id="weekly-lb-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- DRAW SPEED #26 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Draw Speed Monitor <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· khoảng cách giữa các kỳ</span></div>
+    <div id="draw-speed-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- COMBO RANK #28 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Combo Frequency Rank <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· top/bottom all-time</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" onclick="setCrN(2000,this)">2k</button>
+        <button class="mwr-n-btn" onclick="setCrN(5000,this)">5k</button>
+        <button class="mwr-n-btn" onclick="setCrN(10000,this)">10k</button>
+      </div>
+    </div>
+    <div id="combo-rank-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- ALERT CONFIG #22 -->
@@ -1901,6 +1950,121 @@ async function loadPairHeatmap() {
   body.innerHTML = html;
 }
 
+// ── Auto dark/light theme (#29) ──────────────────────────────
+(function(){
+  const stored = localStorage.getItem('bingo18-theme');
+  if (!stored) {
+    // No manual override — auto by hour VN
+    const h = new Date().toLocaleString('en', {timeZone:'Asia/Ho_Chi_Minh', hour:'numeric', hour12:false});
+    const hour = parseInt(h);
+    const auto = (hour >= 7 && hour < 18) ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', auto);
+    const btn = document.getElementById('theme-toggle');
+    if (btn) btn.textContent = auto === 'light' ? '🌙' : '☀️';
+  }
+})();
+
+// ── loadWeeklyLb (#25) ───────────────────────────────────────
+async function loadWeeklyLb() {
+  const body = document.getElementById('weekly-lb-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/weekly-leaderboard');
+  if (!d || d.error || !d.models?.length) {
+    body.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa có dữ liệu 7 ngày</span>';
+    return;
+  }
+  const maxWr = Math.max(...d.models.map(m => m.wr));
+  const MEDALS = ['🥇','🥈','🥉'];
+  body.innerHTML = d.models.map((m, i) => {
+    const w  = Math.round((m.wr / (maxWr||1)) * 100);
+    const cl = i===0 ? 'var(--gold)' : i===1 ? 'rgba(192,192,192,.9)' : i===2 ? 'rgba(205,127,50,.9)' : '';
+    return `<div class="wlb-row">
+      <div class="wlb-rank">${MEDALS[i] || (i+1)}</div>
+      <div class="wlb-name">${m.model_name}</div>
+      <div class="wlb-bar"><div style="height:7px;width:${w}%;background:var(--cyan);border-radius:4px;opacity:.7"></div></div>
+      <div class="wlb-wr" style="${cl?'color:'+cl:''}">${m.wr}%</div>
+      <div class="wlb-wt">${m.wins}/${m.total}</div>
+    </div>`;
+  }).join('') + `<div style="font-size:10px;color:var(--muted);margin-top:6px">Reset mỗi tuần · is_win_size</div>`;
+}
+
+// ── loadDrawSpeed (#26) ──────────────────────────────────────
+async function loadDrawSpeed() {
+  const body = document.getElementById('draw-speed-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/draw-speed?n=100');
+  if (!d || d.error) { body.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const recentColor = d.recent_avg_min > d.avg_gap_min * 1.5 ? 'var(--red)' : d.recent_avg_min < d.avg_gap_min * 0.6 ? 'var(--gold)' : '';
+  const anomalyBadge = d.anomaly_count > 0 ? `<span style="color:var(--red);font-weight:700">⚠️ ${d.anomaly_count} bất thường</span>` : '<span style="color:var(--green)">✅ Bình thường</span>';
+
+  // Mini sparkline of gaps
+  const pts = d.points || [];
+  let sparkHtml = '';
+  if (pts.length > 1) {
+    const W=400, H=50, PAD={l:8,r:8,t:4,b:4};
+    const iW=W-PAD.l-PAD.r, iH=H-PAD.t-PAD.b;
+    const gaps=pts.map(p=>p.gap_min);
+    const mn=Math.min(...gaps), mx=Math.max(...gaps)||1;
+    const xS=i=>PAD.l+(i/(pts.length-1||1))*iW;
+    const yS=v=>PAD.t+iH-((v-mn)/(mx-mn||1))*iH;
+    const poly=pts.map((p,i)=>`${xS(i).toFixed(1)},${yS(p.gap_min).toFixed(1)}`).join(' ');
+    const avgY=yS(d.avg_gap_min).toFixed(1);
+    sparkHtml=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:50px;margin-top:8px">
+      <line x1="${PAD.l}" y1="${avgY}" x2="${W-PAD.r}" y2="${avgY}" stroke="rgba(255,255,255,.2)" stroke-width="1" stroke-dasharray="3 2"/>
+      <polyline points="${poly}" fill="none" stroke="var(--cyan)" stroke-width="1.5" opacity=".8"/>
+    </svg>`;
+  }
+
+  body.innerHTML = `<div class="ds-stats">
+    <div class="ds-stat"><div class="ds-val">~${d.avg_gap_min}m</div><div class="ds-lbl">Avg interval</div></div>
+    <div class="ds-stat"><div class="ds-val" style="${recentColor?'color:'+recentColor:''}">${d.recent_avg_min}m</div><div class="ds-lbl">10 kỳ gần nhất</div></div>
+    <div class="ds-stat"><div class="ds-val">${d.min_gap_min}m</div><div class="ds-lbl">Min</div></div>
+    <div class="ds-stat"><div class="ds-val">${d.max_gap_min}m</div><div class="ds-lbl">Max</div></div>
+    <div class="ds-stat">${anomalyBadge}</div>
+  </div>${sparkHtml}`;
+}
+
+// ── loadComboRank (#28) ──────────────────────────────────────
+let _crN = 2000;
+function setCrN(n, btn) {
+  _crN = n;
+  btn.parentElement.querySelectorAll('.mwr-n-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  loadComboRank();
+}
+
+async function loadComboRank() {
+  const body = document.getElementById('combo-rank-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/combo-rank?n=${_crN}&limit=8`);
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const chipHtml = (arr, bgCls) => arr.map(c => {
+    const nums = Array.isArray(c.numbers) ? c.numbers : JSON.parse(c.numbers);
+    return `<div class="cr-chip" style="${bgCls}">${nums.join('-')} <span class="cr-cnt">×${c.count}</span></div>`;
+  }).join('');
+  body.innerHTML = `
+    <div class="cr-section">
+      <div class="cr-title" style="color:var(--gold)">🔥 Top ra nhiều nhất</div>
+      <div class="cr-list">${chipHtml(d.top, 'border-color:rgba(245,200,66,.3);background:rgba(245,200,66,.06)')}</div>
+    </div>
+    <div class="cr-section">
+      <div class="cr-title" style="color:var(--red)">❄️ Ít ra nhất</div>
+      <div class="cr-list">${chipHtml(d.bottom, 'border-color:rgba(239,68,68,.25);background:rgba(239,68,68,.04)')}</div>
+    </div>
+    <div style="font-size:10px;color:var(--muted);margin-top:4px">${d.total_combos} combo unique · ${_crN} kỳ</div>`;
+}
+
+// ── Sparkline on history rows (#30) ──────────────────────────
+function buildSparkline(items, n = 15) {
+  // items: array of {is_win_size, is_win, _hasR} newest first
+  return '<div class="spark-row">' +
+    [...items].slice(0, n).reverse().map(p => {
+      const w = p.is_win_size != null ? p.is_win_size : p.is_win;
+      const cls = !p._hasR ? 'pend' : w ? 'win' : 'loss';
+      return `<div class="spark-dot ${cls}" title="${cls}"></div>`;
+    }).join('') + '</div>';
+}
+
 // ── loadNumberTrend (#20) ────────────────────────────────────
 async function loadNumberTrend() {
   const body = document.getElementById('number-trend-body');
@@ -2235,6 +2399,9 @@ async function refreshAll() {
     loadPlSim(),
     loadComboComeback(),
     loadAlertConfig(),
+    loadWeeklyLb(),
+    loadDrawSpeed(),
+    loadComboRank(),
   ]);
 }
 
