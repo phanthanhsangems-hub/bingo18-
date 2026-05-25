@@ -406,6 +406,39 @@ circle.fill {
 .wrh-wr.cold { color:var(--red); }
 .wrh-n { font-size:10px; color:var(--muted); }
 
+/* ── P/L SIMULATION ── */
+.pl-stats { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:10px; }
+.pl-stat  { text-align:center; }
+.pl-stat .ps-val { font-size:20px; font-weight:800; }
+.pl-stat .ps-lbl { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+/* ── NUMBER TREND ── */
+.nt-grid { display:flex; gap:8px; flex-wrap:wrap; }
+.nt-chip { display:flex; flex-direction:column; align-items:center; gap:3px; padding:10px 14px; border-radius:10px; border:1px solid var(--border); min-width:70px; }
+.nt-num  { font-size:22px; font-weight:800; }
+.nt-trend { font-size:11px; font-weight:700; }
+.nt-delta { font-size:10px; color:var(--muted); }
+.nt-chip.hot  { border-color:rgba(245,200,66,.4); background:rgba(245,200,66,.07); }
+.nt-chip.cold { border-color:rgba(239,68,68,.3);  background:rgba(239,68,68,.05); }
+/* ── WR BY WEEKDAY ── */
+.wrd-row { display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid rgba(255,255,255,.04); }
+.wrd-day { width:28px; font-size:12px; font-weight:700; color:var(--text); }
+.wrd-bar { height:8px; border-radius:4px; background:var(--cyan); opacity:.7; min-width:2px; transition:.3s; }
+.wrd-bar.top { background:var(--gold); opacity:1; }
+.wrd-bar.low { background:var(--red); opacity:.6; }
+.wrd-wr  { font-size:12px; font-weight:700; min-width:38px; }
+.wrd-n   { font-size:10px; color:var(--muted); }
+/* ── ALERT CONFIG ── */
+.ac-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; }
+.ac-item { background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+.ac-key  { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+.ac-val  { font-size:18px; font-weight:800; }
+.ac-note { font-size:10px; color:var(--dim); margin-top:3px; }
+/* ── COMBO COMEBACK ── */
+.cb-item { display:flex; align-items:center; justify-content:space-between; padding:7px 10px; border-radius:8px; border:1px solid rgba(255,255,255,.06); margin-bottom:6px; background:rgba(255,255,255,.02); }
+.cb-nums { font-size:15px; font-weight:800; letter-spacing:.1em; }
+.cb-meta { display:flex; gap:10px; font-size:11px; }
+.cb-gap  { color:var(--red); font-weight:700; }
+.cb-cnt  { color:var(--muted); }
 /* ── PAIR HEATMAP ── */
 .ph-wrap { display:flex; flex-direction:column; align-items:center; gap:2px; margin:4px auto; }
 .ph-row  { display:flex; gap:2px; align-items:center; }
@@ -827,6 +860,45 @@ footer a:hover { opacity: 1; }
       </div>
     </div>
     <div id="pair-heatmap-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- NUMBER TREND #20 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Number Heat Trend <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 20 kỳ vs 100 kỳ baseline</span></div>
+    </div>
+    <div id="number-trend-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- WR THEO THỨ #21 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Win Rate theo thứ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ngày nào model đánh tốt nhất</span></div>
+    <div id="wr-weekday-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- P/L SIMULATION #19 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">P/L Simulation <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· cược 10k/kỳ theo SIZE</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" onclick="setPlN(200,this)">200</button>
+        <button class="mwr-n-btn" onclick="setPlN(500,this)">500</button>
+        <button class="mwr-n-btn" onclick="setPlN(1000,this)">1000</button>
+      </div>
+    </div>
+    <div id="pl-sim-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- COMBO COMEBACK #23 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Combo Comeback <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· từng ra ≥2 lần, đang vắng lâu nhất</span></div>
+    <div id="combo-comeback-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- ALERT CONFIG #22 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Alert Config <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ngưỡng cảnh báo hiện tại</span></div>
+    <div id="alert-config-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- COMBO COLD STREAKS -->
@@ -1829,6 +1901,139 @@ async function loadPairHeatmap() {
   body.innerHTML = html;
 }
 
+// ── loadNumberTrend (#20) ────────────────────────────────────
+async function loadNumberTrend() {
+  const body = document.getElementById('number-trend-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-trend?recent=20&baseline=100');
+  if (!d || d.error || !d.numbers) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  body.innerHTML = '<div class="nt-grid">' + d.numbers.map(n => {
+    const arrow = n.trend==='hot' ? '↑' : n.trend==='cold' ? '↓' : '→';
+    const color = n.trend==='hot' ? 'var(--gold)' : n.trend==='cold' ? 'var(--red)' : 'var(--muted)';
+    const delta = (n.delta >= 0 ? '+' : '') + Math.round(n.delta * 100) + 'pp';
+    return `<div class="nt-chip ${n.trend}">
+      <div class="nt-num">${n.number}</div>
+      <div class="nt-trend" style="color:${color}">${arrow} ${n.trend==='neutral'?'—':n.trend.toUpperCase()}</div>
+      <div class="nt-delta">${delta}</div>
+      <div class="nt-delta">${n.recent_count}/${n.baseline_count}</div>
+    </div>`;
+  }).join('') + '</div>' +
+  `<div style="font-size:10px;color:var(--muted);margin-top:8px">▲↑ = tăng ≥1.5pp vs baseline · ${d.recent_n}kỳ vs ${d.baseline_n}kỳ</div>`;
+}
+
+// ── loadWrWeekday (#21) ──────────────────────────────────────
+async function loadWrWeekday() {
+  const body = document.getElementById('wr-weekday-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/wr-by-weekday?n=2000');
+  if (!d || d.error || !d.days) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const valid = d.days.filter(x => x.wr != null);
+  if (!valid.length) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu</span>'; return; }
+  const maxWr = Math.max(...valid.map(x=>x.wr));
+  const baseline = valid.reduce((s,x)=>s+x.wr,0)/valid.length;
+  body.innerHTML = d.days.map(day => {
+    if (day.wr == null) return `<div class="wrd-row"><div class="wrd-day">${day.label}</div><div style="font-size:10px;color:var(--muted)">chưa đủ data</div></div>`;
+    const w = Math.round((day.wr / (maxWr||1)) * 100);
+    const cls = day.wr >= baseline+3 ? 'top' : day.wr <= baseline-3 ? 'low' : '';
+    const color = cls==='top' ? 'var(--gold)' : cls==='low' ? 'var(--red)' : '';
+    return `<div class="wrd-row">
+      <div class="wrd-day">${day.label}</div>
+      <div style="flex:1"><div class="wrd-bar ${cls}" style="width:${w}%"></div></div>
+      <div class="wrd-wr" style="${color?'color:'+color:''}">${day.wr}%</div>
+      <div class="wrd-n">${day.wins}/${day.total}</div>
+    </div>`;
+  }).join('') + `<div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${Math.round(baseline*10)/10}% · ${d.n} kỳ</div>`;
+}
+
+// ── loadPlSim (#19) ──────────────────────────────────────────
+let _plN = 200;
+function setPlN(n, btn) {
+  _plN = n;
+  btn.parentElement.querySelectorAll('.mwr-n-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  loadPlSim();
+}
+
+async function loadPlSim() {
+  const body = document.getElementById('pl-sim-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/pl-simulation?n=${_plN}&bet=10000`);
+  if (!d || d.error || !d.points?.length) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const pts = d.points;
+  const pls = pts.map(p=>p.pl);
+  const minPl = Math.min(...pls), maxPl = Math.max(...pls);
+  const finalColor = d.final_pl >= 0 ? 'var(--gold)' : 'var(--red)';
+  const finalStr = (d.final_pl >= 0 ? '+' : '') + (d.final_pl/1000).toFixed(0) + 'k';
+
+  const W=600, H=100, PAD={l:40,r:8,t:8,b:8};
+  const iW=W-PAD.l-PAD.r, iH=H-PAD.t-PAD.b;
+  const n=pts.length;
+  const xS=i=>PAD.l+(i/(n-1||1))*iW;
+  const range=maxPl-minPl||1;
+  const yS=v=>PAD.t+iH-((v-minPl)/range)*iH;
+  const zero=yS(0);
+  const polyPts=pts.map((p,i)=>`${xS(i).toFixed(1)},${yS(p.pl).toFixed(1)}`).join(' ');
+  const stroke=d.final_pl>=0?'var(--gold)':'var(--red)';
+
+  // y-axis labels
+  const yTicks=[minPl,0,maxPl].map(v=>
+    `<text x="${PAD.l-4}" y="${yS(v).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9" dominant-baseline="middle">${(v/1000).toFixed(0)}k</text>`
+  ).join('');
+
+  const svg=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto">
+    <line x1="${PAD.l}" y1="${zero.toFixed(1)}" x2="${W-PAD.r}" y2="${zero.toFixed(1)}" stroke="rgba(255,255,255,.2)" stroke-width="1" stroke-dasharray="3 3"/>
+    <polyline points="${polyPts}" fill="none" stroke="${stroke}" stroke-width="2"/>
+    ${yTicks}
+  </svg>`;
+
+  body.innerHTML = `<div class="pl-stats">
+    <div class="pl-stat"><div class="ps-val" style="color:${finalColor}">${finalStr}</div><div class="ps-lbl">P/L tổng</div></div>
+    <div class="pl-stat"><div class="ps-val">${d.wr}%</div><div class="ps-lbl">Win rate</div></div>
+    <div class="pl-stat"><div class="ps-val">${d.wins}/${d.total}</div><div class="ps-lbl">W/T</div></div>
+    <div class="pl-stat"><div class="ps-val" style="color:var(--muted);font-size:14px">10k/kỳ</div><div class="ps-lbl">Mệnh giá</div></div>
+  </div>${svg}`;
+}
+
+// ── loadComboComeback (#23) ──────────────────────────────────
+async function loadComboComeback() {
+  const body = document.getElementById('combo-comeback-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/combo-comeback?history=5000&absence=100&limit=8');
+  if (!d || d.error || !d.combos?.length) {
+    body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có candidate nào</span>';
+    return;
+  }
+  body.innerHTML = d.combos.map(c => {
+    const nums = Array.isArray(c.numbers) ? c.numbers : JSON.parse(c.numbers);
+    return `<div class="cb-item">
+      <div class="cb-nums">${nums.join(' - ')}</div>
+      <div class="cb-meta">
+        <span class="cb-gap">Vắng ${c.absent_ky} kỳ</span>
+        <span class="cb-cnt">Ra ${c.total_count}× lịch sử</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ── loadAlertConfig (#22) ────────────────────────────────────
+async function loadAlertConfig() {
+  const body = document.getElementById('alert-config-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/alert-config');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const items = [
+    {key:'Min Conf Announce', val: d.ANNOUNCE_MIN_CONF > 0 ? Math.round(d.ANNOUNCE_MIN_CONF*100)+'%' : 'TẮT', note:'ANNOUNCE_MIN_CONF env'},
+    {key:'Size Streak Alert', val: d.streak_threshold+'× liên tiếp', note:'check_size_streak'},
+    {key:'Cold Number', val: d.cold_threshold+' kỳ vắng', note:'check_cold_numbers'},
+    {key:'Hot Combo', val: '≥'+d.hot_combo_min+'× hôm nay', note:'check_and_alert_hot_combo'},
+    {key:'Draw Gap', val: d.gap_alert_minutes+' phút', note:'check_draw_gap'},
+  ];
+  body.innerHTML = '<div class="ac-grid">' + items.map(i=>
+    `<div class="ac-item"><div class="ac-key">${i.key}</div><div class="ac-val">${i.val}</div><div class="ac-note">${i.note}</div></div>`
+  ).join('') + '</div>' +
+  `<div style="font-size:10px;color:var(--muted);margin-top:8px">${d._note}</div>`;
+}
+
 // ── loadConfTrend (#12) ──────────────────────────────────────
 let _ctN = 500;
 function setCtN(n, btn) {
@@ -2025,6 +2230,11 @@ async function refreshAll() {
     loadConfTrend(),
     loadTodayWr(),
     loadPairHeatmap(),
+    loadNumberTrend(),
+    loadWrWeekday(),
+    loadPlSim(),
+    loadComboComeback(),
+    loadAlertConfig(),
   ]);
 }
 

@@ -563,6 +563,40 @@ def check_cold_numbers(conn, cold_alerted: dict):
         logger.info("❄️ Cold number alert: %d chưa ra %d kỳ", num, gap)
 
 
+def check_draw_gap(last_draw_time_utc, gap_alerted: dict):
+    """
+    #24 — Alert khi không có draw mới >15 phút trong giờ hoạt động (7-23h VN).
+    gap_alerted: {'alerted_at': timestamp} để tránh spam (re-alert sau 60 phút).
+    """
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    now_vn = datetime.now(timezone.utc).astimezone(ZoneInfo('Asia/Ho_Chi_Minh'))
+    hour_vn = now_vn.hour
+    if not (7 <= hour_vn <= 23):
+        return  # ngoài giờ hoạt động
+
+    if last_draw_time_utc is None:
+        return
+    elapsed = (datetime.now(timezone.utc) - last_draw_time_utc).total_seconds() / 60
+    if elapsed < 15:
+        gap_alerted.pop('alerted_at', None)  # reset khi draw lại bình thường
+        return
+
+    last_alerted = gap_alerted.get('alerted_at', 0)
+    if time.time() - last_alerted < 3600:  # chỉ alert 1 lần mỗi giờ
+        return
+
+    gap_alerted['alerted_at'] = time.time()
+    msg = (
+        f"⚠️ DRAW GAP ALERT\n"
+        f"Không có kỳ mới trong {int(elapsed)} phút!\n"
+        f"Kỳ cuối: {last_draw_time_utc.strftime('%H:%M:%S UTC')}\n"
+        f"Kiểm tra vietlott.vn hoặc kết nối mạng."
+    )
+    _tg_send(msg)
+    logger.warning("⚠️ Draw gap: %.1f phút không có kỳ mới", elapsed)
+
+
 def send_morning_digest(conn):
     """
     #9 — Tóm tắt 24h qua: tổng kỳ, size phân bố, combo nóng, win rate.
@@ -846,6 +880,8 @@ def mode_watch():
     hot_combo_alerted: dict = {}  # (date_vn, combo_key) → True; tự reset theo ngày
     streak_alerted:    dict = {}  # streak_key → True
     cold_alerted:      dict = {}  # num → last_alerted_draw_number
+    gap_alerted:       dict = {}  # 'alerted_at' → timestamp
+    last_draw_time_utc       = None  # #24 gap detector
 
     while True:
         try:
@@ -866,6 +902,7 @@ def mode_watch():
                         logger.info(f"  ✅  #{draw['draw_id']} {draw['numbers']} tổng={draw.get('total')} {draw.get('size')} @ {now_utc}")
                         send_telegram(draw)
                         check_and_alert_hot_combo(conn, draw, hot_combo_alerted)
+                        last_draw_time_utc = datetime.now(timezone.utc)  # #24
 
                 # Trigger prediction + announce sau khi có kỳ mới (non-blocking)
                 if inserted > 0:
@@ -884,6 +921,7 @@ def mode_watch():
                     check_cold_numbers(conn, cold_alerted)
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
+                check_draw_gap(last_draw_time_utc, gap_alerted)  # #24
 
             # fill_gaps mỗi 10 phút
             now = time.time()

@@ -5045,6 +5045,183 @@ def today_wr():
         return jsonify({"error": str(e)}), 500
 
 
+# ── P/L simulation ────────────────────────────────────────────
+@app.route('/api/pl-simulation')
+@limiter.limit("30 per minute")
+def pl_simulation():
+    """#19 Cumulative P/L if betting `bet` VND per kỳ on predicted SIZE."""
+    n   = min(int(request.args.get('n', 500)), 5000)
+    bet = max(1000, min(int(request.args.get('bet', 10000)), 1000000))
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.draw_number, COALESCE(pr.is_win_size, FALSE)
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (n,))
+        rows = list(reversed(cur.fetchall()))
+        cur.close(); conn.close()
+        cumulative, points = 0, []
+        wins, total = 0, 0
+        for draw_number, is_win in rows:
+            total += 1
+            if is_win:
+                cumulative += bet; wins += 1
+            else:
+                cumulative -= bet
+            points.append({"draw": int(draw_number), "pl": cumulative})
+        wr = round(wins / total * 100, 1) if total else 0
+        return jsonify({"points": points, "bet": bet, "final_pl": cumulative,
+                        "wins": wins, "total": total, "wr": wr})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Number heat trend ─────────────────────────────────────────
+@app.route('/api/number-trend')
+@limiter.limit("30 per minute")
+def number_trend():
+    """#20 Compare number frequency: last 20 kỳ vs last 100 kỳ baseline."""
+    recent_n   = int(request.args.get('recent', 20))
+    baseline_n = int(request.args.get('baseline', 100))
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT %s",
+                    (max(recent_n, baseline_n),))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        def freq(subset):
+            counts = {i: 0 for i in range(1, 7)}
+            total  = 0
+            for (raw,) in subset:
+                nums = json.loads(raw) if isinstance(raw, str) else raw
+                for v in (nums or []):
+                    n = int(v)
+                    if 1 <= n <= 6:
+                        counts[n] += 1; total += 1
+            return counts, total
+
+        r_c, r_t = freq(rows[:recent_n])
+        b_c, b_t = freq(rows[:baseline_n])
+        result = []
+        for num in range(1, 7):
+            rf = r_c[num] / r_t if r_t else 0
+            bf = b_c[num] / b_t if b_t else 0
+            delta = rf - bf
+            result.append({
+                "number": num,
+                "recent_freq": round(rf, 3),
+                "baseline_freq": round(bf, 3),
+                "delta": round(delta, 3),
+                "recent_count": r_c[num],
+                "baseline_count": b_c[num],
+                "trend": "hot" if delta > 0.015 else "cold" if delta < -0.015 else "neutral",
+            })
+        return jsonify({"numbers": result, "recent_n": recent_n, "baseline_n": baseline_n})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── WR by weekday ─────────────────────────────────────────────
+@app.route('/api/wr-by-weekday')
+@limiter.limit("20 per minute")
+def wr_by_weekday():
+    """#21 Win rate (is_win_size) grouped by VN weekday. DOW: 0=Sun…6=Sat."""
+    n = min(int(request.args.get('n', 2000)), 10000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT EXTRACT(DOW FROM dh.draw_time AT TIME ZONE 'UTC'
+                           AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS dow,
+                   COALESCE(pr.is_win_size, FALSE) AS is_win
+            FROM prediction_results pr
+            JOIN draw_history dh ON dh.draw_number = pr.draw_number
+            WHERE pr.is_win_size IS NOT NULL
+            ORDER BY pr.draw_number DESC LIMIT %s
+        """, (n,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        from collections import defaultdict
+        data = defaultdict(lambda: {"wins": 0, "total": 0})
+        for dow, is_win in rows:
+            d = int(dow)
+            data[d]["total"] += 1
+            if is_win: data[d]["wins"] += 1
+        DAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]
+        days_out = []
+        for d in range(7):
+            t, w = data[d]["total"], data[d]["wins"]
+            days_out.append({
+                "dow": d, "label": DAYS[d], "total": t, "wins": w,
+                "wr": round(w / t * 100, 1) if t >= 5 else None,
+            })
+        return jsonify({"days": days_out, "n": len(rows)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Alert config (read-only from env) ─────────────────────────
+@app.route('/api/alert-config')
+@limiter.limit("30 per minute")
+def alert_config():
+    """#22 Expose current alert thresholds (set via env vars on sync_to_supabase.py)."""
+    import os as _os
+    return jsonify({
+        "ANNOUNCE_MIN_CONF":  float(_os.environ.get('ANNOUNCE_MIN_CONF', '0.0')),
+        "streak_threshold":   4,    # hard-coded in check_size_streak
+        "cold_threshold":     30,   # hard-coded in check_cold_numbers
+        "hot_combo_min":      3,    # hard-coded in check_and_alert_hot_combo
+        "gap_alert_minutes":  15,   # hard-coded in draw gap detector
+        "_note": "Thay đổi bằng env var ANNOUNCE_MIN_CONF trên sync_to_supabase.py",
+    })
+
+
+# ── Combo comeback ────────────────────────────────────────────
+@app.route('/api/combo-comeback')
+@limiter.limit("20 per minute")
+def combo_comeback():
+    """#23 Combos that appeared ≥2x historically but absent for longest time."""
+    history_n = min(int(request.args.get('history', 5000)), 20000)
+    absence_n = int(request.args.get('absence', 100))
+    limit_n   = min(int(request.args.get('limit', 10)), 20)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT numbers,
+                   COUNT(*)                                                   AS total_count,
+                   MAX(draw_number)                                           AS last_seen,
+                   (SELECT MAX(draw_number) FROM draw_history) - MAX(draw_number) AS absent_kỳ
+            FROM draw_history
+            WHERE draw_number > (SELECT MAX(draw_number) - %s FROM draw_history)
+            GROUP BY numbers
+            HAVING COUNT(*) >= 2
+               AND MAX(draw_number) < (SELECT MAX(draw_number) - %s FROM draw_history)
+            ORDER BY absent_kỳ DESC, total_count DESC
+            LIMIT %s
+        """, (history_n, absence_n, limit_n))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        combos = []
+        for numbers_raw, total, last_seen, absent in rows:
+            nums = json.loads(numbers_raw) if isinstance(numbers_raw, str) else numbers_raw
+            combos.append({
+                "numbers": nums,
+                "total_count": int(total),
+                "last_seen": int(last_seen),
+                "absent_ky": int(absent),
+            })
+        return jsonify({"combos": combos, "history_n": history_n, "absence_min": absence_n})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── SSE: live draw stream ─────────────────────────────────────
 @app.route('/api/sse/draws')
 def sse_draws():
