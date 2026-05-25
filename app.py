@@ -4963,6 +4963,117 @@ def analytics_export():
         return jsonify({"error": str(e)}), 500
 
 
+# ── SSE: live draw stream ─────────────────────────────────────
+@app.route('/api/sse/draws')
+def sse_draws():
+    """Server-Sent Events: push new draws to dashboard in real-time (poll DB every 6s)."""
+    def generate():
+        conn = None
+        try:
+            conn = db.get_connection()
+            cur  = conn.cursor()
+            cur.execute("SELECT MAX(draw_number) FROM draw_history")
+            row = cur.fetchone()
+            last_id = int(row[0]) if row and row[0] else 0
+            cur.close()
+
+            hb = 0  # heartbeat counter
+            while True:
+                try:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT draw_number, numbers, size_category, sum_value, draw_time "
+                        "FROM draw_history WHERE draw_number > %s ORDER BY draw_number",
+                        (last_id,)
+                    )
+                    rows = cur.fetchall()
+                    cur.close()
+                    for dn, numbers, size_cat, sum_val, draw_time in rows:
+                        nums = json.loads(numbers) if isinstance(numbers, str) else numbers
+                        payload = json.dumps({
+                            "type": "new_draw",
+                            "draw_number": dn,
+                            "numbers": nums,
+                            "size_category": size_cat,
+                            "sum_value": sum_val,
+                            "draw_time": str(draw_time),
+                        })
+                        yield f"data: {payload}\n\n"
+                        last_id = dn
+                except Exception:
+                    try:
+                        conn = db.get_connection()
+                    except Exception:
+                        pass
+
+                hb += 1
+                if hb >= 5:  # ~30s heartbeat
+                    yield ": ping\n\n"
+                    hb = 0
+                _time.sleep(6)
+        except GeneratorExit:
+            pass
+        finally:
+            try:
+                if conn:
+                    conn.close()
+            except Exception:
+                pass
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+# ── Model win rate breakdown ───────────────────────────────────
+@app.route('/api/model-wr')
+@limiter.limit("30 per minute")
+def model_wr_breakdown():
+    """Win rate by model (is_win_size), last N predictions, with confidence avg."""
+    n = min(int(request.args.get('n', 500)), 5000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT model_name,
+                   COUNT(*)  AS total,
+                   SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END) AS wins,
+                   ROUND(AVG(conf)::numeric, 3) AS avg_conf
+            FROM (
+                SELECT p.model_name,
+                       COALESCE(pr.is_win_size, FALSE) AS is_win_size,
+                       COALESCE(p.confidence, 0)        AS conf
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE pr.is_win_size IS NOT NULL
+                ORDER BY p.id DESC
+                LIMIT %s
+            ) sub
+            GROUP BY model_name
+            ORDER BY (SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END)::float / NULLIF(COUNT(*),0)) DESC NULLS LAST
+        """, (n,))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        models = []
+        for name, total, wins, avg_conf in rows:
+            wins  = int(wins or 0)
+            total = int(total or 0)
+            wr    = round(wins / total * 100, 1) if total else 0.0
+            models.append({
+                "model_name": name,
+                "total":      total,
+                "wins":       wins,
+                "wr":         wr,
+                "avg_conf":   float(avg_conf or 0),
+            })
+        return jsonify({"models": models, "n": n})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── Hot combos today ──────────────────────────────────────────
 @app.route('/api/hot-combos-today')
 @limiter.limit("60 per minute")
