@@ -1063,6 +1063,26 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="voter-tuner-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- ROLLING WR WINDOWS #36 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Win Rate theo cửa sổ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 / 14 / 30 / 50 / 100 kỳ gần nhất</span></div>
+    <div id="rolling-wr-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- NUMBER FREQ LAST N DRAWS #40 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Tần suất số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· N kỳ gần nhất</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn" data-n="14" onclick="loadNumberFreqN(14,this)">14</button>
+        <button class="mwr-n-btn active" data-n="30" onclick="loadNumberFreqN(30,this)">30</button>
+        <button class="mwr-n-btn" data-n="50" onclick="loadNumberFreqN(50,this)">50</button>
+        <button class="mwr-n-btn" data-n="100" onclick="loadNumberFreqN(100,this)">100</button>
+      </div>
+    </div>
+    <div id="numfreqn-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- COMBO COLD STREAKS -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
@@ -2931,6 +2951,63 @@ async function load3DrawForecast() {
                    drawRow(d.n3, 'Markov²');
 }
 
+// ── #36 Rolling WR windows ───────────────────────────────────
+async function loadRollingWr() {
+  const el = document.getElementById('rolling-wr-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/multi-window-wr');
+  if (!d || d.error) { el.innerHTML = '<span style="color:var(--muted)">Lỗi</span>'; return; }
+  const b = d.baseline || 0.375;
+  el.innerHTML = `<table class="vb-table" style="width:100%">
+    <thead><tr><th>Cửa sổ</th><th class="r">Thắng</th><th class="r">WR</th><th class="r">vs Baseline</th></tr></thead>
+    <tbody>` +
+    d.windows.map(w => {
+      const avail = w.total >= w.window;
+      const diff  = w.win_rate - b;
+      const col   = diff >= 0 ? 'var(--green)' : 'var(--red)';
+      const sign  = diff >= 0 ? '+' : '';
+      return `<tr>
+        <td style="color:var(--muted)">${w.window} kỳ</td>
+        <td class="r" style="color:${avail?'inherit':'var(--muted)'}">${w.wins}/${w.total}</td>
+        <td class="r" style="color:${avail?col:'var(--muted)'};font-weight:600">${(w.win_rate*100).toFixed(1)}%</td>
+        <td class="r" style="color:${avail?col:'var(--muted)'};font-size:11px">${sign}${(diff*100).toFixed(1)}%</td>
+      </tr>`;
+    }).join('') +
+    `</tbody></table>
+    <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${(b*100).toFixed(1)}% · xanh = vượt baseline, đỏ = dưới</div>`;
+}
+
+// ── #40 Number frequency last N draws ────────────────────────
+let _nfnN = 30;
+async function loadNumberFreqN(n, btn) {
+  if (n) {
+    _nfnN = n;
+    document.querySelectorAll('[onclick^="loadNumberFreqN"]').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+  const el = document.getElementById('numfreqn-body');
+  if (!el) return;
+  const d = await fetchJSON(`/api/number-freq-n?n=${_nfnN}`);
+  if (!d || d.error) { el.innerHTML = '<span style="color:var(--muted)">Lỗi</span>'; return; }
+  const maxPct = Math.max(...d.freq.map(x => x.pct), 1);
+  const expected = 100 / 6;
+  const colors   = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  const bars = d.freq.map((x, i) => {
+    const hot = x.pct > expected * 1.2;
+    const cold = x.pct < expected * 0.8;
+    const label = hot ? '🔥' : cold ? '❄️' : '';
+    return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">
+      <div style="font-size:10px;color:var(--muted)">${x.pct}%${label}</div>
+      <div style="width:100%;background:${colors[i]}55;height:${Math.max(6, Math.round(x.pct/maxPct*64))}px;
+           border-radius:3px 3px 0 0;border-top:2px solid ${colors[i]}"></div>
+      <div style="font-size:13px;font-weight:700;color:${colors[i]}">${x.number}</div>
+      <div style="font-size:10px;color:var(--muted)">${x.count}×</div>
+    </div>`;
+  }).join('');
+  el.innerHTML = `<div style="display:flex;gap:8px;align-items:flex-end;height:110px;margin-bottom:4px">${bars}</div>
+    <div style="font-size:10px;color:var(--muted)">${d.n} kỳ · ${d.total_slots} lần rút · kỳ vọng ${expected.toFixed(1)}% mỗi số</div>`;
+}
+
 // ── refreshAll ───────────────────────────────────────────────
 async function refreshAll() {
   countdownValue=30;
@@ -2971,6 +3048,8 @@ async function refreshAll() {
     loadCalChart(),
     loadModelVsRandom(),
     loadMonthlyWr(),
+    loadRollingWr(),
+    loadNumberFreqN(),
   ]);
 }
 

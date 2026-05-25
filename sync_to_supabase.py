@@ -593,6 +593,46 @@ def check_hoa_reeval(conn, reeval_state: dict):
         logger.warning("check_hoa_reeval: %s", e)
 
 
+def check_confidence_gap(conn, gap_alerted: dict):
+    """#47 Alert khi avg confidence - actual WR > 15% trong 20 kỳ đã đánh giá."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT p.confidence, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL AND p.confidence IS NOT NULL
+            ORDER BY p.draw_number DESC
+            LIMIT 20
+        """)
+        rows = cur.fetchall()
+        cur.close()
+    except Exception as e:
+        logger.warning("check_confidence_gap: %s", e)
+        return
+    if len(rows) < 20:
+        return
+    avg_conf = sum(float(r[0]) for r in rows) / len(rows)
+    wr       = sum(1 for r in rows if r[1]) / len(rows)
+    gap      = avg_conf - wr
+    if gap > 0.15 and not gap_alerted.get('active'):
+        gap_alerted['active'] = True
+        _tg_send(
+            f"⚠️ *Confidence Gap (#47)*\n"
+            f"20 kỳ gần nhất:\n"
+            f"Avg confidence: *{avg_conf*100:.1f}%*\n"
+            f"Actual WR: *{wr*100:.1f}%*\n"
+            f"Gap: *+{gap*100:.1f}%* > 15% — model đang overcalibrated"
+        )
+        logger.info("#47 Conf gap: conf=%.1f%% wr=%.1f%% gap=+%.1f%%",
+                    avg_conf * 100, wr * 100, gap * 100)
+    elif gap <= 0.10 and gap_alerted.get('active'):
+        gap_alerted.pop('active', None)
+        logger.info("#47 Conf gap resolved: conf=%.1f%% wr=%.1f%%", avg_conf * 100, wr * 100)
+
+
 def check_triple_number(draw: dict, triple_alerted: dict):
     """#32 — Alert khi kết quả có 3 số giống nhau [x,x,x]."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
@@ -1050,6 +1090,7 @@ def mode_watch():
     triple_alerted:    dict = {}  # draw_id → True (#32)
     hoa_reeval_state:  dict = {}  # {last_ts} (#49)
     wr_alerted:        dict = {}  # {low, recovered} (#42)
+    conf_gap_alerted:  dict = {}  # {active} (#47)
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -1093,6 +1134,8 @@ def mode_watch():
                     check_size_bias(conn, bias_alerted)
                     # #42: WR low alert
                     check_wr_alert(conn, wr_alerted)
+                    # #47: confidence gap alert
+                    check_confidence_gap(conn, conf_gap_alerted)
                     # #49: HOA monthly re-evaluation
                     check_hoa_reeval(conn, hoa_reeval_state)
             else:

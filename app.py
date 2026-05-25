@@ -1093,6 +1093,56 @@ def db_monitor():
         return jsonify({'error': str(e)}), 500
 
 
+# ── #36 Multi-window WR ───────────────────────────────────────
+@app.route('/api/multi-window-wr')
+@limiter.limit("30 per minute")
+def multi_window_wr():
+    windows = [7, 14, 30, 50, 100]
+    conn = db.get_connection()
+    cur  = conn.cursor()
+    if USE_POSTGRES:
+        cur.execute("SELECT is_win_size FROM prediction_results ORDER BY id DESC LIMIT 100")
+    else:
+        cur.execute("SELECT is_win_size FROM prediction_results ORDER BY id DESC LIMIT 100")
+    rows = [bool(r[0]) for r in cur.fetchall() if r[0] is not None]
+    conn.close()
+    result = []
+    for w in windows:
+        batch = rows[:w]
+        wins  = sum(batch)
+        total = len(batch)
+        result.append({'window': w, 'wins': wins, 'total': total,
+                       'win_rate': round(wins / total, 4) if total else 0})
+    return jsonify({'windows': result, 'baseline': 0.375})
+
+
+# ── #40 Number frequency last N draws ─────────────────────────
+@app.route('/api/number-freq-n')
+@limiter.limit("30 per minute")
+def number_freq_n():
+    n = max(7, min(int(request.args.get('n', 30)), 500))
+    conn = db.get_connection()
+    cur  = conn.cursor()
+    if USE_POSTGRES:
+        cur.execute("SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT %s", (n,))
+    else:
+        cur.execute("SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT ?", (n,))
+    rows = cur.fetchall()
+    conn.close()
+    counts = Counter({i: 0 for i in range(1, 7)})
+    total_draws = len(rows)
+    for row in rows:
+        nums = row[0]
+        if isinstance(nums, str):
+            nums = json.loads(nums)
+        for num in (nums or []):
+            counts[int(num)] += 1
+    total_slots = total_draws * 3 or 1
+    freq = [{'number': i, 'count': counts[i],
+              'pct': round(counts[i] / total_slots * 100, 1)} for i in range(1, 7)]
+    return jsonify({'n': total_draws, 'total_slots': total_slots, 'freq': freq})
+
+
 # ── API: Dashboard ────────────────────────────────────────────
 @app.route('/')
 def home():
