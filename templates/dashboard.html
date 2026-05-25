@@ -1026,6 +1026,31 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="drawdown-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- CALIBRATION CHART #35 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Calibration Chart <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· confidence dự đoán vs WR thực tế</span></div>
+    <div id="cal-chart-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- MODEL VS RANDOM #39 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+      <div class="panel-ttl" style="margin-bottom:0">Model vs Baseline <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· rolling WR vs 37.5%</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" onclick="setMvrN(300,this)">300</button>
+        <button class="mwr-n-btn" onclick="setMvrN(500,this)">500</button>
+        <button class="mwr-n-btn" onclick="setMvrN(1000,this)">1000</button>
+      </div>
+    </div>
+    <div id="mvr-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- MONTHLY WR #48 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">WR theo tháng <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· monthly win rate trend</span></div>
+    <div id="monthly-wr-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- HOA STATUS #49 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">HOA Re-evaluation <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· P142 block status</span></div>
@@ -2584,6 +2609,148 @@ async function loadDrawdown() {
     ${d.current_drawdown >= 5 ? '<div style="font-size:11px;color:var(--red);padding:6px;background:rgba(239,68,68,.1);border-radius:4px">⚠️ Drawdown cao — đang thua '+d.current_drawdown+' kỳ liên tiếp</div>' : ''}`;
 }
 
+// ── Shared SVG line chart helper ─────────────────────────────
+function makeSvgLineChart(series, {W=600,H=110,PAD={l:34,r:10,t:8,b:22},baseline=null}={}) {
+  const allVals = series.flatMap(s=>s.pts).filter(v=>v!=null);
+  if (!allVals.length) return '';
+  const minV = Math.max(0, Math.min(...allVals) - 0.03);
+  const maxV = Math.min(1, Math.max(...allVals) + 0.03);
+  const iW = W-PAD.l-PAD.r, iH = H-PAD.t-PAD.b;
+  const n = Math.max(...series.map(s=>s.pts.length));
+  const xS = i => PAD.l + (i/(n-1||1))*iW;
+  const yS = v => PAD.t + iH - ((v-minV)/(maxV-minV||1))*iH;
+  const polyLine = pts => pts.map((v,i)=>v!=null?`${xS(i).toFixed(1)},${yS(v).toFixed(1)}`:null)
+    .filter(Boolean).join(' ');
+  const yTicks = [minV,(minV+maxV)/2,maxV].map(v=>
+    `<text x="${PAD.l-4}" y="${yS(v).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9" dominant-baseline="middle">${Math.round(v*100)}%</text>`
+  ).join('');
+  const baselineSvg = baseline!=null
+    ? `<line x1="${PAD.l}" y1="${yS(baseline).toFixed(1)}" x2="${W-PAD.r}" y2="${yS(baseline).toFixed(1)}" stroke="rgba(255,255,255,.18)" stroke-width="1" stroke-dasharray="4 3"/>`
+    : '';
+  const lines = series.map(s=>
+    `<polyline points="${polyLine(s.pts)}" fill="none" stroke="${s.color}" stroke-width="${s.width||2}" opacity="${s.opacity||.85}" ${s.dash?`stroke-dasharray="${s.dash}"`:''/>`
+  ).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;font-family:inherit">${baselineSvg}${lines}${yTicks}</svg>`;
+}
+
+// ── loadCalChart (#35) ───────────────────────────────────────
+async function loadCalChart() {
+  const body = document.getElementById('cal-chart-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/calibration-chart?n=2000');
+  if (!d || d.error || !d.bins?.length) { body.innerHTML='<span style="color:var(--muted)">Chưa đủ dữ liệu</span>'; return; }
+  const bins = d.bins;
+  const maxN = Math.max(...bins.map(b=>b.n), 1);
+  // Bar chart: x = confidence bin, y = actual WR; diagonal line = perfect calibration
+  const W=540, H=130, PAD={l:36,r:10,t:10,b:28};
+  const iW=W-PAD.l-PAD.r, iH=H-PAD.t-PAD.b;
+  const allConf = bins.map(b=>b.avg_conf);
+  const minC=Math.min(...allConf)-0.02, maxC=Math.max(...allConf)+0.02;
+  const minWR=0, maxWR=Math.min(1,Math.max(...bins.map(b=>b.actual_wr))+0.1);
+  const xS = c => PAD.l + (c-minC)/(maxC-minC||1)*iW;
+  const yS = v => PAD.t + iH - (v-minWR)/(maxWR-minWR||1)*iH;
+  const barW = Math.max(4, iW/bins.length*0.7);
+
+  const bars = bins.map(b=>{
+    const x=xS(b.avg_conf); const y=yS(b.actual_wr); const bH=Math.max(2,iH-(y-PAD.t));
+    const over = b.actual_wr > (d.baseline||0.375);
+    const col = over ? 'var(--green)' : 'var(--red)';
+    const opacity = 0.4 + 0.5*(b.n/maxN);
+    return `<rect x="${(x-barW/2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bH.toFixed(1)}"
+      fill="${col}" opacity="${opacity.toFixed(2)}" rx="2">
+      <title>${(b.avg_conf*100).toFixed(1)}% conf → ${(b.actual_wr*100).toFixed(1)}% WR (n=${b.n})</title></rect>`;
+  }).join('');
+
+  const baseY = yS(d.baseline||0.375).toFixed(1);
+  const yTicks = [0,d.baseline||0.375,maxWR].map(v=>
+    `<text x="${PAD.l-4}" y="${yS(v).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9" dominant-baseline="middle">${Math.round(v*100)}%</text>`
+  ).join('');
+  const xTicks = bins.filter((_,i)=>i%2===0).map(b=>
+    `<text x="${xS(b.avg_conf).toFixed(1)}" y="${H-PAD.b+12}" text-anchor="middle" fill="#94a3b8" font-size="8">${(b.avg_conf*100).toFixed(0)}%</text>`
+  ).join('');
+
+  body.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto">
+    <line x1="${PAD.l}" y1="${baseY}" x2="${W-PAD.r}" y2="${baseY}" stroke="rgba(255,255,255,.2)" stroke-width="1" stroke-dasharray="4 3"/>
+    ${bars}${yTicks}${xTicks}
+  </svg>
+  <div style="display:flex;gap:12px;font-size:10px;color:var(--muted);margin-top:6px">
+    <span><span style="color:var(--green)">■</span> > baseline</span>
+    <span><span style="color:var(--red)">■</span> < baseline</span>
+    <span>── ${Math.round((d.baseline||.375)*100)}% baseline · ${(d.total||0).toLocaleString()} predictions</span>
+  </div>`;
+}
+
+// ── loadModelVsRandom (#39) ───────────────────────────────────
+let _mvrN = 300;
+function setMvrN(n, btn) {
+  _mvrN = n;
+  btn.parentElement.querySelectorAll('.mwr-n-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  loadModelVsRandom();
+}
+async function loadModelVsRandom() {
+  const body = document.getElementById('mvr-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/model-vs-random?n=${_mvrN}`);
+  if (!d || d.error || !d.data?.length) { body.innerHTML='<span style="color:var(--muted)">Chưa đủ dữ liệu</span>'; return; }
+  const data = d.data;
+  const r20 = data.map(p=>p.r20);
+  const r50 = data.map(p=>p.r50);
+  const xLabels = [0,Math.floor(data.length/2),data.length-1].map(i=>
+    `<text x="${(34+(i/(data.length-1||1))*556).toFixed(1)}" y="102" text-anchor="middle" fill="#94a3b8" font-size="9">#${data[i].draw}</text>`
+  ).join('');
+  const svg = makeSvgLineChart([
+    {pts:r50, color:'var(--cyan)',  width:2,   opacity:.85},
+    {pts:r20, color:'var(--gold)',  width:1.5, opacity:.7, dash:'4 2'},
+  ], {baseline:d.baseline||0.375});
+  body.innerHTML = svg.replace('</svg>', xLabels+'</svg>') +
+    `<div style="display:flex;gap:12px;font-size:10px;color:var(--muted);margin-top:6px">
+      <span><span style="color:var(--cyan)">—</span> Rolling 50</span>
+      <span><span style="color:var(--gold)">--</span> Rolling 20</span>
+      <span>── 37.5% baseline</span>
+    </div>`;
+}
+
+// ── loadMonthlyWr (#48) ───────────────────────────────────────
+async function loadMonthlyWr() {
+  const body = document.getElementById('monthly-wr-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/monthly-wr');
+  if (!d || d.error || !d.data?.length) { body.innerHTML='<span style="color:var(--muted)">Chưa đủ dữ liệu</span>'; return; }
+  const data = d.data;
+  const wrs = data.map(p=>p.wr/100);
+  const n = data.length;
+  const W=600,H=110,PAD={l:34,r:10,t:8,b:24};
+  const iW=W-PAD.l-PAD.r,iH=H-PAD.t-PAD.b;
+  const allV=[...wrs,0.375];
+  const minV=Math.max(0,Math.min(...allV)-0.03), maxV=Math.min(1,Math.max(...allV)+0.03);
+  const xS=i=>PAD.l+(i/(n-1||1))*iW;
+  const yS=v=>PAD.t+iH-((v-minV)/(maxV-minV||1))*iH;
+  const poly=wrs.map((v,i)=>`${xS(i).toFixed(1)},${yS(v).toFixed(1)}`).join(' ');
+  const dots=data.map((p,i)=>{
+    const col=p.wr>=37.5?'var(--green)':'var(--red)';
+    return `<circle cx="${xS(i).toFixed(1)}" cy="${yS(p.wr/100).toFixed(1)}" r="3" fill="${col}">
+      <title>${p.month}: ${p.wr}% (${p.wins}/${p.total})</title></circle>`;
+  }).join('');
+  const xLabels=data.filter((_,i)=>i===0||i===n-1||i===Math.floor(n/2)).map((p,_,arr)=>{
+    const i=data.indexOf(p);
+    return `<text x="${xS(i).toFixed(1)}" y="${H-PAD.b+12}" text-anchor="middle" fill="#94a3b8" font-size="9">${p.month}</text>`;
+  }).join('');
+  const yTicks=[minV,(minV+maxV)/2,maxV].map(v=>
+    `<text x="${PAD.l-4}" y="${yS(v).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9" dominant-baseline="middle">${Math.round(v*100)}%</text>`
+  ).join('');
+  const baseY=yS(0.375).toFixed(1);
+  body.innerHTML=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto">
+    <line x1="${PAD.l}" y1="${baseY}" x2="${W-PAD.r}" y2="${baseY}" stroke="rgba(255,255,255,.18)" stroke-width="1" stroke-dasharray="4 3"/>
+    <polyline points="${poly}" fill="none" stroke="var(--cyan)" stroke-width="2" opacity=".85"/>
+    ${dots}${yTicks}${xLabels}
+  </svg>
+  <div style="font-size:10px;color:var(--muted);margin-top:6px">
+    <span style="color:var(--green)">●</span> ≥ 37.5% &nbsp;
+    <span style="color:var(--red)">●</span> &lt; 37.5% &nbsp;·&nbsp; ${n} tháng
+  </div>`;
+}
+
 // ── loadHoaStatus (#49) ──────────────────────────────────────
 async function loadHoaStatus() {
   const body = document.getElementById('hoa-status-body');
@@ -2801,6 +2968,9 @@ async function refreshAll() {
     loadDrawdown(),
     loadHoaStatus(),
     loadVoterTuner(),
+    loadCalChart(),
+    loadModelVsRandom(),
+    loadMonthlyWr(),
   ]);
 }
 

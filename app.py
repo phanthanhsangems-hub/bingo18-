@@ -798,6 +798,117 @@ def drawdown():
         return jsonify({'error': str(e)}), 500
 
 
+# ── Calibration chart (#35) ──────────────────────────────────
+@app.route('/api/calibration-chart')
+@limiter.limit("20 per minute")
+def calibration_chart():
+    """#35 Bin predictions by confidence, compute actual WR per bin."""
+    n = min(int(request.args.get('n', 2000)), 10000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.confidence, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL AND p.confidence IS NOT NULL
+            ORDER BY p.draw_number DESC
+            LIMIT %s
+        """, [n])
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return jsonify({'error': 'no_data'})
+        # Bin by 0.025 width (fine-grained since our range is narrow 0.30-0.55)
+        from collections import defaultdict
+        bins: dict = defaultdict(lambda: {'wins': 0, 'total': 0, 'conf_sum': 0.0})
+        for conf, is_win in rows:
+            c = float(conf)
+            b = round(int(c / 0.025) * 0.025, 3)
+            bins[b]['total']    += 1
+            bins[b]['conf_sum'] += c
+            if is_win:
+                bins[b]['wins'] += 1
+        result = []
+        for b in sorted(bins.keys()):
+            d = bins[b]
+            if d['total'] >= 5:
+                result.append({
+                    'bin':      b,
+                    'avg_conf': round(d['conf_sum'] / d['total'], 4),
+                    'actual_wr':round(d['wins'] / d['total'], 4),
+                    'n':        d['total'],
+                })
+        baseline = sum(1 for _, w in rows if w) / len(rows)
+        return jsonify({'bins': result, 'baseline': round(baseline, 4), 'total': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Model vs random chart (#39) ───────────────────────────────
+@app.route('/api/model-vs-random')
+@limiter.limit("20 per minute")
+def model_vs_random():
+    """#39 Rolling WR (20 and 50 draws) vs baseline 37.5%."""
+    n = min(int(request.args.get('n', 500)), 2000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.draw_number,
+                   AVG(CASE WHEN pr.is_win_size THEN 1.0 ELSE 0.0 END)
+                     OVER (ORDER BY p.draw_number ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS r20,
+                   AVG(CASE WHEN pr.is_win_size THEN 1.0 ELSE 0.0 END)
+                     OVER (ORDER BY p.draw_number ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS r50
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC
+            LIMIT %s
+        """, [n])
+        rows = cur.fetchall()
+        conn.close()
+        data = [{'draw': int(r[0]),
+                 'r20':  round(float(r[1]), 4) if r[1] is not None else None,
+                 'r50':  round(float(r[2]), 4) if r[2] is not None else None}
+                for r in reversed(rows)]
+        return jsonify({'data': data, 'baseline': 0.375})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Monthly WR trend (#48) ────────────────────────────────────
+@app.route('/api/monthly-wr')
+@limiter.limit("20 per minute")
+def monthly_wr():
+    """#48 WR by calendar month (VN timezone)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+                TO_CHAR(p.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                        'YYYY-MM') AS month,
+                COUNT(*) FILTER (WHERE pr.is_win_size) AS wins,
+                COUNT(*) AS total
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL AND p.created_at IS NOT NULL
+            GROUP BY month
+            ORDER BY month
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        data = [{'month': r[0],
+                 'wins':  int(r[1] or 0),
+                 'total': int(r[2] or 0),
+                 'wr':    round(int(r[1] or 0) / int(r[2] or 1) * 100, 1)}
+                for r in rows if r[2]]
+        return jsonify({'data': data, 'baseline': 37.5})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── HOA status (#49) ─────────────────────────────────────────
 @app.route('/api/hoa-status')
 @limiter.limit("20 per minute")

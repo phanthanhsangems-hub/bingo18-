@@ -500,6 +500,46 @@ def check_size_streak(conn, alerted_streak: dict):
     logger.info("📊 Size streak alert: %s ×%d", current, streak)
 
 
+def check_wr_alert(conn, wr_alerted: dict):
+    """#42 Alert khi WR 20 kỳ gần nhất < 30% (dưới baseline xa)."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC
+            LIMIT 20
+        """)
+        rows = [bool(r[0]) for r in cur.fetchall()]
+        cur.close()
+    except Exception as e:
+        logger.warning("check_wr_alert: %s", e)
+        return
+    if len(rows) < 20:
+        return
+    wins = sum(rows)
+    wr   = wins / len(rows)
+    if wr < 0.30 and not wr_alerted.get('low'):
+        wr_alerted['low'] = True
+        wr_alerted.pop('recovered', None)
+        _tg_send(
+            f"📉 *WR THẤP!*\n"
+            f"20 kỳ gần nhất: *{wins}/20 ({wr*100:.0f}%)*\n"
+            f"Baseline: 37.5% — đang dưới xa\n"
+            f"⚠️ Cân nhắc kiểm tra model"
+        )
+        logger.info("#42 WR low alert: %d/20 = %.0f%%", wins, wr * 100)
+    elif wr >= 0.375 and wr_alerted.get('low') and not wr_alerted.get('recovered'):
+        wr_alerted['recovered'] = True
+        wr_alerted.pop('low', None)
+        _tg_send(f"✅ WR phục hồi: {wins}/20 ({wr*100:.0f}%) ≥ baseline")
+        logger.info("#42 WR recovered: %d/20 = %.0f%%", wins, wr * 100)
+
+
 def check_hoa_reeval(conn, reeval_state: dict):
     """#49 Monthly re-evaluation of HOA block (P142).
     Compares recent HOA actual rate vs historical — alerts if HOA is trending up."""
@@ -1009,6 +1049,7 @@ def mode_watch():
     bias_alerted:      dict = {}  # size_cat → True; reset khi bias hết
     triple_alerted:    dict = {}  # draw_id → True (#32)
     hoa_reeval_state:  dict = {}  # {last_ts} (#49)
+    wr_alerted:        dict = {}  # {low, recovered} (#42)
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -1050,6 +1091,8 @@ def mode_watch():
                     check_cold_numbers(conn, cold_alerted)
                     # #27: size bias alert
                     check_size_bias(conn, bias_alerted)
+                    # #42: WR low alert
+                    check_wr_alert(conn, wr_alerted)
                     # #49: HOA monthly re-evaluation
                     check_hoa_reeval(conn, hoa_reeval_state)
             else:
