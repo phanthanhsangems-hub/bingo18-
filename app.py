@@ -1093,12 +1093,16 @@ def multi_preview():
 
         # Vote breakdown SIZE weights for N+1 probabilities
         n1_probs = {'NHO': None, 'HOA': None, 'LON': None}
+        ema_flipped = False
+        ema_fracs = {}
         try:
             vb = json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
             sw = vb.get('size_weights', {})
             total_w = sum(sw.values()) if sw else 0
             if total_w > 0:
                 n1_probs = {sz: round(sw.get(sz, 0) / total_w, 4) for sz in ('NHO', 'HOA', 'LON')}
+            ema_flipped = bool(vb.get('ema_flipped', False))
+            ema_fracs   = vb.get('size_weights_ema', {})
         except Exception:
             pass
 
@@ -1168,6 +1172,8 @@ def multi_preview():
                 'model_name': model_name,
                 'size_probs': n1_probs,
                 'confidence_label': 'HIGH',
+                'ema_flipped': ema_flipped,
+                'ema_fracs': ema_fracs,
             },
             'n2': {
                 'draw_number': draw_n1 + 1,

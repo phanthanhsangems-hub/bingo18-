@@ -1220,13 +1220,25 @@ async function loadNextPrediction() {
       <thead><tr><th>Voter</th><th>Vote</th><th class="r">Conf</th><th class="r">Weight</th><th class="r">Mult</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
     const sh=vb.vote_share!=null?` · đồng thuận <b>${Math.round(vb.vote_share*100)}%</b>`:'';
-    vbTally.innerHTML=`→ <span class="${win.toLowerCase()}">${SL[win]||win}</span>${sh} `+
+    const emaTag = vb.ema_flipped
+      ? ` <span title="EMA smoother đã đổi quyết định" style="font-size:10px;color:var(--gold);border:1px solid var(--gold);border-radius:3px;padding:0 3px;margin-left:4px">EMA↺</span>` : '';
+    vbTally.innerHTML=`→ <span class="${win.toLowerCase()}">${SL[win]||win}</span>${sh}${emaTag} `+
       `(<span class="nho">${tally.NHO} NHỎ</span> · <span class="hoa">${tally.HOA} HÒA</span> · <span class="lon">${tally.LON} LỚN</span>)`;
-    if (vbAdapt&&vb.adaptive&&Object.keys(vb.adaptive).length) {
-      const at=vb.adaptive;
-      vbAdapt.innerHTML=`<span>hoa_sup <b>${at.hoa_suppress!=null?(at.hoa_suppress*100).toFixed(0)+'%':'—'}</b></span>`+
-        `<span>nho_min <b>${at.nho_share_min!=null?(at.nho_share_min*100).toFixed(0)+'%':'—'}</b></span>`;
-    } else if (vbAdapt) vbAdapt.innerHTML='';
+    if (vbAdapt) {
+      let adaptHtml = '';
+      if (vb.adaptive&&Object.keys(vb.adaptive).length) {
+        const at=vb.adaptive;
+        adaptHtml += `<span>hoa_sup <b>${at.hoa_suppress!=null?(at.hoa_suppress*100).toFixed(0)+'%':'—'}</b></span>`+
+          `<span>nho_min <b>${at.nho_share_min!=null?(at.nho_share_min*100).toFixed(0)+'%':'—'}</b></span>`;
+      }
+      if (vb.size_weights_ema && Object.keys(vb.size_weights_ema).length) {
+        const e=vb.size_weights_ema;
+        adaptHtml += `<span style="margin-left:6px">EMA <span class="nho">${e.NHO!=null?(e.NHO*100).toFixed(0)+'%':'—'}</span>`+
+          ` <span class="hoa">${e.HOA!=null?(e.HOA*100).toFixed(0)+'%':'—'}</span>`+
+          ` <span class="lon">${e.LON!=null?(e.LON*100).toFixed(0)+'%':'—'}</span></span>`;
+      }
+      vbAdapt.innerHTML = adaptHtml;
+    }
     vbPanel.style.display='';
   } else if (vbPanel) vbPanel.style.display='none';
 }

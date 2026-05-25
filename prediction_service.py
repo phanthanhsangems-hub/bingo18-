@@ -336,6 +336,10 @@ _TUNE_K_STEP   = 0.15   # per consecutive-excess cycle
 _TUNE_K_MAX    = 1.00
 _EXCESS_THRESH = 0.05   # min excess to count as "persistently over"
 
+# ── EMA Smoother (#31) ───────────────────────────────────────
+_EMA_ALPHA = 0.35          # 0=frozen, 1=no smoothing; 0.35 ≈ 3-draw half-life
+_sw_ema: dict = {}         # {NHO, HOA, LON} normalized EMA fractions (0..1)
+
 # ── Time-of-day SIZE prior cache ─────────────────────────────
 _tod_prior_cache: dict = {}      # {hour: {NHO, HOA, LON}} from full draw_history
 _tod_prior_ts: int = 0
@@ -1070,7 +1074,26 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         _eff_mults[v['name']] = eff
         size_weights[v['size']] += v['conf'] * eff
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
-    majority_size = max(size_weights, key=size_weights.get)
+
+    # ── EMA Smoother (#31): blend normalized size_weights with running EMA ──
+    global _sw_ema
+    _raw_total = sum(size_weights.values()) or 1.0
+    _raw_fracs = {s: size_weights[s] / _raw_total for s in ('NHO', 'HOA', 'LON')}
+    if _sw_ema:
+        _ema_fracs = {s: _EMA_ALPHA * _raw_fracs[s] + (1 - _EMA_ALPHA) * _sw_ema.get(s, _raw_fracs[s])
+                      for s in ('NHO', 'HOA', 'LON')}
+    else:
+        _ema_fracs = _raw_fracs.copy()
+    _sw_ema = _ema_fracs.copy()
+    # Re-scale EMA fractions back to original weight magnitude for downstream code
+    _ema_weights = {s: _ema_fracs[s] * _raw_total for s in ('NHO', 'HOA', 'LON')}
+    _raw_majority = max(size_weights, key=size_weights.get)
+    majority_size = max(_ema_weights, key=_ema_weights.get)
+    if majority_size != _raw_majority:
+        logger.info("EMA smoothed: raw=%s → ema=%s (NHO:%.2f HOA:%.2f LON:%.2f)",
+                    _raw_majority, majority_size,
+                    _ema_fracs['NHO'], _ema_fracs['HOA'], _ema_fracs['LON'])
+    size_weights = _ema_weights  # use EMA weights for all downstream logic
 
     total_weight = sum(size_weights.values()) or 1.0
 
@@ -1154,6 +1177,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         'total_models':    len(votes),
         'size_tally':      dict(size_tally),
         'size_weights':    {k: round(v, 3) for k, v in size_weights.items()},
+        'size_weights_raw':{k: round(_raw_fracs[k], 3) for k in ('NHO','HOA','LON')},
+        'size_weights_ema':{k: round(_ema_fracs[k], 3) for k in ('NHO','HOA','LON')},
+        'ema_flipped':     majority_size != _raw_majority,
         'majority_size':   majority_size,
         'majority_count':  majority_count,
         'vote_share':      round(vote_share, 3),
