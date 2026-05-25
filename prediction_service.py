@@ -732,6 +732,30 @@ def _get_voter_multipliers(db, current_draw: int) -> dict:
         except Exception as _cfg_e:
             logger.debug("ml_voter_mult_override read error: %s", _cfg_e)
 
+        # ── #50 Manual overrides from system_config ──────────────
+        try:
+            conn_ov = db.get_connection()
+            cur_ov  = conn_ov.cursor()
+            ph_ov   = '%s' if USE_POSTGRES else '?'
+            cur_ov.execute(
+                f"SELECT config_key, config_value FROM system_config "
+                f"WHERE config_key LIKE {ph_ov}",
+                ('voter_override_%',)
+            )
+            for ck, cv in cur_ov.fetchall():
+                vname = ck[len('voter_override_'):]
+                try:
+                    cap = float(cv)
+                    if cap != 1.0:
+                        prev = multipliers.get(vname, 1.0)
+                        multipliers[vname] = round(prev * cap, 3)
+                        logger.info("#50 voter_override %s: %.3f × %.2f = %.3f", vname, prev, cap, multipliers[vname])
+                except ValueError:
+                    pass
+            conn_ov.close()
+        except Exception as _ov_e:
+            logger.debug("voter_override read error: %s", _ov_e)
+
         _voter_weight_cache = multipliers
         _voter_weight_ts    = current_draw
         if multipliers:

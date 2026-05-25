@@ -798,6 +798,150 @@ def drawdown():
         return jsonify({'error': str(e)}), 500
 
 
+# ── HOA status (#49) ─────────────────────────────────────────
+@app.route('/api/hoa-status')
+@limiter.limit("20 per minute")
+def hoa_status():
+    """#49 HOA actual rate across time windows + P142 block recommendation."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        windows = [('7d', "NOW() - INTERVAL '7 days'"),
+                   ('30d', "NOW() - INTERVAL '30 days'"),
+                   ('90d', "NOW() - INTERVAL '90 days'"),
+                   ('all', None)]
+        result = {}
+        for label, since in windows:
+            where = f"WHERE draw_time >= {since}" if since else ''
+            cur.execute(f"""
+                SELECT
+                    COUNT(*) FILTER (WHERE size_category='HOA') AS hoa_cnt,
+                    COUNT(*) FILTER (WHERE size_category='NHO') AS nho_cnt,
+                    COUNT(*) FILTER (WHERE size_category='LON') AS lon_cnt,
+                    COUNT(*) AS total
+                FROM draw_history {where}
+            """)
+            row = cur.fetchone()
+            hoa_c, nho_c, lon_c, tot = (int(x or 0) for x in row)
+            result[label] = {
+                'hoa_pct': round(hoa_c / tot * 100, 2) if tot else 0,
+                'nho_pct': round(nho_c / tot * 100, 2) if tot else 0,
+                'lon_pct': round(lon_c / tot * 100, 2) if tot else 0,
+                'n': tot,
+            }
+        # HOA prediction WR (if any HOA predictions slipped through)
+        cur.execute("""
+            SELECT COUNT(*) FILTER (WHERE pr.is_win_size) AS wins, COUNT(*) AS total
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE (p.vote_breakdown->>'final_size') = 'HOA'
+              AND pr.is_win_size IS NOT NULL
+        """)
+        hoa_pred = cur.fetchone()
+        conn.close()
+        hoa_w, hoa_t = int(hoa_pred[0] or 0), int(hoa_pred[1] or 0)
+        delta = result['30d']['hoa_pct'] - result['all']['hoa_pct']
+        recommend = 'RECHECK' if delta >= 3.0 and result['30d']['n'] >= 100 else 'BLOCK_OK'
+        return jsonify({
+            'windows': result,
+            'hoa_prediction_wr': round(hoa_w / hoa_t * 100, 1) if hoa_t else None,
+            'hoa_predictions_total': hoa_t,
+            'p142_block': True,
+            'delta_30d_vs_all': round(delta, 2),
+            'recommendation': recommend,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Voter overrides (#50) ─────────────────────────────────────
+@app.route('/api/voter-overrides', methods=['GET'])
+@limiter.limit("30 per minute")
+def voter_overrides_get():
+    """#50 Get current voter overrides + computed multipliers."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        # Read manual overrides from system_config
+        cur.execute(
+            "SELECT config_key, config_value FROM system_config "
+            "WHERE config_key LIKE 'voter_override_%'"
+        )
+        manual = {}
+        for ck, cv in cur.fetchall():
+            vname = ck[len('voter_override_'):]
+            try: manual[vname] = float(cv)
+            except ValueError: pass
+        # Read computed multipliers from voter weight cache via recent predictions
+        cur.execute("""
+            SELECT
+                vname,
+                SUM(CASE WHEN vsize = actual_size THEN 1 ELSE 0 END)::float / NULLIF(COUNT(*),0) AS wr,
+                COUNT(*) AS n
+            FROM (
+                SELECT
+                    json_object_keys(p.vote_breakdown->'all_votes') AS vname,
+                    p.vote_breakdown->'all_votes'->>json_object_keys(p.vote_breakdown->'all_votes') AS vsize,
+                    pr.actual_size
+                FROM predictions p
+                JOIN (
+                    SELECT pr2.prediction_id,
+                           CASE WHEN (SELECT SUM(x::int) FROM json_array_elements_text(pr2.actual_numbers::json) x) <= 9 THEN 'NHO'
+                                WHEN (SELECT SUM(x::int) FROM json_array_elements_text(pr2.actual_numbers::json) x) <= 11 THEN 'HOA'
+                                ELSE 'LON' END AS actual_size
+                    FROM prediction_results pr2
+                    WHERE pr2.actual_numbers IS NOT NULL
+                ) pr ON pr.prediction_id = p.id
+                WHERE p.vote_breakdown IS NOT NULL
+                  AND p.draw_number > (SELECT MAX(draw_number) - 500 FROM predictions)
+            ) sub
+            GROUP BY vname
+            HAVING COUNT(*) >= 10
+            ORDER BY wr DESC
+        """)
+        computed = {}
+        baseline = 0.375
+        for vname, wr, n in cur.fetchall():
+            if wr is not None:
+                computed[vname] = {'wr': round(float(wr) * 100, 1), 'n': int(n),
+                                   'auto_mult': round(max(0.4, min(float(wr) / baseline, 2.5)), 3)}
+        conn.close()
+        return jsonify({'manual': manual, 'computed': computed})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/voter-overrides', methods=['POST'])
+@limiter.limit("10 per minute")
+def voter_overrides_post():
+    """#50 Save manual voter multiplier override to system_config."""
+    data = request.get_json(force=True, silent=True) or {}
+    voter = str(data.get('voter', '')).strip()
+    try:
+        mult = float(data.get('mult', 1.0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'invalid mult'}), 400
+    if not voter or not (0.1 <= mult <= 5.0):
+        return jsonify({'error': 'voter required, mult must be 0.1–5.0'}), 400
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        key = f'voter_override_{voter}'
+        cur.execute("""
+            INSERT INTO system_config (config_key, config_value, description)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (config_key) DO UPDATE SET config_value = EXCLUDED.config_value
+        """, (key, str(mult), f'#50 manual voter mult override for {voter}'))
+        conn.commit()
+        conn.close()
+        # Invalidate voter weight cache so next prediction picks up change
+        from prediction_service import _voter_weight_cache
+        _voter_weight_cache.clear()
+        return jsonify({'ok': True, 'voter': voter, 'mult': mult})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── DB monitor (#53) ─────────────────────────────────────────
 @app.route('/api/db-monitor')
 @limiter.limit("20 per minute")

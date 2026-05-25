@@ -1026,6 +1026,18 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="drawdown-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- HOA STATUS #49 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">HOA Re-evaluation <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· P142 block status</span></div>
+    <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- VOTER WEIGHT TUNER #50 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Voter Weight Tuner <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· override thủ công multiplier</span></div>
+    <div id="voter-tuner-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- COMBO COLD STREAKS -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
@@ -2572,6 +2584,95 @@ async function loadDrawdown() {
     ${d.current_drawdown >= 5 ? '<div style="font-size:11px;color:var(--red);padding:6px;background:rgba(239,68,68,.1);border-radius:4px">⚠️ Drawdown cao — đang thua '+d.current_drawdown+' kỳ liên tiếp</div>' : ''}`;
 }
 
+// ── loadHoaStatus (#49) ──────────────────────────────────────
+async function loadHoaStatus() {
+  const body = document.getElementById('hoa-status-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/hoa-status');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const w = d.windows || {};
+  const rec = d.recommendation === 'RECHECK';
+  const recBadge = rec
+    ? '<span style="color:var(--gold);font-size:11px;border:1px solid var(--gold);border-radius:3px;padding:1px 5px;margin-left:6px">⚠ RECHECK</span>'
+    : '<span style="color:var(--green);font-size:11px;border:1px solid var(--green);border-radius:3px;padding:1px 5px;margin-left:6px">✓ BLOCK OK</span>';
+  const rows = ['7d','30d','90d','all'].map(k => {
+    const wk = w[k] || {};
+    return `<tr>
+      <td style="color:var(--muted)">${k}</td>
+      <td class="r"><span class="hoa">${wk.hoa_pct||0}%</span></td>
+      <td class="r"><span class="nho">${wk.nho_pct||0}%</span></td>
+      <td class="r"><span class="lon">${wk.lon_pct||0}%</span></td>
+      <td class="r" style="color:var(--muted)">${(wk.n||0).toLocaleString()}</td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px">
+      <span>P142 block: <b style="color:var(--red)">ACTIVE</b></span>${recBadge}
+      <span style="margin-left:auto;color:var(--muted)">Delta 30d vs all: ${d.delta_30d_vs_all>=0?'+':''}${d.delta_30d_vs_all}%</span>
+    </div>
+    <table class="vb-table" style="width:100%">
+      <thead><tr><th>Window</th><th class="r">HOA</th><th class="r">NHỎ</th><th class="r">LỚN</th><th class="r">n</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${d.hoa_predictions_total > 0
+      ? `<div style="font-size:10px;color:var(--muted);margin-top:6px">HOA predictions WR: ${d.hoa_prediction_wr||0}% (n=${d.hoa_predictions_total})</div>`
+      : ''}`;
+}
+
+// ── loadVoterTuner (#50) ──────────────────────────────────────
+async function loadVoterTuner() {
+  const body = document.getElementById('voter-tuner-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/voter-overrides');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const computed = d.computed || {};
+  const manual = d.manual || {};
+  const voters = Object.keys(computed).sort();
+  if (!voters.length) { body.innerHTML='<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu voter</span>'; return; }
+  const rows = voters.map(v => {
+    const c = computed[v] || {};
+    const manualVal = manual[v] != null ? manual[v] : 1.0;
+    const effMult = (c.auto_mult||1) * manualVal;
+    const effCol = effMult > 1.1 ? 'var(--green)' : effMult < 0.9 ? 'var(--red)' : 'var(--muted)';
+    return `<tr>
+      <td style="font-size:11px">${v}</td>
+      <td class="r" style="font-size:11px">${c.wr||'—'}%</td>
+      <td class="r" style="font-size:11px">${c.auto_mult||'—'}×</td>
+      <td class="r"><span style="color:${effCol};font-size:11px">${effMult.toFixed(2)}×</span></td>
+      <td class="r">
+        <input type="number" step="0.05" min="0.1" max="5" value="${manualVal.toFixed(2)}"
+          style="width:55px;background:rgba(255,255,255,.06);border:1px solid var(--border);border-radius:4px;
+                 padding:2px 5px;color:var(--text);font-size:11px;text-align:right"
+          onchange="saveVoterOverride('${v}', this.value, this)" />
+      </td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    <table class="vb-table" style="width:100%">
+      <thead><tr><th>Voter</th><th class="r">WR</th><th class="r">Auto×</th><th class="r">Eff×</th><th class="r">Manual×</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div style="font-size:10px;color:var(--muted);margin-top:6px">Manual × nhân vào auto mult. Reset về 1.0 để tắt override.</div>`;
+}
+
+async function saveVoterOverride(voter, multStr, inputEl) {
+  const mult = parseFloat(multStr);
+  if (isNaN(mult) || mult < 0.1 || mult > 5) { inputEl.style.borderColor='var(--red)'; return; }
+  inputEl.style.borderColor = 'var(--border)';
+  const r = await fetch('/api/voter-overrides', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({voter, mult})
+  });
+  const res = await r.json();
+  if (res.ok) {
+    inputEl.style.borderColor = 'var(--green)';
+    setTimeout(() => { inputEl.style.borderColor='var(--border)'; loadVoterTuner(); }, 1500);
+  } else {
+    inputEl.style.borderColor = 'var(--red)';
+  }
+}
+
 // ── DB Monitor (#53) ─────────────────────────────────────────
 async function loadDbMonitor() {
   const body = document.getElementById('db-monitor-body');
@@ -2698,6 +2799,8 @@ async function refreshAll() {
     loadSumDist(),
     loadNumberByHour(),
     loadDrawdown(),
+    loadHoaStatus(),
+    loadVoterTuner(),
   ]);
 }
 

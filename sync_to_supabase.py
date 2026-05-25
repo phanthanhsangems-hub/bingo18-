@@ -500,6 +500,59 @@ def check_size_streak(conn, alerted_streak: dict):
     logger.info("📊 Size streak alert: %s ×%d", current, streak)
 
 
+def check_hoa_reeval(conn, reeval_state: dict):
+    """#49 Monthly re-evaluation of HOA block (P142).
+    Compares recent HOA actual rate vs historical — alerts if HOA is trending up."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    import time as _t
+    now = _t.time()
+    if now - reeval_state.get('last_ts', 0) < 86400 * 30:  # 30 days
+        return
+    reeval_state['last_ts'] = now
+    try:
+        cur = conn.cursor()
+        # Recent 30d HOA rate
+        cur.execute("""
+            SELECT
+                COUNT(*) FILTER (WHERE size_category='HOA')::float / NULLIF(COUNT(*),0) AS hoa_recent,
+                COUNT(*) AS n_recent
+            FROM draw_history
+            WHERE draw_time >= NOW() - INTERVAL '30 days'
+        """)
+        r30 = cur.fetchone()
+        # All-time HOA rate
+        cur.execute("""
+            SELECT
+                COUNT(*) FILTER (WHERE size_category='HOA')::float / NULLIF(COUNT(*),0) AS hoa_all,
+                COUNT(*) AS n_all
+            FROM draw_history
+        """)
+        rall = cur.fetchone()
+        cur.close()
+
+        hoa_30  = round((r30[0] or 0) * 100, 1)
+        n_30    = r30[1] or 0
+        hoa_all = round((rall[0] or 0) * 100, 1)
+        n_all   = rall[1] or 0
+        delta   = round(hoa_30 - hoa_all, 1)
+
+        # P142 was blocked when HOA WR ≈ 18-24%. Alert if HOA frequency rebounds
+        if n_30 >= 100 and delta >= 3.0:
+            _tg_send(
+                f"📊 *HOA Re-evaluation (#49)*\n"
+                f"HOA 30 ngày gần: *{hoa_30}%* (n={n_30})\n"
+                f"HOA lịch sử: {hoa_all}% (n={n_all})\n"
+                f"Delta: *+{delta}%* — HOA đang tăng tần suất\n"
+                f"⚠️ Cân nhắc đánh giá lại block P142"
+            )
+            logger.info("#49 HOA reeval: recent=%.1f%% all=%.1f%% delta=+%.1f%% → alert sent", hoa_30, hoa_all, delta)
+        else:
+            logger.info("#49 HOA reeval: recent=%.1f%% all=%.1f%% delta=%.1f%% → block OK", hoa_30, hoa_all, delta)
+    except Exception as e:
+        logger.warning("check_hoa_reeval: %s", e)
+
+
 def check_triple_number(draw: dict, triple_alerted: dict):
     """#32 — Alert khi kết quả có 3 số giống nhau [x,x,x]."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
@@ -955,6 +1008,7 @@ def mode_watch():
     gap_alerted:       dict = {}  # 'alerted_at' → timestamp
     bias_alerted:      dict = {}  # size_cat → True; reset khi bias hết
     triple_alerted:    dict = {}  # draw_id → True (#32)
+    hoa_reeval_state:  dict = {}  # {last_ts} (#49)
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -996,6 +1050,8 @@ def mode_watch():
                     check_cold_numbers(conn, cold_alerted)
                     # #27: size bias alert
                     check_size_bias(conn, bias_alerted)
+                    # #49: HOA monthly re-evaluation
+                    check_hoa_reeval(conn, hoa_reeval_state)
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
                 check_draw_gap(last_draw_time_utc, gap_alerted)  # #24
