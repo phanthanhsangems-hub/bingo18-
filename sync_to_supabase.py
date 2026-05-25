@@ -594,16 +594,72 @@ def mode_backfill():
     print(f"\n✅  Backfill done — {updated} draws recalculated (6-min intervals per day)")
 
 
+def mode_gha():
+    """
+    GitHub Actions mode: chạy 1 lần rồi exit.
+    Ưu tiên: vietlott.vn homepage → fallback GitHub JSONL.
+    Trigger prediction nếu có kỳ mới.
+    """
+    logger.info("=== GHA mode: single-run sync ===")
+    conn    = get_conn()
+    last_id = get_last_draw_id(conn)
+    logger.info("DB last draw: #%d", last_id)
+
+    inserted = 0
+
+    # ── Bước 1: thử vietlott.vn (có thể bị block từ Azure IPs)
+    try:
+        new_draws = get_new_since(last_id)
+        if new_draws:
+            now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            for draw in new_draws:
+                draw['draw_date'] = now_utc
+                if insert_draw(conn, draw):
+                    inserted += 1
+                    logger.info("✅ vietlott.vn #%d %s", draw['draw_id'], draw['numbers'])
+    except Exception as e:
+        logger.warning("vietlott.vn fetch failed: %s — fallback to GitHub", e)
+
+    # ── Bước 2: fallback GitHub JSONL (cập nhật hàng ngày, luôn accessible)
+    if inserted == 0:
+        logger.info("Fallback: GitHub JSONL...")
+        try:
+            gh_draws = fetch_from_github(limit=30)
+            for d in gh_draws:
+                if d.get('draw_number', 0) > last_id:
+                    fake_draw = {
+                        'draw_id':   d['draw_number'],
+                        'numbers':   d['numbers'],
+                        'draw_date': d.get('draw_time', ''),
+                        'total':     sum(d['numbers']),
+                    }
+                    if insert_draw(conn, fake_draw):
+                        inserted += 1
+                        logger.info("✅ GitHub #%d %s", d['draw_number'], d['numbers'])
+        except Exception as e:
+            logger.warning("GitHub fallback failed: %s", e)
+
+    conn.close()
+    logger.info("GHA sync done — inserted=%d", inserted)
+
+    if inserted > 0:
+        logger.info("Triggering prediction...")
+        trigger_prediction()
+    else:
+        logger.info("Không có kỳ mới.")
+
+
 # ══════════════════════════════════════════════════════════════
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description='Bingo18 Sync → Supabase')
-    p.add_argument('--mode', choices=['test', 'bulk', 'watch', 'backfill'], default='watch')
+    p.add_argument('--mode', choices=['test', 'bulk', 'watch', 'backfill', 'gha'], default='watch')
     args = p.parse_args()
 
     print(f"\n{'='*52}")
-    print(f"  Bingo18 Sync v4.1 — mode: {args.mode}")
+    print(f"  Bingo18 Sync v4.2 — mode: {args.mode}")
     print(f"  DB: {DB_CONFIG['host']}")
     print(f"  Bảng: {TABLE}")
     print(f"{'='*52}\n")
 
-    {'test': mode_test, 'bulk': mode_bulk, 'watch': mode_watch, 'backfill': mode_backfill}[args.mode]()
+    {'test': mode_test, 'bulk': mode_bulk, 'watch': mode_watch,
+     'backfill': mode_backfill, 'gha': mode_gha}[args.mode]()
