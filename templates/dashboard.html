@@ -406,6 +406,22 @@ circle.fill {
 .wrh-wr.cold { color:var(--red); }
 .wrh-n { font-size:10px; color:var(--muted); }
 
+/* ── PAIR HEATMAP ── */
+.ph-wrap { display:flex; flex-direction:column; align-items:center; gap:2px; margin:4px auto; }
+.ph-row  { display:flex; gap:2px; align-items:center; }
+.ph-cell { width:38px; height:38px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; cursor:default; transition:.2s; position:relative; }
+.ph-cell:hover { transform:scale(1.15); z-index:2; }
+.ph-label { width:38px; height:38px; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; color:var(--cyan); }
+.ph-corner { width:38px; height:38px; }
+.ph-tabs { display:flex; gap:5px; margin-bottom:10px; flex-wrap:wrap; }
+/* ── TODAY WR ── */
+.twr-ring { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.twr-circle { width:80px; height:80px; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; border:3px solid var(--cyan); }
+.twr-pct { font-size:22px; font-weight:800; line-height:1; }
+.twr-lbl { font-size:10px; color:var(--muted); margin-top:2px; }
+.twr-stats { display:flex; flex-direction:column; gap:5px; }
+.twr-row { display:flex; gap:8px; align-items:center; font-size:13px; }
+.twr-num { font-weight:700; font-size:16px; min-width:24px; }
 /* ── CONFIDENCE TREND CHART ── */
 .ct-chart { width:100%; overflow-x:auto; }
 .ct-chart svg { display:block; }
@@ -726,6 +742,11 @@ footer a:hover { opacity: 1; }
       <div class="lbl">Win 50 kỳ</div>
       <div class="note" id="wr50-note"></div>
     </div>
+    <div class="card stat-card" id="today-wr-card">
+      <div class="num" id="today-wr-pct" style="font-size:17px;line-height:1.5">--</div>
+      <div class="lbl">WR hôm nay</div>
+      <div class="note" id="today-wr-note"></div>
+    </div>
     <div class="card stat-card">
       <div class="num" id="pred-count-display" style="font-size:17px;line-height:1.5">--</div>
       <div class="lbl">Tổng kỳ DB</div>
@@ -793,6 +814,19 @@ footer a:hover { opacity: 1; }
       <span id="hot-combos-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span>
     </div>
     <div id="hot-combos-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- PAIR HEATMAP #16 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Heatmap cặp số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 2 số xuất hiện cùng draw</span></div>
+      <div class="ph-tabs">
+        <button class="mwr-n-btn active" onclick="setPairN(200,this)">200</button>
+        <button class="mwr-n-btn" onclick="setPairN(500,this)">500</button>
+        <button class="mwr-n-btn" onclick="setPairN(1000,this)">1000</button>
+      </div>
+    </div>
+    <div id="pair-heatmap-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- COMBO COLD STREAKS -->
@@ -1714,6 +1748,87 @@ async function loadModelWr() {
   <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${Math.round(baseline*10)/10}% · ${d.n} kỳ gần nhất</div>`;
 }
 
+// ── loadTodayWr (#17) ────────────────────────────────────────
+async function loadTodayWr() {
+  const pctEl  = document.getElementById('today-wr-pct');
+  const noteEl = document.getElementById('today-wr-note');
+  if (!pctEl) return;
+  const d = await fetchJSON('/api/today-wr');
+  if (!d || d.error) return;
+  const { wins, evaluated, pending, wr } = d;
+  if (evaluated === 0 && pending === 0) {
+    pctEl.textContent  = '--';
+    if (noteEl) noteEl.textContent = 'Chưa có dữ liệu';
+    return;
+  }
+  const wrStr = wr != null ? `${wr}%` : '--';
+  const color = wr == null ? '' : wr >= 40 ? 'color:var(--gold)' : wr >= 35 ? '' : 'color:var(--red)';
+  pctEl.innerHTML = `<span style="${color}">${wrStr}</span>`;
+  if (noteEl) noteEl.textContent = `${wins}/${evaluated}${pending ? ` · ${pending} chờ` : ''}`;
+}
+
+// ── loadPairHeatmap (#16) ────────────────────────────────────
+let _pairN = 200;
+function setPairN(n, btn) {
+  _pairN = n;
+  btn.parentElement.querySelectorAll('.mwr-n-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  loadPairHeatmap();
+}
+
+async function loadPairHeatmap() {
+  const body = document.getElementById('pair-heatmap-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/pair-heatmap?n=${_pairN}`);
+  if (!d || d.error || !d.matrix) {
+    body.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const M = d.matrix;  // 6×6 array, 0-indexed
+  // Find max off-diagonal for colour scaling
+  let maxOff = 1;
+  for (let i = 0; i < 6; i++)
+    for (let j = 0; j < 6; j++)
+      if (i !== j && M[i][j] > maxOff) maxOff = M[i][j];
+  let maxDiag = 1;
+  for (let i = 0; i < 6; i++) if (M[i][i] > maxDiag) maxDiag = M[i][i];
+
+  const cellHtml = (i, j) => {
+    const v = M[i][j];
+    let bg, txt;
+    if (i === j) {
+      // Diagonal: single number frequency — blue tint
+      const t = v / maxDiag;
+      bg  = `rgba(0,229,255,${(0.1 + t * 0.5).toFixed(2)})`;
+      txt = `rgba(255,255,255,${(0.6 + t * 0.4).toFixed(2)})`;
+    } else {
+      // Off-diagonal: pair frequency — gold/red tint
+      const t = v / maxOff;
+      const r = Math.round(245 * t + 100 * (1 - t));
+      const g = Math.round(200 * t + 100 * (1 - t));
+      bg  = `rgba(${r},${g},50,${(0.08 + t * 0.55).toFixed(2)})`;
+      txt = t > 0.5 ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.6)';
+    }
+    return `<div class="ph-cell" style="background:${bg};color:${txt}" title="${i===j?'Số '+(i+1)+' xuất hiện':(''+( i+1)+'-'+(j+1)+' cùng draw')}: ${v} lần">${v}</div>`;
+  };
+
+  const labels = [1,2,3,4,5,6];
+  let html = '<div class="ph-wrap">';
+  // Header row
+  html += '<div class="ph-row"><div class="ph-corner"></div>';
+  for (const l of labels) html += `<div class="ph-label">${l}</div>`;
+  html += '</div>';
+  // Data rows
+  for (let i = 0; i < 6; i++) {
+    html += `<div class="ph-row"><div class="ph-label">${i+1}</div>`;
+    for (let j = 0; j < 6; j++) html += cellHtml(i, j);
+    html += '</div>';
+  }
+  html += '</div>';
+  html += `<div style="font-size:10px;color:var(--muted);margin-top:6px;text-align:center">Đường chéo = số xuất hiện · Ô = cặp số cùng draw · ${d.n} kỳ</div>`;
+  body.innerHTML = html;
+}
+
 // ── loadConfTrend (#12) ──────────────────────────────────────
 let _ctN = 500;
 function setCtN(n, btn) {
@@ -1908,6 +2023,8 @@ async function refreshAll() {
     loadWrByHour(),
     loadModelWr(),
     loadConfTrend(),
+    loadTodayWr(),
+    loadPairHeatmap(),
   ]);
 }
 

@@ -4964,6 +4964,87 @@ def analytics_export():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Pair frequency heatmap ────────────────────────────────────
+@app.route('/api/pair-heatmap')
+@limiter.limit("30 per minute")
+def pair_heatmap():
+    """Return 6×6 matrix: how often numbers i and j appear in same draw (last N draws)."""
+    n = min(int(request.args.get('n', 500)), 5000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT %s", (n,)
+        )
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+
+        matrix = [[0]*6 for _ in range(6)]  # 0-indexed: num-1
+        total  = 0
+        for (numbers_raw,) in rows:
+            nums = json.loads(numbers_raw) if isinstance(numbers_raw, str) else numbers_raw
+            if not nums or len(nums) < 2:
+                continue
+            total += 1
+            seen = sorted(set(int(x) for x in nums if 1 <= int(x) <= 6))
+            for i in range(len(seen)):
+                for j in range(i, len(seen)):
+                    a, b = seen[i] - 1, seen[j] - 1
+                    matrix[a][b] += 1
+                    if a != b:
+                        matrix[b][a] += 1
+
+        # Also count single-number occurrences on diagonal (appears at all)
+        # Recompute diagonal as: how many draws contain this number
+        for i in range(6):
+            matrix[i][i] = 0
+        for (numbers_raw,) in rows:
+            nums = json.loads(numbers_raw) if isinstance(numbers_raw, str) else numbers_raw
+            for x in set(int(v) for v in (nums or []) if 1 <= int(v) <= 6):
+                matrix[x-1][x-1] += 1
+
+        return jsonify({"matrix": matrix, "n": total, "labels": list(range(1, 7))})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Today WR live ──────────────────────────────────────────────
+@app.route('/api/today-wr')
+@limiter.limit("60 per minute")
+def today_wr():
+    """Live WR for current VN day: predictions made for today's draws."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+                COUNT(*)                                                AS total,
+                SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)       AS wins,
+                SUM(CASE WHEN pr.is_win_size IS NULL THEN 1 ELSE 0 END) AS pending
+            FROM predictions p
+            JOIN draw_history dh ON dh.draw_number = p.draw_number
+            LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE (dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+        """)
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        total, wins, pending = (int(row[0] or 0), int(row[1] or 0), int(row[2] or 0))
+        evaluated = total - pending
+        wr = round(wins / evaluated * 100, 1) if evaluated > 0 else None
+        return jsonify({
+            "total": total,
+            "wins": wins,
+            "evaluated": evaluated,
+            "pending": pending,
+            "wr": wr,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── SSE: live draw stream ─────────────────────────────────────
 @app.route('/api/sse/draws')
 def sse_draws():

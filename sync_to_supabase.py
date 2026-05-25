@@ -54,6 +54,8 @@ TRIGGER_SECRET = os.environ.get('TRIGGER_SECRET', '')
 
 TELEGRAM_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_CHAT  = os.environ.get('TELEGRAM_CHAT_ID', '')
+# #18: chỉ announce khi conf >= ngưỡng (0.0 = luôn announce)
+ANNOUNCE_MIN_CONF = float(os.environ.get('ANNOUNCE_MIN_CONF', '0.0'))
 
 BASE_URL    = "https://vietlott.vn"
 HOME_URL    = f"{BASE_URL}/"
@@ -425,16 +427,23 @@ def announce_prediction(conn, draw_number: int):
         if isinstance(pred_nums, str):
             import json as _json
             pred_nums = _json.loads(pred_nums)
+        conf_val = float(conf) if conf else 0.0
+        # #18: smart announce — bỏ qua nếu confidence dưới ngưỡng
+        if ANNOUNCE_MIN_CONF > 0 and conf_val < ANNOUNCE_MIN_CONF:
+            logger.info("announce_prediction: skip kỳ #%d conf=%.2f < threshold=%.2f",
+                        draw_number + 1, conf_val, ANNOUNCE_MIN_CONF)
+            return
         nums_str = " - ".join(str(n) for n in pred_nums)
-        conf_pct = f"{round(float(conf)*100)}%" if conf else "?"
+        conf_pct = f"{round(conf_val*100)}%" if conf else "?"
         sz_emoji = {"NHO": "🟢", "HOA": "🟡", "LON": "🔴"}.get(pred_size, "⚪")
+        conf_star = "⭐" if conf_val >= 0.7 else "🔸" if conf_val >= 0.55 else ""
         msg = (
-            f"🤖 Dự đoán kỳ #{draw_number + 1}\n"
+            f"🤖 Dự đoán kỳ #{draw_number + 1} {conf_star}\n"
             f"🔢 {nums_str}\n"
             f"{sz_emoji} {pred_size} · model: {model_name} · conf: {conf_pct}"
         )
         _tg_send(msg)
-        logger.info("📢 Announced prediction kỳ #%d: %s", draw_number + 1, nums_str)
+        logger.info("📢 Announced prediction kỳ #%d: %s conf=%.2f", draw_number + 1, nums_str, conf_val)
     except Exception as e:
         logger.warning(f"announce_prediction: {e}")
 
