@@ -369,6 +369,19 @@ circle.fill {
 .cc-col-more { font-size:11px; color:var(--cyan); cursor:pointer; text-align:center; padding:5px 0 2px; margin-top:4px; border-top:1px solid var(--border); }
 .cc-col-more:hover { opacity:.75; }
 
+/* ── WR BY HOUR ── */
+.wrh-table { width:100%; border-collapse:collapse; font-size:12px; }
+.wrh-table th { color:var(--muted); font-weight:600; padding:3px 6px; text-align:center; border-bottom:1px solid var(--border); }
+.wrh-table td { padding:4px 6px; text-align:center; }
+.wrh-bar-wrap { display:flex; align-items:center; gap:5px; }
+.wrh-bar { height:8px; border-radius:4px; background:var(--cyan); opacity:.7; min-width:2px; transition:.3s; }
+.wrh-bar.hot { background:var(--gold); opacity:1; }
+.wrh-bar.cold { background:var(--muted); opacity:.4; }
+.wrh-wr { font-size:11px; font-weight:700; min-width:34px; text-align:right; }
+.wrh-wr.hot { color:var(--gold); }
+.wrh-wr.cold { color:var(--red); }
+.wrh-n { font-size:10px; color:var(--muted); }
+
 /* ── HISTORY ── */
 .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .filter-btn {
@@ -706,6 +719,12 @@ footer a:hover { opacity: 1; }
         <span><i style="background:rgba(0,229,255,.3)"></i>Bình thường</span>
       </div>
     </div>
+  </div>
+
+  <!-- WIN RATE THEO GIỜ -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Win Rate theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· khung giờ đánh trúng nhiều nhất</span></div>
+    <div id="wr-hour-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- HOT COMBOS TODAY -->
@@ -1514,6 +1533,39 @@ async function loadMultiPreview() {
   card.style.display = '';
 }
 
+// ── loadWrByHour ─────────────────────────────────────────────
+async function loadWrByHour() {
+  const body = document.getElementById('wr-hour-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/wr-by-hour?n=2000');
+  if (!d || d.error || !d.hours) { body.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  const hours = d.hours.filter(h => h.total >= 5);
+  if (!hours.length) { body.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu</span>'; return; }
+  const wrs = hours.map(h => h.wr).filter(w => w != null);
+  const maxWr = Math.max(...wrs), minWr = Math.min(...wrs);
+  const baseline = wrs.reduce((a,b) => a+b, 0) / wrs.length;
+
+  let rows = hours.map(h => {
+    if (h.wr == null) return '';
+    const pct   = Math.round(h.wr * 100);
+    const width  = Math.round((h.wr / (maxWr || 1)) * 100);
+    const cls    = h.wr >= baseline + 0.03 ? 'hot' : h.wr <= baseline - 0.03 ? 'cold' : '';
+    const tag    = cls === 'hot' ? '🔥' : cls === 'cold' ? '❄️' : '';
+    return `<tr>
+      <td style="font-weight:700;color:var(--text)">${String(h.hour).padStart(2,'0')}:00</td>
+      <td class="wrh-n">${h.total}</td>
+      <td><div class="wrh-bar-wrap"><div class="wrh-bar ${cls}" style="width:${width}%"></div></div></td>
+      <td class="wrh-wr ${cls}">${pct}% ${tag}</td>
+    </tr>`;
+  }).join('');
+
+  body.innerHTML = `<table class="wrh-table">
+    <thead><tr><th>Giờ</th><th>Kỳ</th><th style="width:45%">Bar</th><th>WR</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${Math.round(baseline*100)}% · 🔥 trên +3pp · ❄️ dưới -3pp</div>`;
+}
+
 // ── loadHotCombosToday ───────────────────────────────────────
 async function loadHotCombosToday() {
   const body = document.getElementById('hot-combos-body');
@@ -1556,6 +1608,7 @@ async function refreshAll() {
     loadSizeDist(),
     loadVoterStats(),
     loadHotCombosToday(),
+    loadWrByHour(),
   ]);
 }
 

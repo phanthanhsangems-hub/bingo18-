@@ -385,6 +385,261 @@ def check_and_alert_hot_combo(conn, draw: dict, alerted: dict):
         logger.warning(f"Telegram hot_combo: {e}")
 
 
+def _tg_send(text: str):
+    """Gửi tin nhắn Telegram đơn giản."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT, "text": text},
+            timeout=5,
+        )
+    except Exception as e:
+        logger.warning(f"Telegram send: {e}")
+
+
+def announce_prediction(conn, draw_number: int):
+    """
+    #2 — Đợi Cloud Run compute xong (~8s) rồi fetch dự đoán mới nhất và gửi Telegram.
+    """
+    time.sleep(10)
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT predicted_numbers, model_name, confidence,
+                   CASE WHEN (SELECT SUM(v::int) FROM jsonb_array_elements_text(predicted_numbers::jsonb) v) <= 9  THEN 'NHO'
+                        WHEN (SELECT SUM(v::int) FROM jsonb_array_elements_text(predicted_numbers::jsonb) v) <= 11 THEN 'HOA'
+                        ELSE 'LON' END AS pred_size
+            FROM predictions
+            WHERE draw_number = %s
+            ORDER BY prediction_time DESC
+            LIMIT 1
+        """, (draw_number + 1,))
+        row = cur.fetchone()
+        cur.close()
+        if not row:
+            logger.info("announce_prediction: chưa có dự đoán cho kỳ %d", draw_number + 1)
+            return
+        pred_nums, model_name, conf, pred_size = row
+        if isinstance(pred_nums, str):
+            import json as _json
+            pred_nums = _json.loads(pred_nums)
+        nums_str = " - ".join(str(n) for n in pred_nums)
+        conf_pct = f"{round(float(conf)*100)}%" if conf else "?"
+        sz_emoji = {"NHO": "🟢", "HOA": "🟡", "LON": "🔴"}.get(pred_size, "⚪")
+        msg = (
+            f"🤖 Dự đoán kỳ #{draw_number + 1}\n"
+            f"🔢 {nums_str}\n"
+            f"{sz_emoji} {pred_size} · model: {model_name} · conf: {conf_pct}"
+        )
+        _tg_send(msg)
+        logger.info("📢 Announced prediction kỳ #%d: %s", draw_number + 1, nums_str)
+    except Exception as e:
+        logger.warning(f"announce_prediction: {e}")
+
+
+def check_size_streak(conn, alerted_streak: dict):
+    """
+    #4 — Alert khi chuỗi size (NHO/HOA/LON) ra ≥4 lần liên tiếp.
+    alerted_streak: {streak_key: True} — tự reset khi streak vỡ.
+    """
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT size_category FROM draw_history
+            ORDER BY draw_number DESC LIMIT 6
+        """)
+        rows = [r[0] for r in cur.fetchall()]
+        cur.close()
+    except Exception as e:
+        logger.warning(f"check_size_streak query: {e}")
+        return
+
+    if not rows:
+        return
+
+    # Đếm chuỗi đầu tiên (mới nhất)
+    current = rows[0]
+    streak  = 1
+    for sz in rows[1:]:
+        if sz == current:
+            streak += 1
+        else:
+            break
+
+    streak_key = f"{current}_{streak}"
+
+    # Reset các key cũ của size này nếu streak vỡ
+    for k in list(alerted_streak.keys()):
+        if k.startswith(current + "_") and k != streak_key:
+            del alerted_streak[k]
+
+    if streak < 4 or alerted_streak.get(streak_key):
+        return
+
+    alerted_streak[streak_key] = True
+    sz_emoji = {"NHO": "🟢", "HOA": "🟡", "LON": "🔴"}.get(current, "⚪")
+    msg = (
+        f"📊 CHUỖI SIZE #{streak} liên tiếp!\n"
+        f"{sz_emoji} {current} × {streak} kỳ liên tiếp\n"
+        f"⚠️ Xác suất đảo chiều sang kỳ tới tăng dần!"
+    )
+    _tg_send(msg)
+    logger.info("📊 Size streak alert: %s ×%d", current, streak)
+
+
+def check_cold_numbers(conn, cold_alerted: dict):
+    """
+    #6 — Alert khi một số (1-6) không xuất hiện trong ≥30 kỳ liên tiếp.
+    cold_alerted: {num: last_alert_draw} để tránh spam.
+    """
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT draw_number, numbers FROM draw_history
+            ORDER BY draw_number DESC LIMIT 60
+        """)
+        rows = cur.fetchall()
+        cur.close()
+    except Exception as e:
+        logger.warning(f"check_cold_numbers query: {e}")
+        return
+
+    if not rows:
+        return
+
+    import json as _json
+    latest_draw = rows[0][0]
+
+    # Tìm draw cuối mỗi số xuất hiện
+    last_seen: dict = {}
+    for draw_number, numbers_raw in rows:
+        try:
+            nums = _json.loads(numbers_raw) if isinstance(numbers_raw, str) else numbers_raw
+        except Exception:
+            continue
+        for n in nums:
+            if n not in last_seen:
+                last_seen[n] = draw_number
+
+    for num in range(1, 7):
+        seen_at = last_seen.get(num)
+        if seen_at is None:
+            gap = 60  # không thấy trong 60 kỳ mẫu
+        else:
+            gap = latest_draw - seen_at
+
+        if gap < 30:
+            # Reset alert nếu số đã xuất hiện lại
+            cold_alerted.pop(num, None)
+            continue
+
+        last_alerted_at = cold_alerted.get(num, 0)
+        if latest_draw - last_alerted_at < 10:
+            continue  # alert lại sau ≥10 kỳ để tránh spam
+
+        cold_alerted[num] = latest_draw
+        msg = (
+            f"❄️ SỐ LẠNH: {num}\n"
+            f"Số {num} chưa ra trong {gap} kỳ liên tiếp!\n"
+            f"(kỳ gần nhất: {'#' + str(seen_at) if seen_at else 'không rõ'})\n"
+            f"⚠️ Có thể sắp xuất hiện trở lại."
+        )
+        _tg_send(msg)
+        logger.info("❄️ Cold number alert: %d chưa ra %d kỳ", num, gap)
+
+
+def send_morning_digest(conn):
+    """
+    #9 — Tóm tắt 24h qua: tổng kỳ, size phân bố, combo nóng, win rate.
+    Được gọi từ mode_morning_digest().
+    """
+    try:
+        cur = conn.cursor()
+
+        # Kỳ trong 24h qua (VN)
+        cur.execute("""
+            SELECT COUNT(*), size_category
+            FROM draw_history
+            WHERE draw_time >= NOW() - INTERVAL '24 hours'
+            GROUP BY size_category
+        """)
+        size_rows = cur.fetchall()
+        total_draws = sum(r[0] for r in size_rows)
+        size_dist = {r[1]: r[0] for r in size_rows}
+
+        # Combo nóng 24h
+        cur.execute("""
+            SELECT numbers, COUNT(*) AS cnt
+            FROM draw_history
+            WHERE draw_time >= NOW() - INTERVAL '24 hours'
+            GROUP BY numbers
+            HAVING COUNT(*) >= 2
+            ORDER BY cnt DESC LIMIT 5
+        """)
+        hot_rows = cur.fetchall()
+
+        # Win rate 24h
+        cur.execute("""
+            SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
+            FROM prediction_results pr
+            JOIN draw_history dh ON dh.draw_number = pr.draw_number
+            WHERE dh.draw_time >= NOW() - INTERVAL '24 hours'
+              AND pr.is_win_size IS NOT NULL
+        """)
+        wr_row = cur.fetchone()
+        cur.close()
+
+        wr_total, wr_wins = (wr_row[0] or 0), (wr_row[1] or 0)
+        wr_pct = f"{round(wr_wins/wr_total*100)}%" if wr_total > 0 else "N/A"
+
+        nho = size_dist.get('NHO', 0)
+        hoa = size_dist.get('HOA', 0)
+        lon = size_dist.get('LON', 0)
+
+        hot_lines = ""
+        for numbers_raw, cnt in hot_rows:
+            import json as _json
+            try:
+                nums = _json.loads(numbers_raw) if isinstance(numbers_raw, str) else numbers_raw
+            except Exception:
+                nums = [numbers_raw]
+            hot_lines += f"  🔥 {'-'.join(str(n) for n in nums)} ×{cnt}\n"
+
+        date_vn = datetime.now(timezone.utc).astimezone(
+            ZoneInfo('Asia/Ho_Chi_Minh')
+        ).strftime('%d/%m/%Y')
+
+        msg = (
+            f"☀️ DIGEST SÁNG {date_vn}\n"
+            f"{'─'*26}\n"
+            f"📊 24h qua: {total_draws} kỳ\n"
+            f"  🟢 NHO: {nho} ({round(nho/total_draws*100) if total_draws else 0}%)\n"
+            f"  🟡 HOA: {hoa} ({round(hoa/total_draws*100) if total_draws else 0}%)\n"
+            f"  🔴 LON: {lon} ({round(lon/total_draws*100) if total_draws else 0}%)\n"
+            f"🎯 Win rate: {wr_wins}/{wr_total} = {wr_pct}\n"
+        )
+        if hot_lines:
+            msg += f"🔥 Bộ ra ≥2 lần:\n{hot_lines}"
+
+        _tg_send(msg)
+        logger.info("☀️ Morning digest sent")
+    except Exception as e:
+        logger.warning(f"send_morning_digest: {e}")
+
+
+def mode_morning_digest():
+    """#9 — Chạy 1 lần, gửi digest sáng rồi thoát."""
+    conn = get_conn()
+    send_morning_digest(conn)
+    conn.close()
+
+
 # ══════════════════════════════════════════════════════════════
 #  FILL GAPS (GitHub source)
 # ══════════════════════════════════════════════════════════════
@@ -578,6 +833,8 @@ def mode_watch():
     FILL_GAPS_INTERVAL = 600  # 10 phút
     last_fill_time = 0
     hot_combo_alerted: dict = {}  # (date_vn, combo_key) → True; tự reset theo ngày
+    streak_alerted:    dict = {}  # streak_key → True
+    cold_alerted:      dict = {}  # num → last_alerted_draw_number
 
     while True:
         try:
@@ -587,19 +844,33 @@ def mode_watch():
 
             if new:
                 inserted = 0
+                last_inserted_id = None
                 now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
                 for draw in new:
                     draw['draw_date'] = now_utc  # real-time stamp, accurate to ±60s
                     ok = insert_draw(conn, draw)
                     if ok:
                         inserted += 1
+                        last_inserted_id = draw['draw_id']
                         logger.info(f"  ✅  #{draw['draw_id']} {draw['numbers']} tổng={draw.get('total')} {draw.get('size')} @ {now_utc}")
                         send_telegram(draw)
                         check_and_alert_hot_combo(conn, draw, hot_combo_alerted)
 
-                # Trigger prediction sau khi có kỳ mới (non-blocking)
+                # Trigger prediction + announce sau khi có kỳ mới (non-blocking)
                 if inserted > 0:
                     threading.Thread(target=trigger_prediction, daemon=True).start()
+                    # #2: announce dự đoán kỳ tiếp theo sau khi Cloud Run compute xong
+                    if last_inserted_id:
+                        conn2 = get_conn()
+                        threading.Thread(
+                            target=announce_prediction,
+                            args=(conn2, last_inserted_id),
+                            daemon=True,
+                        ).start()
+                    # #4: size streak alert
+                    check_size_streak(conn, streak_alerted)
+                    # #6: cold number alert
+                    check_cold_numbers(conn, cold_alerted)
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
 
@@ -720,14 +991,15 @@ def mode_gha():
 # ══════════════════════════════════════════════════════════════
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description='Bingo18 Sync → Supabase')
-    p.add_argument('--mode', choices=['test', 'bulk', 'watch', 'backfill', 'gha'], default='watch')
+    p.add_argument('--mode', choices=['test', 'bulk', 'watch', 'backfill', 'gha', 'morning_digest'], default='watch')
     args = p.parse_args()
 
     print(f"\n{'='*52}")
-    print(f"  Bingo18 Sync v4.2 — mode: {args.mode}")
+    print(f"  Bingo18 Sync v4.3 — mode: {args.mode}")
     print(f"  DB: {DB_CONFIG['host']}")
     print(f"  Bảng: {TABLE}")
     print(f"{'='*52}\n")
 
     {'test': mode_test, 'bulk': mode_bulk, 'watch': mode_watch,
-     'backfill': mode_backfill, 'gha': mode_gha}[args.mode]()
+     'backfill': mode_backfill, 'gha': mode_gha,
+     'morning_digest': mode_morning_digest}[args.mode]()
