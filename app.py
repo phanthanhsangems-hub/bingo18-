@@ -576,6 +576,228 @@ self.addEventListener('push', e => {
     return resp
 
 
+# ── Draw history search (#34) ────────────────────────────────
+@app.route('/api/draw-search')
+@limiter.limit("30 per minute")
+def draw_search():
+    """#34 Tìm kiếm lịch sử kỳ theo bộ số, size, hoặc khoảng kỳ."""
+    q      = request.args.get('q', '').strip()       # VD: "1,2,3" or "3"
+    size   = request.args.get('size', '').upper()    # NHO / HOA / LON
+    draw_from = request.args.get('from', type=int)
+    draw_to   = request.args.get('to',   type=int)
+    limit_n   = min(int(request.args.get('limit', 50)), 200)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        conditions = []
+        params     = []
+        if size in ('NHO', 'HOA', 'LON'):
+            conditions.append("size_category = %s")
+            params.append(size)
+        if draw_from:
+            conditions.append("draw_number >= %s")
+            params.append(draw_from)
+        if draw_to:
+            conditions.append("draw_number <= %s")
+            params.append(draw_to)
+        # Number filter: any of the queried numbers must appear
+        nums_filter = []
+        if q:
+            for tok in q.replace(' ', '').split(','):
+                if tok.isdigit() and 1 <= int(tok) <= 6:
+                    nums_filter.append(int(tok))
+        if nums_filter:
+            # numbers column is JSON array — cast and check containment
+            placeholders = ','.join(['%s'] * len(nums_filter))
+            conditions.append(
+                f"EXISTS (SELECT 1 FROM json_array_elements_text(numbers::json) x "
+                f"WHERE x::int IN ({placeholders}))"
+            )
+            params.extend(nums_filter)
+        where = ('WHERE ' + ' AND '.join(conditions)) if conditions else ''
+        cur.execute(f"""
+            SELECT draw_number, numbers, size_category, sum_value, draw_time
+            FROM draw_history
+            {where}
+            ORDER BY draw_number DESC
+            LIMIT %s
+        """, params + [limit_n])
+        rows = cur.fetchall()
+        conn.close()
+        results = []
+        for dn, nums_raw, sz, sv, dt in rows:
+            try:
+                nums = json.loads(nums_raw) if isinstance(nums_raw, str) else nums_raw
+            except Exception:
+                nums = []
+            results.append({
+                'draw_number': dn, 'numbers': nums,
+                'size': sz, 'sum': sv,
+                'draw_time': str(dt) if dt else None,
+            })
+        return jsonify({'results': results, 'count': len(results)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Number frequency by VN hour (#38) ────────────────────────
+@app.route('/api/number-by-hour')
+@limiter.limit("20 per minute")
+def number_by_hour():
+    """#38 Heatmap: VN hour × number (1-6) → frequency."""
+    limit_draws = min(int(request.args.get('n', 10000)), 50000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(f"""
+            SELECT
+                EXTRACT(HOUR FROM draw_time AT TIME ZONE 'UTC'
+                                             AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                x.num::int AS number,
+                COUNT(*) AS cnt
+            FROM (
+                SELECT draw_time, numbers FROM draw_history
+                WHERE draw_time IS NOT NULL
+                ORDER BY draw_number DESC LIMIT %s
+            ) sub,
+            json_array_elements_text(sub.numbers::json) AS x(num)
+            GROUP BY vn_hour, number
+            ORDER BY vn_hour, number
+        """, [limit_draws])
+        rows = cur.fetchall()
+        conn.close()
+        # Build {hour: {num: cnt}}
+        matrix: dict = {}
+        for hour, num, cnt in rows:
+            h = int(hour)
+            matrix.setdefault(h, {})[int(num)] = int(cnt)
+        # Compute hour totals for normalization
+        hour_totals = {h: sum(v.values()) for h, v in matrix.items()}
+        return jsonify({'matrix': matrix, 'hour_totals': hour_totals, 'n': limit_draws})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Sum distribution (#43) ───────────────────────────────────
+@app.route('/api/sum-distribution')
+@limiter.limit("20 per minute")
+def sum_distribution():
+    """#43 Histogram of actual sum (3-18) vs theoretical distribution."""
+    limit_n = min(int(request.args.get('n', 10000)), 100000)
+    # Theoretical: number of ways to get sum k with 3 dice (1-6, with repetition)
+    theory: dict = {}
+    for a in range(1, 7):
+        for b in range(1, 7):
+            for c in range(1, 7):
+                s = a + b + c
+                theory[s] = theory.get(s, 0) + 1
+    total_theory = sum(theory.values())  # 216
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT sum_value, COUNT(*) AS cnt
+            FROM draw_history
+            WHERE sum_value IS NOT NULL
+            ORDER BY draw_number DESC LIMIT %s
+        """, [limit_n])
+        rows = cur.fetchall()
+        # Use draw_history's sum_value; fallback: compute from numbers
+        if not rows:
+            cur.execute("""
+                SELECT (SELECT SUM(x::int) FROM json_array_elements_text(numbers::json) x) AS s,
+                       COUNT(*) FROM draw_history GROUP BY s
+            """)
+            rows = cur.fetchall()
+        conn.close()
+        actual: dict = {int(r[0]): int(r[1]) for r in rows if r[0] is not None}
+        total_actual = sum(actual.values()) or 1
+        result = []
+        for s in range(3, 19):
+            result.append({
+                'sum': s,
+                'actual_cnt': actual.get(s, 0),
+                'actual_pct': round(actual.get(s, 0) / total_actual * 100, 2),
+                'theory_cnt': theory.get(s, 0),
+                'theory_pct': round(theory.get(s, 0) / total_theory * 100, 2),
+            })
+        return jsonify({'data': result, 'total_draws': total_actual})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ── Drawdown monitor (#45) ───────────────────────────────────
+@app.route('/api/drawdown')
+@limiter.limit("20 per minute")
+def drawdown():
+    """#45 Current drawdown, max drawdown, longest losing streak."""
+    n = min(int(request.args.get('n', 500)), 5000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.draw_number, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE pr.is_win_size IS NOT NULL
+            ORDER BY p.draw_number DESC
+            LIMIT %s
+        """, [n])
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return jsonify({'error': 'no_data'})
+        results = [(r[0], bool(r[1])) for r in rows]  # newest first
+        # Current streak from newest
+        cur_win   = results[0][1]
+        cur_streak = 1
+        for _, w in results[1:]:
+            if w == cur_win:
+                cur_streak += 1
+            else:
+                break
+        # Current drawdown (consecutive losses from newest draw)
+        cur_dd = 0
+        for _, w in results:
+            if not w:
+                cur_dd += 1
+            else:
+                break
+        # Max losing streak in window
+        max_loss = 0
+        run = 0
+        for _, w in results:
+            if not w:
+                run += 1
+                max_loss = max(max_loss, run)
+            else:
+                run = 0
+        # Max winning streak
+        max_win = 0
+        run = 0
+        for _, w in results:
+            if w:
+                run += 1
+                max_win = max(max_win, run)
+            else:
+                run = 0
+        total = len(results)
+        wins  = sum(1 for _, w in results if w)
+        return jsonify({
+            'current_streak': cur_streak,
+            'current_streak_type': 'WIN' if cur_win else 'LOSS',
+            'current_drawdown': cur_dd,
+            'max_loss_streak': max_loss,
+            'max_win_streak':  max_win,
+            'window': total,
+            'wins': wins,
+            'losses': total - wins,
+            'wr_pct': round(wins / total * 100, 1) if total else 0,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── DB monitor (#53) ─────────────────────────────────────────
 @app.route('/api/db-monitor')
 @limiter.limit("20 per minute")

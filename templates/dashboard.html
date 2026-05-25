@@ -1008,6 +1008,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <button onclick="document.getElementById('pwa-banner').style.display='none'" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">✕</button>
   </div>
 
+  <!-- SUM DISTRIBUTION #43 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Phân phối Tổng <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thực tế vs lý thuyết</span></div>
+    <div id="sum-dist-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- NUMBER BY HOUR #38 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Số hot theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· heatmap giờ VN × số 1-6</span></div>
+    <div id="nbh-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- DRAWDOWN #45 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Drawdown Monitor <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· chuỗi thua / thắng</span></div>
+    <div id="drawdown-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- COMBO COLD STREAKS -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
@@ -1021,6 +1039,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <div style="display:flex;gap:6px;background:rgba(255,255,255,0.04);border-radius:var(--rs);padding:3px">
         <button class="srch-tab active" data-mode="numbers" onclick="setSrchMode('numbers',this)">Bộ số</button>
         <button class="srch-tab" data-mode="sum" onclick="setSrchMode('sum',this)">Tổng</button>
+        <button class="srch-tab" data-mode="size" onclick="setSrchMode('size',this)">Size</button>
       </div>
       <input id="srch-input" type="text" placeholder="VD: 356 hoặc 3 5 6" maxlength="10"
         style="flex:1;min-width:120px;background:rgba(255,255,255,0.06);border:1px solid var(--border);
@@ -2449,6 +2468,110 @@ async function loadHotCombosToday() {
   }).join('') + '</div>';
 }
 
+// ── loadSumDist (#43) ────────────────────────────────────────
+async function loadSumDist() {
+  const body = document.getElementById('sum-dist-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/sum-distribution?n=10000');
+  if (!d || d.error || !d.data) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxPct = Math.max(...d.data.map(r => Math.max(r.actual_pct, r.theory_pct)), 1);
+  const SZC = s => s <= 9 ? 'var(--cyan)' : s <= 11 ? 'var(--gold)' : 'var(--magenta)';
+  const bars = d.data.map(r => {
+    const aH = Math.round(r.actual_pct / maxPct * 60);
+    const tH = Math.round(r.theory_pct / maxPct * 60);
+    const diff = r.actual_pct - r.theory_pct;
+    const diffCol = diff > 1 ? 'var(--green)' : diff < -1 ? 'var(--red)' : 'var(--muted)';
+    return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px;min-width:22px">
+      <div style="font-size:8px;color:${diffCol}">${diff>=0?'+':''}${diff.toFixed(1)}</div>
+      <div style="display:flex;align-items:flex-end;gap:1px;height:60px">
+        <div style="width:8px;height:${aH}px;background:${SZC(r.sum)};border-radius:2px 2px 0 0;opacity:.85" title="Thực tế ${r.actual_pct}%"></div>
+        <div style="width:8px;height:${tH}px;background:rgba(255,255,255,.2);border-radius:2px 2px 0 0" title="Lý thuyết ${r.theory_pct}%"></div>
+      </div>
+      <div style="font-size:9px;color:var(--muted)">${r.sum}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="display:flex;gap:3px;align-items:flex-end;overflow-x:auto;padding-bottom:4px">${bars}</div>`+
+    `<div style="display:flex;gap:12px;margin-top:8px;font-size:10px;color:var(--muted)">
+      <span><span style="display:inline-block;width:8px;height:8px;background:var(--cyan);border-radius:1px;margin-right:3px"></span>Thực tế</span>
+      <span><span style="display:inline-block;width:8px;height:8px;background:rgba(255,255,255,.25);border-radius:1px;margin-right:3px"></span>Lý thuyết</span>
+      <span style="margin-left:auto">${(d.total_draws||0).toLocaleString()} kỳ</span>
+    </div>`;
+}
+
+// ── loadNumberByHour (#38) ───────────────────────────────────
+async function loadNumberByHour() {
+  const body = document.getElementById('nbh-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-by-hour?n=5000');
+  if (!d || d.error || !d.matrix) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const matrix = d.matrix;
+  const hours = Object.keys(matrix).map(Number).sort((a,b)=>a-b);
+  if (!hours.length) { body.innerHTML='<span style="color:var(--muted)">Chưa đủ dữ liệu</span>'; return; }
+  // Find max count for color intensity
+  let maxCnt = 1;
+  for (const h of hours) for (let n=1;n<=6;n++) maxCnt = Math.max(maxCnt, matrix[h]?.[n]||0);
+  const numColors = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  let html = `<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;min-width:280px">
+    <thead><tr><th style="padding:3px 6px;color:var(--muted);text-align:left">Giờ VN</th>`;
+  for (let n=1;n<=6;n++) html+=`<th style="padding:3px 8px;color:${numColors[n-1]};text-align:center">${n}</th>`;
+  html += '</tr></thead><tbody>';
+  for (const h of hours) {
+    const htotal = d.hour_totals?.[h] || 1;
+    html += `<tr><td style="padding:3px 6px;color:var(--muted)">${String(h).padStart(2,'0')}h</td>`;
+    for (let n=1;n<=6;n++) {
+      const cnt = matrix[h]?.[n] || 0;
+      const pct = (cnt/htotal*100).toFixed(0);
+      const intensity = Math.round(cnt/maxCnt*100);
+      const bg = cnt ? `rgba(0,229,255,${(intensity/100*0.5+0.05).toFixed(2)})` : 'transparent';
+      html += `<td style="padding:3px 8px;text-align:center;background:${bg};border-radius:3px" title="${cnt} lần (${pct}%)">${pct}%</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table></div>';
+  html += `<div style="font-size:10px;color:var(--muted);margin-top:6px">Màu đậm hơn = xuất hiện nhiều hơn · ${(d.n||0).toLocaleString()} kỳ gần nhất</div>`;
+  body.innerHTML = html;
+}
+
+// ── loadDrawdown (#45) ───────────────────────────────────────
+async function loadDrawdown() {
+  const body = document.getElementById('drawdown-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/drawdown?n=500');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const isLosing = d.current_streak_type === 'LOSS';
+  const streakCol = isLosing ? 'var(--red)' : 'var(--green)';
+  const streakIcon = isLosing ? '▼' : '▲';
+  const ddCol = d.current_drawdown >= 5 ? 'var(--red)' : d.current_drawdown >= 3 ? 'var(--gold)' : 'var(--green)';
+  body.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
+      <div class="pl-stat">
+        <div class="ps-val" style="color:${streakCol}">${streakIcon} ${d.current_streak_type} ×${d.current_streak}</div>
+        <div class="ps-lbl">Chuỗi hiện tại</div>
+      </div>
+      <div class="pl-stat">
+        <div class="ps-val" style="color:${ddCol}">${d.current_drawdown}</div>
+        <div class="ps-lbl">Drawdown hiện tại</div>
+      </div>
+      <div class="pl-stat">
+        <div class="ps-val" style="color:var(--red)">${d.max_loss_streak}</div>
+        <div class="ps-lbl">Thua dài nhất</div>
+      </div>
+      <div class="pl-stat">
+        <div class="ps-val" style="color:var(--green)">${d.max_win_streak}</div>
+        <div class="ps-lbl">Thắng dài nhất</div>
+      </div>
+      <div class="pl-stat">
+        <div class="ps-val">${d.wr_pct}%</div>
+        <div class="ps-lbl">WR (${d.window} kỳ)</div>
+      </div>
+      <div class="pl-stat">
+        <div class="ps-val" style="color:var(--muted);font-size:12px">${d.wins}W / ${d.losses}L</div>
+        <div class="ps-lbl">W / L</div>
+      </div>
+    </div>
+    ${d.current_drawdown >= 5 ? '<div style="font-size:11px;color:var(--red);padding:6px;background:rgba(239,68,68,.1);border-radius:4px">⚠️ Drawdown cao — đang thua '+d.current_drawdown+' kỳ liên tiếp</div>' : ''}`;
+}
+
 // ── DB Monitor (#53) ─────────────────────────────────────────
 async function loadDbMonitor() {
   const body = document.getElementById('db-monitor-body');
@@ -2572,6 +2695,9 @@ async function refreshAll() {
     loadStreakBadge(),
     load3DrawForecast(),
     loadDbMonitor(),
+    loadSumDist(),
+    loadNumberByHour(),
+    loadDrawdown(),
   ]);
 }
 
@@ -2680,9 +2806,13 @@ function setSrchMode(mode, btn) {
   document.querySelectorAll('.srch-tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   const inp = document.getElementById('srch-input');
-  inp.placeholder = mode === 'sum' ? 'VD: 14' : 'VD: 356 hoặc 3 5 6';
+  if (mode === 'sum') { inp.placeholder = 'VD: 14'; }
+  else if (mode === 'size') { inp.placeholder = 'NHO, HOA hoặc LON'; }
+  else { inp.placeholder = 'VD: 356 hoặc 3 5 6'; }
   document.getElementById('srch-hint').innerHTML = mode === 'sum'
     ? 'Nhập tổng 3-18 · VD: <b>14</b>'
+    : mode === 'size'
+    ? 'Nhập size · <b>NHO</b> (tổng≤9) &nbsp;<b>HOA</b> (10-11) &nbsp;<b>LON</b> (≥12)'
     : 'Nhập 3 chữ số 1-6 · VD: <b>356</b> hoặc <b>1 1 4</b> (số lặp được)';
   document.getElementById('srch-result').innerHTML = '';
 }
@@ -2691,8 +2821,31 @@ function doSearch() {
   if (!q) return;
   const el = document.getElementById('srch-result');
   el.innerHTML = '<span class="loading">Đang tìm...</span>';
-  fetch(`/api/search-history?q=${encodeURIComponent(q)}&mode=${_srchMode}`)
-    .then(r => r.json()).then(renderSrch).catch(e => { el.innerHTML = `<span style="color:var(--red)">Lỗi: ${e}</span>`; });
+  if (_srchMode === 'size') {
+    const sz = q.toUpperCase().replace('NHỎ','NHO').replace('LỚN','LON').replace('HÒA','HOA');
+    fetch(`/api/draw-search?size=${sz}&limit=30`)
+      .then(r => r.json()).then(renderSrchSize)
+      .catch(e => { el.innerHTML = `<span style="color:var(--red)">Lỗi: ${e}</span>`; });
+  } else {
+    fetch(`/api/search-history?q=${encodeURIComponent(q)}&mode=${_srchMode}`)
+      .then(r => r.json()).then(renderSrch).catch(e => { el.innerHTML = `<span style="color:var(--red)">Lỗi: ${e}</span>`; });
+  }
+}
+function renderSrchSize(d) {
+  const el = document.getElementById('srch-result');
+  if (d.error) { el.innerHTML=`<span style="color:var(--red)">${d.error}</span>`; return; }
+  if (!d.results?.length) { el.innerHTML='<span style="color:var(--muted)">Không tìm thấy.</span>'; return; }
+  const SL={NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+  const SC={NHO:'nho',HOA:'hoa',LON:'lon'};
+  el.innerHTML=`<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${d.count} kỳ gần nhất</div>`+
+    `<table class="vb-table" style="width:100%"><thead><tr><th>Kỳ</th><th>Bộ số</th><th>Size</th><th class="r">Tổng</th></tr></thead><tbody>`+
+    d.results.map(r=>`<tr>
+      <td style="color:var(--muted)">#${r.draw_number}</td>
+      <td>${(r.numbers||[]).join(' · ')}</td>
+      <td><span class="${SC[r.size]||''}">${SL[r.size]||r.size}</span></td>
+      <td class="r">${r.sum||''}</td>
+    </tr>`).join('')+
+    `</tbody></table>`;
 }
 function szClass(s){return s==='NHO'?'sz-nho':s==='HOA'?'sz-hoa':'sz-lon';}
 function renderSrch(d) {
