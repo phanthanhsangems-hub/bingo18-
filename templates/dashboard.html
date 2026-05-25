@@ -732,6 +732,10 @@ footer a:hover { opacity: 1; }
         <div class="mi"><div class="k">Tổng</div><div class="v gold" id="pred-sum">-</div></div>
         <div class="mi"><div class="k">Size</div><div class="v" id="pred-size">---</div></div>
         <div class="mi"><div class="k">Markov</div><div class="v" id="pred-markov">-</div></div>
+        <div class="mi" id="streak-badge-wrap" style="display:none">
+          <div class="k">Streak</div>
+          <div class="v" id="streak-badge">-</div>
+        </div>
       </div>
 
       <div id="vote-breakdown-panel" style="display:none">
@@ -744,6 +748,18 @@ footer a:hover { opacity: 1; }
       <div class="wl-sect">
         <div class="wl-lbl">20 kỳ gần nhất (trái = cũ hơn)</div>
         <div id="wl-bar">---</div>
+      </div>
+    </div>
+
+    <!-- #37 3-draw forecast -->
+    <div class="card">
+      <div class="card-title">Dự báo 3 kỳ tiếp theo</div>
+      <div id="forecast-body">
+        <table class="vb-table" style="width:100%">
+          <thead><tr><th>Kỳ</th><th>Size dự đoán</th><th class="r">NHỎ</th><th class="r">HÒA</th><th class="r">LỚN</th><th>Phương pháp</th></tr></thead>
+          <tbody id="forecast-rows"><tr><td colspan="6" style="color:var(--muted);font-size:12px">Đang tải...</td></tr></tbody>
+        </table>
+        <div style="font-size:10px;color:var(--muted);margin-top:6px">N+1: model AI · N+2/N+3: Markov chain từ 2000 kỳ gần nhất</div>
       </div>
     </div>
 
@@ -2385,6 +2401,53 @@ async function loadHotCombosToday() {
   }).join('') + '</div>';
 }
 
+// ── loadStreakBadge (#33) ─────────────────────────────────────
+async function loadStreakBadge() {
+  const d = await fetchJSON('/api/current-streak');
+  const wrap = document.getElementById('streak-badge-wrap');
+  const badge = document.getElementById('streak-badge');
+  if (!d || d.error || !d.size || d.count < 2) {
+    if (wrap) wrap.style.display = 'none';
+    return;
+  }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const fire = d.count >= 5 ? '🔥🔥' : d.count >= 4 ? '🔥' : '↑';
+  if (badge) {
+    badge.textContent = `${fire} ${SL[d.size]||d.size} ×${d.count}`;
+    badge.className = 'v ' + (SC[d.size] || '');
+  }
+  if (wrap) wrap.style.display = '';
+}
+
+// ── load3DrawForecast (#37) ───────────────────────────────────
+async function load3DrawForecast() {
+  const rows = document.getElementById('forecast-rows');
+  if (!rows) return;
+  const d = await fetchJSON('/api/next-prediction');
+  if (!d || d.error) { rows.innerHTML = '<tr><td colspan="6" style="color:var(--muted)">Không có dữ liệu</td></tr>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const drawRow = (slot, method) => {
+    if (!slot) return '';
+    const sz = slot.predicted_size || '';
+    const probs = slot.size_probs || {};
+    const pct = s => probs[s] != null ? Math.round(probs[s]*100)+'%' : '—';
+    const conf = slot.confidence != null ? ` <span style="color:var(--muted);font-size:10px">(${Math.round(slot.confidence*100)}%)</span>` : '';
+    return `<tr>
+      <td>#${slot.draw_number}</td>
+      <td><span class="${SC[sz]||''}">${SL[sz]||sz||'—'}</span>${conf}</td>
+      <td class="r"><span class="nho">${pct('NHO')}</span></td>
+      <td class="r"><span class="hoa">${pct('HOA')}</span></td>
+      <td class="r"><span class="lon">${pct('LON')}</span></td>
+      <td style="font-size:10px;color:var(--muted)">${method}</td>
+    </tr>`;
+  };
+  rows.innerHTML = drawRow(d.n1, d.n1?.model_name||'Model AI') +
+                   drawRow(d.n2, 'Markov¹') +
+                   drawRow(d.n3, 'Markov²');
+}
+
 // ── refreshAll ───────────────────────────────────────────────
 async function refreshAll() {
   countdownValue=30;
@@ -2414,6 +2477,8 @@ async function refreshAll() {
     loadWeeklyLb(),
     loadDrawSpeed(),
     loadComboRank(),
+    loadStreakBadge(),
+    load3DrawForecast(),
   ]);
 }
 

@@ -5280,6 +5280,34 @@ def wr_by_weekday():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Current size streak (#33) ────────────────────────────────
+@app.route('/api/current-streak')
+@limiter.limit("60 per minute")
+def current_streak():
+    """#33 Trả về streak size hiện tại (chuỗi liên tiếp mới nhất)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT size_category FROM draw_history
+            ORDER BY draw_number DESC LIMIT 10
+        """)
+        rows = [r[0] for r in cur.fetchall()]
+        conn.close()
+        if not rows:
+            return jsonify({'size': None, 'count': 0})
+        current = rows[0]
+        count = 1
+        for sz in rows[1:]:
+            if sz == current:
+                count += 1
+            else:
+                break
+        return jsonify({'size': current, 'count': count})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── Alert config (read-only from env) ─────────────────────────
 @app.route('/api/alert-config')
 @limiter.limit("30 per minute")

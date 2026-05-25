@@ -500,6 +500,32 @@ def check_size_streak(conn, alerted_streak: dict):
     logger.info("📊 Size streak alert: %s ×%d", current, streak)
 
 
+def check_triple_number(draw: dict, triple_alerted: dict):
+    """#32 — Alert khi kết quả có 3 số giống nhau [x,x,x]."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        nums = draw.get('numbers', [])
+        if isinstance(nums, str):
+            import json as _j
+            nums = _j.loads(nums)
+        if len(nums) == 3 and nums[0] == nums[1] == nums[2]:
+            draw_id = draw.get('draw_id', '?')
+            if triple_alerted.get(draw_id):
+                return
+            triple_alerted[draw_id] = True
+            sz = draw.get('size', '')
+            sz_vn = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}.get(sz, sz)
+            _tg_send(
+                f"🎯 *BA SỐ GIỐNG NHAU!*\n"
+                f"Kỳ #{draw_id}: [{nums[0]}, {nums[1]}, {nums[2]}] — {sz_vn}\n"
+                f"Xác suất: 1/36 ≈ 2.8%"
+            )
+            logger.info("Triple alert kỳ #%s: [%s,%s,%s]", draw_id, *nums)
+    except Exception as e:
+        logger.warning("check_triple_number: %s", e)
+
+
 def check_cold_numbers(conn, cold_alerted: dict):
     """
     #6 — Alert khi một số (1-6) không xuất hiện trong ≥30 kỳ liên tiếp.
@@ -928,6 +954,7 @@ def mode_watch():
     cold_alerted:      dict = {}  # num → last_alerted_draw_number
     gap_alerted:       dict = {}  # 'alerted_at' → timestamp
     bias_alerted:      dict = {}  # size_cat → True; reset khi bias hết
+    triple_alerted:    dict = {}  # draw_id → True (#32)
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -949,6 +976,7 @@ def mode_watch():
                         logger.info(f"  ✅  #{draw['draw_id']} {draw['numbers']} tổng={draw.get('total')} {draw.get('size')} @ {now_utc}")
                         send_telegram(draw)
                         check_and_alert_hot_combo(conn, draw, hot_combo_alerted)
+                        check_triple_number(draw, triple_alerted)  # #32
                         last_draw_time_utc = datetime.now(timezone.utc)  # #24
 
                 # Trigger prediction + announce sau khi có kỳ mới (non-blocking)
