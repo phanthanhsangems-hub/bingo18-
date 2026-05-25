@@ -1063,6 +1063,31 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="voter-tuner-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- DAILY TREND -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">WR theo ngày <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 ngày gần nhất</span></div>
+    <div id="daily-trend-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- WR BY DAY OF WEEK -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">WR theo thứ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· win rate per day-of-week</span></div>
+    <div id="wr-dow-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- SIZE CONFUSION MATRIX -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Size Confusion Matrix <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· dự đoán vs thực tế</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" data-n="300" onclick="loadSizeConfusion(300,this)">300</button>
+        <button class="mwr-n-btn" data-n="500" onclick="loadSizeConfusion(500,this)">500</button>
+        <button class="mwr-n-btn" data-n="1000" onclick="loadSizeConfusion(1000,this)">1000</button>
+      </div>
+    </div>
+    <div id="confusion-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- ROLLING WR WINDOWS #36 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Win Rate theo cửa sổ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 / 14 / 30 / 50 / 100 kỳ gần nhất</span></div>
@@ -2951,6 +2976,117 @@ async function load3DrawForecast() {
                    drawRow(d.n3, 'Markov²');
 }
 
+// ── Daily trend (last 7 days) ─────────────────────────────────
+async function loadDailyTrend() {
+  const el = document.getElementById('daily-trend-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/daily-trend?days=7');
+  if (!d || d.error || !d.trend?.length) {
+    el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const b = 0.375;
+  const rows = d.trend.map(r => {
+    const wr   = r.win_rate;
+    const diff = wr - b;
+    const col  = diff >= 0 ? 'var(--green)' : 'var(--red)';
+    const sign = diff >= 0 ? '+' : '';
+    const bar  = Math.round(Math.min(wr, 1) * 100);
+    return `<tr>
+      <td style="color:var(--muted);font-size:11px">${r.date.slice(5)}</td>
+      <td class="r">${r.total}</td>
+      <td class="r">${r.wins}</td>
+      <td class="r" style="color:${col};font-weight:600">${(wr*100).toFixed(1)}%</td>
+      <td style="width:80px;padding-left:6px">
+        <div style="height:6px;border-radius:3px;background:${col}55;width:${bar}%"></div>
+      </td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<table class="vb-table" style="width:100%">
+    <thead><tr><th>Ngày</th><th class="r">Kỳ</th><th class="r">Thắng</th><th class="r">WR</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table><div style="font-size:10px;color:var(--muted);margin-top:4px">Baseline 37.5%</div>`;
+}
+
+// ── WR by day-of-week ─────────────────────────────────────────
+async function loadWrDow() {
+  const el = document.getElementById('wr-dow-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/wr-by-dow?n=1000');
+  if (!d || d.error || !d.days?.length) {
+    el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const b = 0.375;
+  const bars = d.days.map(day => {
+    if (!day.total || day.win_rate == null) return `
+      <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">
+        <div style="font-size:10px;color:var(--muted)">—</div>
+        <div style="width:100%;height:40px;background:rgba(255,255,255,0.05);border-radius:3px 3px 0 0"></div>
+        <div style="font-size:12px;font-weight:600;color:var(--muted)">${day.label}</div>
+      </div>`;
+    const wr   = day.win_rate;
+    const col  = wr >= b ? 'var(--green)' : 'var(--red)';
+    const h    = Math.max(4, Math.round(wr * 100));
+    return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">
+      <div style="font-size:10px;color:${col}">${(wr*100).toFixed(0)}%</div>
+      <div style="width:100%;background:${col}44;height:${h}px;border-radius:3px 3px 0 0;border-top:2px solid ${col}"></div>
+      <div style="font-size:12px;font-weight:600;color:var(--text)">${day.label}</div>
+      <div style="font-size:10px;color:var(--muted)">${day.total}</div>
+    </div>`;
+  }).join('');
+  // baseline line at 37.5%
+  el.innerHTML = `<div style="display:flex;gap:6px;align-items:flex-end;height:90px;margin-bottom:4px">${bars}</div>
+    <div style="font-size:10px;color:var(--muted)">Kỳ được đánh giá · baseline 37.5%</div>`;
+}
+
+// ── Size confusion matrix ─────────────────────────────────────
+let _confN = 300;
+async function loadSizeConfusion(n, btn) {
+  if (n) {
+    _confN = n;
+    document.querySelectorAll('[onclick^="loadSizeConfusion"]').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+  const el = document.getElementById('confusion-body');
+  if (!el) return;
+  const d = await fetchJSON(`/api/size-confusion?n=${_confN}`);
+  if (!d || d.error || !d.matrix) {
+    el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const SZ = ['NHO', 'HOA', 'LON'];
+  const LB = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const m  = d.matrix;
+  // header
+  let html = `<div style="font-size:11px;color:var(--muted);margin-bottom:8px">Hàng = Dự đoán · Cột = Thực tế (n=${d.n})</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr><th style="text-align:left;padding:4px;color:var(--muted)">Dự đoán ↓ / Thực tế →</th>`;
+  SZ.forEach(s => { html += `<th style="text-align:center;padding:4px;color:var(--muted)">${LB[s]}</th>`; });
+  html += `<th style="text-align:center;padding:4px;color:var(--muted)">WR</th></tr></thead><tbody>`;
+  SZ.forEach(ps => {
+    const row = m[ps] || {};
+    const tot = row.total || 0;
+    html += `<tr><td style="padding:4px;font-weight:600;color:var(--text)">${LB[ps]}</td>`;
+    SZ.forEach(as => {
+      const cnt   = (row.actual || {})[as] || 0;
+      const pct   = tot ? Math.round(cnt / tot * 100) : 0;
+      const diag  = ps === as;
+      const bg   = diag ? 'rgba(0,229,255,0.15)' : 'transparent';
+      const fc   = diag ? 'var(--cyan)' : 'var(--muted)';
+      const tc   = diag ? 'var(--text)' : 'var(--muted)';
+      const fw   = diag ? '700' : '400';
+      html += `<td style="text-align:center;padding:4px;background:${bg};border-radius:4px">
+        <span style="color:${tc};font-weight:${fw}">${cnt}</span>
+        <span style="color:${fc};font-size:10px"> ${pct}%</span></td>`;
+    });
+    const wr = row.win_rate != null ? `<span style="color:${row.win_rate>=0.375?'var(--green)':'var(--red)'};font-weight:600">${(row.win_rate*100).toFixed(1)}%</span>` : '—';
+    html += `<td style="text-align:center;padding:4px">${wr}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
 // ── #36 Rolling WR windows ───────────────────────────────────
 async function loadRollingWr() {
   const el = document.getElementById('rolling-wr-body');
@@ -3050,6 +3186,9 @@ async function refreshAll() {
     loadMonthlyWr(),
     loadRollingWr(),
     loadNumberFreqN(),
+    loadDailyTrend(),
+    loadWrDow(),
+    loadSizeConfusion(),
   ]);
 }
 
