@@ -1063,6 +1063,30 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="voter-tuner-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- SYSTEM HEALTH BADGE -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">System Health <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· WR50 · voter decay · draw gap</span></div>
+    <div id="sys-health-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- PREDICTION TIMELINE -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Timeline dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ gần nhất</span></div>
+    <div id="pred-timeline-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- VOTER HEALTH -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Voter Health <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· WR & decay per model</span></div>
+    <div id="voter-health-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- ALERT LOG -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Alert Log <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 15 cảnh báo gần nhất</span></div>
+    <div id="alert-log-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- DAILY TREND -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">WR theo ngày <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 ngày gần nhất</span></div>
@@ -2976,6 +3000,118 @@ async function load3DrawForecast() {
                    drawRow(d.n3, 'Markov²');
 }
 
+// ── System health badge ───────────────────────────────────────
+async function loadSysHealth() {
+  const el = document.getElementById('sys-health-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/system-health-badge');
+  if (!d) { el.innerHTML = '<span style="color:var(--muted)">Lỗi</span>'; return; }
+  const STATUS_COL = {good:'var(--green)', warn:'var(--gold)', bad:'var(--red)', unknown:'var(--muted)'};
+  const STATUS_LBL = {good:'✅ GOOD', warn:'⚠️ WARN', bad:'❌ BAD', unknown:'? UNKNOWN'};
+  const sc  = STATUS_COL[d.status] || STATUS_COL.unknown;
+  const sl  = STATUS_LBL[d.status] || STATUS_LBL.unknown;
+  const wr50txt = d.wr50 != null ? `${(d.wr50*100).toFixed(1)}%` : '—';
+  const wrCol   = d.wr50 != null ? (d.wr50 >= 0.375 ? 'var(--green)' : d.wr50 >= 0.30 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
+  const gapTxt  = d.gap_min != null ? `${d.gap_min.toFixed(0)}p${d.active ? ' (giờ game)' : ''}` : '—';
+  const decTxt  = `${(d.worst_decay * 100).toFixed(0)}%${d.worst_voter ? ' (' + d.worst_voter + ')' : ''}`;
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <div style="font-size:20px;font-weight:700;color:${sc}">${sl}</div>
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <div><div style="font-size:10px;color:var(--muted)">WR 50 kỳ</div><div style="font-size:14px;font-weight:600;color:${wrCol}">${wr50txt}</div></div>
+      <div><div style="font-size:10px;color:var(--muted)">Worst decay</div><div style="font-size:14px;font-weight:600">${decTxt}</div></div>
+      <div><div style="font-size:10px;color:var(--muted)">Draw gap</div><div style="font-size:14px;font-weight:600">${gapTxt}</div></div>
+    </div>
+  </div>`;
+}
+
+// ── Prediction timeline strip ─────────────────────────────────
+async function loadPredTimeline() {
+  const el = document.getElementById('pred-timeline-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/prediction-timeline?n=40');
+  if (!d || d.error || !d.draws?.length) {
+    el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const SZ_SHORT = {NHO:'N', HOA:'H', LON:'L'};
+  const squares = d.draws.map(dr => {
+    let bg, fc;
+    if (dr.is_win === null || dr.is_win === undefined) { bg = 'rgba(255,255,255,0.08)'; fc = 'var(--muted)'; }
+    else if (dr.is_win) { bg = 'rgba(52,211,153,0.25)'; fc = 'var(--green)'; }
+    else { bg = 'rgba(248,113,113,0.25)'; fc = 'var(--red)'; }
+    const ps = SZ_SHORT[dr.pred_size] || '?';
+    const as = dr.actual_size ? SZ_SHORT[dr.actual_size] : '';
+    const tip = `#${dr.draw_number} Dự: ${dr.pred_size||'?'} → Thực: ${dr.actual_size||'?'}${dr.confidence ? ' conf:' + (dr.confidence*100).toFixed(0)+'%' : ''}`;
+    return `<div title="${tip}" style="width:28px;height:28px;border-radius:4px;background:${bg};
+      display:flex;flex-direction:column;align-items:center;justify-content:center;
+      cursor:default;flex-shrink:0">
+      <span style="font-size:10px;font-weight:700;color:${fc}">${ps}</span>
+      ${as ? `<span style="font-size:8px;color:var(--muted)">${as}</span>` : ''}
+    </div>`;
+  }).join('');
+  const wins  = d.draws.filter(dr => dr.is_win === true).length;
+  const evald = d.draws.filter(dr => dr.is_win !== null && dr.is_win !== undefined).length;
+  const wr    = evald ? `${wins}/${evald} = ${(wins/evald*100).toFixed(0)}%` : '—';
+  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px">${squares}</div>
+    <div style="font-size:10px;color:var(--muted)">
+      ■ xanh=Thắng · ■ đỏ=Thua · ■ xám=Chưa đánh giá · WR: <b>${wr}</b>
+    </div>`;
+}
+
+// ── Voter health table ─────────────────────────────────────────
+async function loadVoterHealth() {
+  const el = document.getElementById('voter-health-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/voter-health');
+  if (!d || d.error || !d.voters?.length) {
+    el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const SC = {good:'var(--green)', ok:'var(--cyan)', warn:'var(--gold)', bad:'var(--red)'};
+  const SL = {good:'✅', ok:'🔵', warn:'⚠️', bad:'❌'};
+  const rows = d.voters.map(v => {
+    const wr200 = v.wr200 != null ? `${(v.wr200*100).toFixed(1)}%` : '—';
+    const wr50  = v.wr50  != null ? `${(v.wr50 *100).toFixed(1)}%` : '—';
+    const wr200Col = v.wr200 != null ? (v.wr200 >= d.baseline ? 'var(--green)' : 'var(--red)') : 'var(--muted)';
+    const wr50Col  = v.wr50  != null ? (v.wr50  >= d.baseline ? 'var(--green)' : 'var(--red)') : 'var(--muted)';
+    const efCol = v.eff_mult >= 1.0 ? 'var(--green)' : v.eff_mult >= 0.7 ? 'var(--gold)' : 'var(--red)';
+    return `<tr>
+      <td style="font-weight:600">${SL[v.status]||''} ${v.name}</td>
+      <td class="r" style="color:${wr200Col}">${wr200}</td>
+      <td class="r" style="color:${wr50Col}">${wr50}</td>
+      <td class="r">${v.decay.toFixed(2)}</td>
+      <td class="r" style="color:${efCol};font-weight:600">${v.eff_mult.toFixed(2)}×</td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<table class="vb-table" style="width:100%">
+    <thead><tr><th>Model</th><th class="r">WR200</th><th class="r">WR50</th><th class="r">Decay</th><th class="r">Eff×</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table><div style="font-size:10px;color:var(--muted);margin-top:4px">Baseline ${(d.baseline*100).toFixed(1)}%</div>`;
+}
+
+// ── Alert log ─────────────────────────────────────────────────
+async function loadAlertLog() {
+  const el = document.getElementById('alert-log-body');
+  if (!el) return;
+  const d = await fetchJSON('/api/alert-log?n=15');
+  if (!d || d.error) { el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  if (!d.alerts?.length) { el.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa có alert nào</span>'; return; }
+  const rows = d.alerts.map(a => {
+    const ts  = a.fired_at ? a.fired_at.slice(0,16).replace('T',' ') : '—';
+    const key = (a.key || '').replace(/_/g,' ');
+    const msg = (a.message || '').slice(0, 60) + ((a.message || '').length > 60 ? '…' : '');
+    return `<tr>
+      <td style="color:var(--muted);font-size:10px;white-space:nowrap">${ts}</td>
+      <td style="font-size:11px;font-weight:600;white-space:nowrap">${key}</td>
+      <td style="font-size:11px;color:var(--text)">${msg}</td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<table class="vb-table" style="width:100%">
+    <thead><tr><th>Thời gian</th><th>Loại</th><th>Nội dung</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 // ── Daily trend (last 7 days) ─────────────────────────────────
 async function loadDailyTrend() {
   const el = document.getElementById('daily-trend-body');
@@ -3189,6 +3325,10 @@ async function refreshAll() {
     loadDailyTrend(),
     loadWrDow(),
     loadSizeConfusion(),
+    loadSysHealth(),
+    loadPredTimeline(),
+    loadVoterHealth(),
+    loadAlertLog(),
   ]);
 }
 
