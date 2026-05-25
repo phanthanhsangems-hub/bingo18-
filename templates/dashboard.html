@@ -708,6 +708,15 @@ footer a:hover { opacity: 1; }
     </div>
   </div>
 
+  <!-- HOT COMBOS TODAY -->
+  <div class="card" id="hot-combos-card" style="margin-bottom:14px">
+    <div class="panel-ttl">
+      Bộ nóng hôm nay
+      <span id="hot-combos-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span>
+    </div>
+    <div id="hot-combos-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- COMBO COLD STREAKS -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Bộ 3 số chưa ra <span id="combo-cold-sub" style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></div>
@@ -1505,6 +1514,32 @@ async function loadMultiPreview() {
   card.style.display = '';
 }
 
+// ── loadHotCombosToday ───────────────────────────────────────
+async function loadHotCombosToday() {
+  const body = document.getElementById('hot-combos-body');
+  const sub  = document.getElementById('hot-combos-sub');
+  if (!body) return;
+  const d = await fetchJSON('/api/hot-combos-today');
+  if (!d || d.error) { body.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>'; return; }
+  if (!d.combos || d.combos.length === 0) {
+    body.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa có bộ nào ra ≥2 lần hôm nay</span>';
+    if (sub) sub.textContent = '';
+    return;
+  }
+  if (sub) sub.textContent = `· ${d.combos.length} bộ`;
+  const FIRE = ['', '🔥', '🔥🔥', '🔥🔥🔥'];
+  body.innerHTML = '<div class="cc-hot-row">' + d.combos.map(c => {
+    const nums = Array.isArray(c.numbers) ? c.numbers : JSON.parse(c.numbers);
+    const label = nums.join('-');
+    const fire  = FIRE[Math.min(c.count - 1, 3)];
+    const badgeCls = c.count >= 3 ? 'style="color:var(--red);font-weight:800"' : 'style="color:var(--gold)"';
+    return `<div class="cc-hot-chip" title="${label} ra ${c.count} lần hôm nay">
+      <span class="cc-name">${label}</span>
+      <span class="hf" ${badgeCls}>${fire} ×${c.count}</span>
+    </div>`;
+  }).join('') + '</div>';
+}
+
 // ── refreshAll ───────────────────────────────────────────────
 async function refreshAll() {
   countdownValue=30;
@@ -1520,6 +1555,7 @@ async function refreshAll() {
     loadDailyCard(),
     loadSizeDist(),
     loadVoterStats(),
+    loadHotCombosToday(),
   ]);
 }
 

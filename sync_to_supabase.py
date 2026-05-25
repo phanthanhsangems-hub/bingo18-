@@ -16,6 +16,7 @@ Cách dùng:
 """
 import argparse, logging, os, sys, time, re, threading, subprocess
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -319,6 +320,71 @@ def send_telegram(draw: dict):
         logger.warning(f"Telegram: {e}")
 
 
+def check_and_alert_hot_combo(conn, draw: dict, alerted: dict):
+    """
+    Sau mỗi insert, kiểm tra xem bộ số vừa ra đã ra ≥3 lần hôm nay chưa.
+    Nếu có và chưa alert hôm nay → gửi Telegram + ghi nhớ để tránh spam.
+    alerted: dict keyed by (date_vn, combo_key) → True
+    """
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+
+    nums = draw['numbers']
+    # sort để canonical key (3-4-4 == 4-3-4)
+    combo_key = "-".join(str(n) for n in sorted(nums))
+
+    try:
+        cur = conn.cursor()
+        # Count occurrences of any permutation of this multiset today
+        sorted_nums = sorted(nums)
+        cur.execute("""
+            SELECT COUNT(*) FROM draw_history
+            WHERE (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(numbers::jsonb) AS x)
+                  = %s::int[]
+              AND (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+        """, (sorted_nums,))
+        row = cur.fetchone()
+        cur.close()
+        count = row[0] if row else 0
+    except Exception as e:
+        logger.warning(f"check_hot_combo query: {e}")
+        return
+
+    if count < 3:
+        return
+
+    # Dùng ngày VN làm key để auto-reset hàng ngày
+    date_vn = datetime.now(timezone.utc).astimezone(
+        ZoneInfo('Asia/Ho_Chi_Minh')
+    ).strftime('%Y-%m-%d')
+    alert_key = (date_vn, combo_key)
+
+    if alerted.get(alert_key):
+        return  # đã alert rồi, bỏ qua
+
+    alerted[alert_key] = True
+    nums_str = " - ".join(str(n) for n in nums)
+    total = sum(nums)
+    cat   = 'NHO' if total <= 9 else ('HOA' if total <= 11 else 'LON')
+    fire  = '🔥' * min(count - 2, 3)
+    msg = (
+        f"{fire} BỘ NÓNG HÔM NAY {fire}\n"
+        f"🎯 {nums_str} ra lần thứ {count} hôm nay!\n"
+        f"📊 Tổng {total} | {cat}\n"
+        f"⚠️ Xác suất ra lại tiếp theo tăng cao — theo dõi sát!"
+    )
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT, "text": msg},
+            timeout=5
+        )
+        logger.info(f"🔥 Hot combo alert: {combo_key} ×{count} hôm nay")
+    except Exception as e:
+        logger.warning(f"Telegram hot_combo: {e}")
+
+
 # ══════════════════════════════════════════════════════════════
 #  FILL GAPS (GitHub source)
 # ══════════════════════════════════════════════════════════════
@@ -511,6 +577,7 @@ def mode_watch():
 
     FILL_GAPS_INTERVAL = 600  # 10 phút
     last_fill_time = 0
+    hot_combo_alerted: dict = {}  # (date_vn, combo_key) → True; tự reset theo ngày
 
     while True:
         try:
@@ -528,6 +595,7 @@ def mode_watch():
                         inserted += 1
                         logger.info(f"  ✅  #{draw['draw_id']} {draw['numbers']} tổng={draw.get('total')} {draw.get('size')} @ {now_utc}")
                         send_telegram(draw)
+                        check_and_alert_hot_combo(conn, draw, hot_combo_alerted)
 
                 # Trigger prediction sau khi có kỳ mới (non-blocking)
                 if inserted > 0:

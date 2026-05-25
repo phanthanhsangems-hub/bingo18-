@@ -4963,6 +4963,36 @@ def analytics_export():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Hot combos today ──────────────────────────────────────────
+@app.route('/api/hot-combos-today')
+@limiter.limit("60 per minute")
+def hot_combos_today():
+    """Return combos that appeared ≥2 times in current VN date, sorted by count desc."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+              (SELECT array_agg(x ORDER BY x::int) FROM jsonb_array_elements_text(numbers::jsonb) AS x) AS sorted_nums,
+              COUNT(*) AS cnt
+            FROM draw_history
+            WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            GROUP BY sorted_nums
+            HAVING COUNT(*) >= 2
+            ORDER BY cnt DESC, sorted_nums
+        """)
+        rows = cur.fetchall()
+        cur.close()
+        combos = []
+        for numbers, cnt in rows:
+            nums = json.loads(numbers) if isinstance(numbers, str) else numbers
+            combos.append({"numbers": nums, "count": int(cnt)})
+        return jsonify({"date": None, "combos": combos, "total": len(combos)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── Tiện ích dashboard ────────────────────────────────────────
 def _load_dashboard() -> str:
     # Chỉ dùng templates/dashboard.html (bingo18_page.html đã xóa - file cũ)
