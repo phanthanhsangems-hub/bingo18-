@@ -4528,8 +4528,9 @@ def backtest_models():
         finally:
             conn0.close()
 
+        n_range   = _p('n_range',   0)          # convenience: last N draws
         to_draw   = _p('to_draw',   max_draw)
-        from_draw = _p('from_draw', max(1, to_draw - 999))
+        from_draw = _p('from_draw', max(1, to_draw - (n_range if n_range > 0 else 999)))
         step      = max(1, _p('step', 1))
         win_sz    = max(100, _p('window_size', 1000))
 

@@ -830,8 +830,10 @@ def _run_sync_predictions(limit: int = 50):
 def mode_watch():
     logger.info(f"👀  Watch mode: fetch mỗi {FETCH_INTERVAL}s, fill_gaps mỗi 600s")
 
-    FILL_GAPS_INTERVAL = 600  # 10 phút
-    last_fill_time = 0
+    FILL_GAPS_INTERVAL    = 600  # 10 phút
+    MISSING_PRED_INTERVAL = 300  # 5 phút — #13 auto-retry missing predictions
+    last_fill_time    = 0
+    last_missing_time = 0
     hot_combo_alerted: dict = {}  # (date_vn, combo_key) → True; tự reset theo ngày
     streak_alerted:    dict = {}  # streak_key → True
     cold_alerted:      dict = {}  # num → last_alerted_draw_number
@@ -886,6 +888,29 @@ def mode_watch():
                         daemon=True,
                     ).start()
                 last_fill_time = now
+
+            # #13: auto-retry draws thiếu prediction mỗi 5 phút
+            if now - last_missing_time >= MISSING_PRED_INTERVAL:
+                try:
+                    cur_m = conn.cursor()
+                    cur_m.execute("""
+                        SELECT COUNT(*) FROM draw_history dh
+                        LEFT JOIN predictions p ON p.draw_number = dh.draw_number
+                        WHERE p.id IS NULL
+                          AND dh.draw_number > (SELECT MAX(draw_number) - 200 FROM draw_history)
+                    """)
+                    missing = cur_m.fetchone()[0] or 0
+                    cur_m.close()
+                    if missing > 0:
+                        logger.info("#13 auto-retry: %d kỳ thiếu prediction — sync...", missing)
+                        threading.Thread(
+                            target=_run_sync_predictions,
+                            args=(missing + 5,),
+                            daemon=True,
+                        ).start()
+                except Exception as e:
+                    logger.warning("missing_pred check: %s", e)
+                last_missing_time = now
 
             conn.close()
 

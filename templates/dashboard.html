@@ -406,6 +406,27 @@ circle.fill {
 .wrh-wr.cold { color:var(--red); }
 .wrh-n { font-size:10px; color:var(--muted); }
 
+/* ── CONFIDENCE TREND CHART ── */
+.ct-chart { width:100%; overflow-x:auto; }
+.ct-chart svg { display:block; }
+.ct-legend { display:flex; gap:14px; font-size:11px; margin-top:6px; flex-wrap:wrap; }
+.ct-legend span { display:flex; align-items:center; gap:4px; }
+.ct-dot { width:10px; height:4px; border-radius:2px; display:inline-block; }
+/* ── BACKTEST QUICK ── */
+.bt-controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+.bt-sel { background:rgba(255,255,255,.06); border:1px solid var(--border); border-radius:var(--rs); padding:6px 10px; color:var(--text); font-size:13px; cursor:pointer; }
+.bt-run { background:var(--cyan); color:#000; border:none; border-radius:var(--rs); padding:7px 18px; font-weight:700; font-size:13px; cursor:pointer; white-space:nowrap; transition:.15s; }
+.bt-run:disabled { opacity:.4; cursor:not-allowed; }
+.bt-result-table { width:100%; border-collapse:collapse; font-size:12px; margin-top:10px; }
+.bt-result-table th { color:var(--muted); font-weight:600; padding:4px 8px; border-bottom:1px solid var(--border); text-align:left; }
+.bt-result-table th:not(:first-child) { text-align:center; }
+.bt-result-table td { padding:5px 8px; border-bottom:1px solid rgba(255,255,255,.04); }
+.bt-result-table td:not(:first-child) { text-align:center; }
+.bt-wr-pos { color:var(--gold); font-weight:700; }
+.bt-wr-neg { color:var(--red); }
+/* ── EXPORT ── */
+.exp-btn { display:inline-flex; align-items:center; gap:6px; padding:8px 16px; border-radius:var(--rs); border:1px solid var(--border); background:rgba(255,255,255,.04); color:var(--text); font-size:13px; font-weight:600; text-decoration:none; cursor:pointer; transition:.15s; }
+.exp-btn:hover { background:rgba(255,255,255,.08); border-color:var(--cyan); color:var(--cyan); }
 /* ── HISTORY ── */
 .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .filter-btn {
@@ -802,6 +823,50 @@ footer a:hover { opacity: 1; }
       Nhập 3 chữ số 1-6 · VD: <b>356</b> hoặc <b>1 1 4</b> (số lặp được)
     </div>
     <div id="srch-result"></div>
+  </div>
+
+  <!-- CONFIDENCE TREND #12 -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Confidence Trend <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· rolling avg confidence vs WR thực tế</span></div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" data-n="500" onclick="setCtN(500,this)">500</button>
+        <button class="mwr-n-btn" data-n="1000" onclick="setCtN(1000,this)">1000</button>
+        <button class="mwr-n-btn" data-n="2000" onclick="setCtN(2000,this)">2000</button>
+      </div>
+    </div>
+    <div id="conf-trend-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- BACKTEST QUICK #11 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Backtest nhanh <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· so sánh model trên lịch sử</span></div>
+    <div class="bt-controls">
+      <select class="bt-sel" id="bt-range">
+        <option value="200">200 kỳ gần nhất</option>
+        <option value="500" selected>500 kỳ gần nhất</option>
+        <option value="1000">1000 kỳ gần nhất</option>
+      </select>
+      <button class="bt-run" id="bt-run-btn" onclick="runBacktest()">▶ Chạy Backtest</button>
+      <span id="bt-status" style="font-size:11px;color:var(--muted)"></span>
+    </div>
+    <div id="bt-result"></div>
+  </div>
+
+  <!-- EXPORT CSV #14 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Export dữ liệu</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
+      <a class="exp-btn" href="/api/analytics/export?format=csv&type=draws&limit=5000" download>
+        ⬇ Draws CSV <span style="font-size:10px;color:var(--muted)">(5000)</span>
+      </a>
+      <a class="exp-btn" href="/api/analytics/export?format=csv&type=predictions&limit=5000" download>
+        ⬇ Predictions CSV <span style="font-size:10px;color:var(--muted)">(5000)</span>
+      </a>
+      <a class="exp-btn" href="/api/analytics/export?format=json&type=draws&limit=1000">
+        { } Draws JSON
+      </a>
+    </div>
   </div>
 
   <!-- HISTORY -->
@@ -1649,6 +1714,122 @@ async function loadModelWr() {
   <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${Math.round(baseline*10)/10}% · ${d.n} kỳ gần nhất</div>`;
 }
 
+// ── loadConfTrend (#12) ──────────────────────────────────────
+let _ctN = 500;
+function setCtN(n, btn) {
+  _ctN = n;
+  document.querySelectorAll('[data-n]').forEach(b => {
+    if (b.closest('#conf-trend-body')?.parentElement || b.parentElement?.parentElement?.querySelector('#conf-trend-body'))
+      b.classList.remove('active');
+  });
+  // simpler: just refresh the btn siblings
+  btn.parentElement.querySelectorAll('.mwr-n-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  loadConfTrend();
+}
+
+async function loadConfTrend() {
+  const body = document.getElementById('conf-trend-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/confidence-trend?n=${_ctN}&batch=40`);
+  if (!d || d.error || !d.batches || !d.batches.length) {
+    body.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
+    return;
+  }
+  const batches = d.batches.filter(b => b.avg_conf != null);
+  if (!batches.length) { body.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa đủ dữ liệu</span>'; return; }
+
+  const W = 600, H = 120, PAD = {l:32, r:10, t:8, b:24};
+  const iW = W - PAD.l - PAD.r, iH = H - PAD.t - PAD.b;
+  const n  = batches.length;
+  const xS = i => PAD.l + (i / (n - 1 || 1)) * iW;
+
+  const confs = batches.map(b => b.avg_conf);
+  const wrs   = batches.map(b => b.avg_wr ?? 0);
+  const allV  = [...confs, ...wrs].filter(v => v != null);
+  const minV  = Math.max(0, Math.min(...allV) - 0.05);
+  const maxV  = Math.min(1, Math.max(...allV) + 0.05);
+  const yS = v => PAD.t + iH - ((v - minV) / (maxV - minV || 1)) * iH;
+
+  const pts = (arr) => arr.map((v,i) => `${xS(i).toFixed(1)},${yS(v).toFixed(1)}`).join(' ');
+
+  // y-axis labels
+  const yTicks = [minV, (minV+maxV)/2, maxV].map(v =>
+    `<text x="${PAD.l-4}" y="${yS(v).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9" dominant-baseline="middle">${Math.round(v*100)}%</text>`
+  ).join('');
+
+  // x-axis labels (first, mid, last)
+  const xLabels = [0, Math.floor(n/2), n-1].map(i =>
+    `<text x="${xS(i).toFixed(1)}" y="${H - PAD.b + 12}" text-anchor="middle" fill="#94a3b8" font-size="9">#${batches[i].draw_from}</text>`
+  ).join('');
+
+  const svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;font-family:inherit">
+    <polyline points="${pts(confs)}" fill="none" stroke="var(--cyan)" stroke-width="2" opacity=".85"/>
+    <polyline points="${pts(wrs)}"   fill="none" stroke="var(--gold)" stroke-width="2" opacity=".85" stroke-dasharray="4 2"/>
+    <line x1="${PAD.l}" y1="${yS(0.375).toFixed(1)}" x2="${W-PAD.r}" y2="${yS(0.375).toFixed(1)}" stroke="rgba(255,255,255,.15)" stroke-width="1" stroke-dasharray="3 3"/>
+    ${yTicks}${xLabels}
+  </svg>`;
+
+  body.innerHTML = `<div class="ct-chart">${svg}</div>
+  <div class="ct-legend">
+    <span><span class="ct-dot" style="background:var(--cyan)"></span>Avg Confidence</span>
+    <span><span class="ct-dot" style="background:var(--gold)"></span>Actual WR (SIZE)</span>
+    <span style="color:var(--muted)">── 37.5% baseline</span>
+  </div>`;
+}
+
+// ── runBacktest (#11) ────────────────────────────────────────
+async function runBacktest() {
+  const btn    = document.getElementById('bt-run-btn');
+  const status = document.getElementById('bt-status');
+  const result = document.getElementById('bt-result');
+  if (!btn || btn.disabled) return;
+  const nRange = parseInt(document.getElementById('bt-range').value) || 500;
+  btn.disabled = true;
+  status.textContent = `⏳ Đang chạy ${nRange} kỳ... (~20-40s)`;
+  result.innerHTML = '';
+  try {
+    const d = await (await fetch('/api/backtest', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({n_range: nRange, step:1, window_size:100}),
+    })).json();
+    if (d.error) throw new Error(d.error);
+    renderBacktestResult(d);
+    status.textContent = `✅ ${d.draws_tested} kỳ · #${d.from_draw}→#${d.to_draw}`;
+  } catch(e) {
+    status.textContent = '❌ ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderBacktestResult(d) {
+  const result = document.getElementById('bt-result');
+  if (!d.models) { result.innerHTML = '<span style="color:var(--muted)">Không có kết quả</span>'; return; }
+  const entries = Object.entries(d.models).sort((a,b) => b[1].win_rate - a[1].win_rate);
+  const maxWr = Math.max(...entries.map(([,m]) => m.win_rate));
+  const rows = entries.map(([name, m], i) => {
+    const wr  = (m.win_rate * 100).toFixed(1);
+    const vs  = m.vs_baseline >= 0 ? `+${(m.vs_baseline*100).toFixed(1)}` : (m.vs_baseline*100).toFixed(1);
+    const cls = m.win_rate === maxWr ? 'bt-wr-pos' : m.vs_baseline < -0.02 ? 'bt-wr-neg' : '';
+    const med = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '';
+    const bar = Math.round((m.win_rate / (maxWr||1)) * 80);
+    return `<tr>
+      <td>${med} <span style="font-size:11px">${name}</span></td>
+      <td><div style="display:flex;align-items:center;gap:4px"><div style="height:7px;width:${bar}px;background:var(--cyan);border-radius:4px;opacity:.7"></div></div></td>
+      <td class="${cls}">${wr}%</td>
+      <td style="font-size:11px;color:${m.vs_baseline>=0?'var(--gold)':'var(--red)'}">${vs}%</td>
+      <td class="bt-wr-neg" style="font-size:11px;color:var(--muted)">${m.wins}/${m.total}</td>
+    </tr>`;
+  }).join('');
+  result.innerHTML = `<table class="bt-result-table">
+    <thead><tr><th>Model</th><th>Bar</th><th>WR</th><th>vs Base</th><th>W/T</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline combo: ${(d.baseline*100).toFixed(1)}% · ${d.draws_tested} kỳ test</div>`;
+}
+
 // ── loadWrByHour ─────────────────────────────────────────────
 async function loadWrByHour() {
   const body = document.getElementById('wr-hour-body');
@@ -1726,6 +1907,7 @@ async function refreshAll() {
     loadHotCombosToday(),
     loadWrByHour(),
     loadModelWr(),
+    loadConfTrend(),
   ]);
 }
 
