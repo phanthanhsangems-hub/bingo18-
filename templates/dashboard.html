@@ -1132,6 +1132,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- DRAW HEATMAP #69 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Heatmap kỳ quay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ × 6 số · ô sáng = số xuất hiện</span></div>
+    <div id="draw-heatmap-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- SIZE SEQUENCE #70 + SUM ROLLING #71 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Chuỗi SIZE <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 60 kỳ gần nhất · W=win L=loss</span></div>
+      <div id="size-sequence-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Tổng rolling <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· sum 100 kỳ + MA10</span></div>
+      <div id="sum-rolling-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
   <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -2176,6 +2194,8 @@ function initSSE() {
         loadSizeStreak();
         loadNumberGap();
         loadVoterCurrent();
+        loadDrawHeatmap();
+        loadSizeSequence();
       }, 3000);
     } catch(_) {}
   };
@@ -3256,6 +3276,126 @@ async function loadPlRunning() {
     </svg>`;
 }
 
+// ── loadDrawHeatmap (#69) ─────────────────────────────────────
+async function loadDrawHeatmap() {
+  const body = document.getElementById('draw-heatmap-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/draw-heatmap');
+  if (!d || d.error || !d.draws?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  // Count how many times each number appeared across these draws
+  const freq = [0,0,0,0,0,0];
+  d.draws.forEach(r => r.grid.forEach((v,i) => { if(v) freq[i]++; }));
+  const maxFreq = Math.max(...freq, 1);
+  // Header row: numbers 1-6 with frequency bar
+  const headerCols = freq.map((f,i) => {
+    const pct = Math.round(f/maxFreq*100);
+    const col = pct >= 80 ? 'var(--gold)' : pct >= 50 ? 'var(--cyan)' : 'var(--muted)';
+    return `<div style="text-align:center">
+      <div style="font-size:10px;font-weight:700;color:${col};margin-bottom:2px">${i+1}</div>
+      <div style="width:16px;height:${Math.round(pct/100*16)}px;background:${col};opacity:.7;border-radius:2px;margin:0 auto"></div>
+      <div style="font-size:9px;color:var(--dim);margin-top:2px">${f}</div>
+    </div>`;
+  }).join('');
+  // Grid rows (newest first)
+  const rows = d.draws.map(r => {
+    const cells = r.grid.map((v,i) => {
+      if (!v) return `<div style="width:16px;height:16px;border-radius:3px;background:var(--border)"></div>`;
+      // color by number
+      const cols = ['var(--cyan)','var(--green)','var(--gold)','var(--magenta)','var(--purple)','var(--red)'];
+      return `<div style="width:16px;height:16px;border-radius:3px;background:${cols[i]};opacity:.85" title="${i+1}"></div>`;
+    }).join('');
+    return `<div style="display:flex;gap:4px;align-items:center;margin-bottom:2px">
+      <span style="font-size:9px;color:var(--dim);width:34px;text-align:right">#${r.draw}</span>
+      ${cells}
+      <span style="font-size:9px;color:var(--muted);margin-left:2px">${r.numbers.join(' ')}</span>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="overflow-x:auto">
+      <div style="display:flex;gap:4px;align-items:flex-end;margin-bottom:6px;padding-left:38px">${headerCols}</div>
+      <div>${rows}</div>
+    </div>`;
+}
+
+// ── loadSizeSequence (#70) ────────────────────────────────────
+async function loadSizeSequence() {
+  const body = document.getElementById('size-sequence-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/size-sequence');
+  if (!d || d.error || !d.sequence?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const COL  = {NHO:'var(--cyan)', HOA:'var(--gold)', LON:'var(--magenta)'};
+  const ABBR = {NHO:'N', HOA:'H', LON:'L'};
+  const seq = d.sequence;
+  const blocks = seq.map(s => {
+    const col = COL[s.size] || 'var(--dim)';
+    const border = s.win === true ? '2px solid var(--green)' : s.win === false ? '2px solid var(--red)' : '2px solid transparent';
+    const wl = s.win === true ? 'W' : s.win === false ? 'L' : '';
+    const wlCol = s.win === true ? 'var(--green)' : 'var(--red)';
+    return `<div style="display:inline-flex;flex-direction:column;align-items:center;margin:2px">
+      <div style="width:18px;height:18px;border-radius:4px;background:${col};opacity:.85;border:${border};display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#000">${ABBR[s.size]}</div>
+      <div style="font-size:8px;color:${wlCol};height:9px;line-height:9px">${wl}</div>
+    </div>`;
+  }).join('');
+  // Count stats
+  const wins = seq.filter(s => s.win === true).length;
+  const total = seq.filter(s => s.win !== null && s.win !== undefined).length;
+  const wrPct = total ? Math.round(wins/total*100) : '--';
+  const szCnt = {NHO:0,HOA:0,LON:0};
+  seq.forEach(s => { if(szCnt[s.size]!=null) szCnt[s.size]++; });
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap">
+      <span>WR ${wrPct}% (${wins}/${total})</span>
+      <span style="color:var(--cyan)">N:${szCnt.NHO}</span>
+      <span style="color:var(--gold)">H:${szCnt.HOA}</span>
+      <span style="color:var(--magenta)">L:${szCnt.LON}</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:0">${blocks}</div>`;
+}
+
+// ── loadSumRolling (#71) ──────────────────────────────────────
+async function loadSumRolling() {
+  const body = document.getElementById('sum-rolling-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/sum-rolling');
+  if (!d || d.error || !d.points?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const pts = d.points;
+  const W = 280, H = 72;
+  const minV = 3, maxV = 18, range = maxV - minV;
+  const xS = i => Math.round(i / (pts.length - 1) * W);
+  const yS = v => Math.round(H - (v - minV) / range * (H - 6) - 3);
+  // Sum dots (tiny circles)
+  const dots = pts.map((p, i) => p.sum != null
+    ? `<circle cx="${xS(i)}" cy="${yS(p.sum)}" r="1.2" fill="var(--dim)" opacity=".7"/>`
+    : '').join('');
+  // MA10 line
+  const maPts = pts.filter(p => p.ma != null);
+  const maPath = maPts.map((p, i) => {
+    const idx = pts.indexOf(p);
+    return `${i===0?'M':'L'}${xS(idx)},${yS(p.ma)}`;
+  }).join(' ');
+  // HOA zone (sum 10-11) reference band
+  const y10 = yS(11.5), y11 = yS(9.5);
+  // Reference lines
+  const avgY = d.avg ? yS(d.avg) : null;
+  body.innerHTML = `
+    <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px">
+      <span style="font-size:11px;color:var(--muted)">avg <span style="color:var(--text);font-weight:600">${d.avg}</span></span>
+      <span style="font-size:10px;color:var(--dim)">min ${d.min} · max ${d.max}</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block" preserveAspectRatio="none">
+      <rect x="0" y="${yS(11)}" width="${W}" height="${yS(10)-yS(11)}" fill="rgba(245,200,66,.08)"/>
+      ${avgY ? `<line x1="0" y1="${avgY}" x2="${W}" y2="${avgY}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4,3" opacity=".5"/>` : ''}
+      <line x1="0" y1="${yS(10.5)}" x2="${W}" y2="${yS(10.5)}" stroke="var(--gold)" stroke-width="1" opacity=".25"/>
+      ${dots}
+      <path d="${maPath}" fill="none" stroke="var(--cyan)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>
+    </svg>
+    <div style="font-size:9px;color:var(--dim);margin-top:3px;display:flex;justify-content:space-between">
+      <span>← ${pts[0]?.draw}</span>
+      <span style="color:var(--gold)">── HOA zone ──</span>
+      <span>${pts[pts.length-1]?.draw} →</span>
+    </div>`;
+}
+
 // ── loadWrBySize (#61) ───────────────────────────────────────
 async function loadWrBySize() {
   const body = document.getElementById('wr-by-size-body');
@@ -4182,6 +4322,9 @@ async function refreshAll() {
     loadPairToday(),
     loadVoterCurrent(),
     loadPlRunning(),
+    loadDrawHeatmap(),
+    loadSizeSequence(),
+    loadSumRolling(),
   ]);
 }
 

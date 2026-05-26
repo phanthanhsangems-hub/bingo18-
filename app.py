@@ -10017,6 +10017,111 @@ def streak_history():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/draw-heatmap')
+@limiter.limit("30 per minute")
+def draw_heatmap():
+    """40 kỳ gần nhất × 6 số: mỗi ô = 1 nếu số đó xuất hiện trong kỳ đó."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, numbers FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 40"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        draws = []
+        for draw_n, nums_raw in rows:
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else list(nums_raw or [])
+            except Exception: nums = []
+            nums_set = set(nums)
+            draws.append({
+                'draw': draw_n,
+                'numbers': sorted(nums),
+                'grid': [1 if i in nums_set else 0 for i in range(1, 7)],
+            })
+        return jsonify({'draws': draws, 'n': len(draws)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/size-sequence')
+@limiter.limit("30 per minute")
+def size_sequence():
+    """60 kỳ gần nhất: SIZE thực tế + W/L dự đoán majority_vote."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT dh.draw_number,
+                   dh.sum_value,
+                   pr.is_win_size,
+                   p.predicted_numbers
+            FROM (
+                SELECT draw_number, sum_value, numbers
+                FROM draw_history
+                ORDER BY draw_number DESC LIMIT 60
+            ) dh
+            LEFT JOIN predictions p
+                   ON p.draw_number = dh.draw_number
+                  AND p.model_name = 'majority_vote'
+            LEFT JOIN prediction_results pr
+                   ON pr.prediction_id = p.id
+            ORDER BY dh.draw_number ASC
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        result = []
+        for draw_n, s, is_win, pred_raw in rows:
+            s = s or 0
+            size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+            try: pred = json.loads(pred_raw) if isinstance(pred_raw, str) else (pred_raw or [])
+            except Exception: pred = []
+            ps = sum(pred) if pred else None
+            pred_size = ('HOA' if 10 <= ps <= 11 else ('NHO' if ps <= 9 else 'LON')) if ps else None
+            result.append({
+                'draw': draw_n,
+                'sum': s,
+                'size': size,
+                'pred_size': pred_size,
+                'win': is_win,
+            })
+        return jsonify({'sequence': result, 'n': len(result)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/sum-rolling')
+@limiter.limit("30 per minute")
+def sum_rolling():
+    """100 kỳ gần nhất: sum_value + 10-draw moving average."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, sum_value FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 100"
+        )
+        rows = list(reversed(cur.fetchall()))
+        conn.close()
+        points = []
+        win_size = 10
+        for i, (draw_n, s) in enumerate(rows):
+            window = [r[1] for r in rows[max(0, i - win_size + 1): i + 1] if r[1] is not None]
+            ma = round(sum(window) / len(window), 2) if window else None
+            points.append({'draw': draw_n, 'sum': s, 'ma': ma})
+        sums = [p['sum'] for p in points if p['sum'] is not None]
+        return jsonify({
+            'points': points,
+            'n': len(points),
+            'avg': round(sum(sums) / len(sums), 2) if sums else None,
+            'min': min(sums) if sums else None,
+            'max': max(sums) if sums else None,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading
