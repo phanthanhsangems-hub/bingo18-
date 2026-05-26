@@ -9510,6 +9510,60 @@ def bet_signal():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/sum-today')
+@limiter.limit("60 per minute")
+def sum_today():
+    """Phân bố tổng (3-18) trong các kỳ hôm nay, so sánh với 100 kỳ gần nhất."""
+    from collections import Counter
+    def _parse(raw):
+        try: return json.loads(raw) if isinstance(raw, str) else (raw or [])
+        except Exception: return []
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        # Today
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT numbers FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            """)
+        else:
+            cur.execute("SELECT numbers FROM draw_history WHERE date(draw_time)=date('now')")
+        today_rows = cur.fetchall()
+        # Last 100
+        cur.execute("SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT 100")
+        hist_rows = cur.fetchall()
+        conn.close()
+        def _count(rows):
+            c = Counter()
+            for (raw,) in rows:
+                nums = _parse(raw)
+                if nums: c[sum(nums)] += 1
+            return c
+        today_c = _count(today_rows)
+        hist_c  = _count(hist_rows)
+        n_today = sum(today_c.values()) or 1
+        n_hist  = sum(hist_c.values())  or 1
+        dist = []
+        for s in range(3, 19):
+            size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+            dist.append({
+                'sum': s,
+                'size': size,
+                'today': today_c.get(s, 0),
+                'today_pct': round(today_c.get(s, 0) / n_today * 100, 1),
+                'hist': hist_c.get(s, 0),
+                'hist_pct': round(hist_c.get(s, 0) / n_hist * 100, 1),
+            })
+        sums_today = [s for (raw,) in today_rows for nums in [_parse(raw)] if nums for s in [sum(nums)]]
+        avg = round(sum(sums_today)/len(sums_today), 2) if sums_today else None
+        mode_sum = today_c.most_common(1)[0][0] if today_c else None
+        return jsonify({'dist': dist, 'avg': avg, 'mode': mode_sum, 'n': len(today_rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

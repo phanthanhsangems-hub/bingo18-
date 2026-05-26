@@ -786,6 +786,11 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
         <div class="vb-adaptive" id="vb-adaptive"></div>
       </div>
 
+      <div id="last-draw-result" style="display:none;margin:8px 0 4px;padding:8px;background:var(--card-bg);border:1px solid var(--border);border-radius:6px;font-size:12px">
+        <div style="color:var(--muted);font-size:10px;margin-bottom:4px">3 kỳ vừa ra</div>
+        <div id="last-draw-rows"></div>
+      </div>
+
       <div class="wl-sect">
         <div class="wl-lbl">20 kỳ gần nhất (trái = cũ hơn)</div>
         <div id="wl-bar">---</div>
@@ -1091,6 +1096,12 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <div class="panel-ttl">W/L Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thắng/thua liên tiếp</span></div>
       <div id="wl-streak-body"><span class="loading">Đang tải</span></div>
     </div>
+  </div>
+
+  <!-- SUM TODAY #58 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Phân bố tổng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· sum 3-18 vs 100 kỳ gần nhất</span></div>
+    <div id="sum-today-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- REPEAT STATS #54 + TODAY DRAWS #55 -->
@@ -3008,6 +3019,39 @@ async function loadNumberHotToday() {
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
 }
 
+// ── loadSumToday (#58) ───────────────────────────────────────
+async function loadSumToday() {
+  const body = document.getElementById('sum-today-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/sum-today');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const maxToday = Math.max(...(d.dist||[]).map(x=>x.today)) || 1;
+  const maxHist  = Math.max(...(d.dist||[]).map(x=>x.hist))  || 1;
+  const bars = (d.dist||[]).map(x => {
+    const col = `var(--${SC[x.size]||'muted'})`;
+    const todayW = Math.round(x.today / maxToday * 100);
+    const histW  = Math.round(x.hist  / maxHist  * 100);
+    const hot = x.today === Math.max(...d.dist.map(v=>v.today)) && x.today > 0;
+    return `<div style="display:flex;align-items:center;gap:4px;margin-bottom:3px">
+      <div style="width:20px;text-align:right;font-size:10px;color:${hot?col:'var(--muted)'};font-weight:${hot?700:400}">${x.sum}</div>
+      <div style="flex:1;position:relative;height:12px">
+        <div style="position:absolute;width:${histW}%;height:100%;background:rgba(148,163,184,.2);border-radius:2px"></div>
+        <div style="position:absolute;width:${todayW}%;height:100%;background:${col};opacity:.85;border-radius:2px"></div>
+      </div>
+      <div style="width:24px;font-size:10px;color:var(--muted);text-align:right">${x.today}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;gap:16px;font-size:11px;margin-bottom:8px">
+      <span>Avg tổng: <b style="color:var(--text)">${d.avg??'-'}</b></span>
+      <span>Mode: <b style="color:var(--gold)">${d.mode??'-'}</b></span>
+      <span style="color:var(--muted)">${d.n} kỳ hôm nay</span>
+      <span style="margin-left:auto;font-size:10px;color:var(--muted)">■ lịch sử · ▇ hôm nay</span>
+    </div>
+    ${bars}`;
+}
+
 // ── loadRepeatStats (#54) ────────────────────────────────────
 async function loadRepeatStats() {
   const body = document.getElementById('repeat-stats-body');
@@ -3041,6 +3085,21 @@ async function loadTodayDraws() {
   if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
   const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
   const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  // SIZE breakdown summary
+  const szCount = {NHO:0, HOA:0, LON:0};
+  let sumTotal = 0, sumN = 0;
+  (d.draws||[]).forEach(r => {
+    if (szCount[r.size] !== undefined) szCount[r.size]++;
+    const s = (r.numbers||[]).reduce((a,b)=>a+b,0);
+    if (s > 0) { sumTotal += s; sumN++; }
+  });
+  const tot = d.total || 1;
+  const summaryRow = `<div style="display:flex;gap:8px;font-size:11px;padding:6px 0;border-bottom:1px solid var(--border);margin-bottom:6px;flex-wrap:wrap">
+    <span class="cyan">${szCount.NHO} NHỎ (${Math.round(szCount.NHO/tot*100)}%)</span>
+    <span class="gold">${szCount.HOA} HÒA (${Math.round(szCount.HOA/tot*100)}%)</span>
+    <span class="magenta">${szCount.LON} LỚN (${Math.round(szCount.LON/tot*100)}%)</span>
+    <span style="color:var(--muted);margin-left:auto">Avg tổng: ${sumN?((sumTotal/sumN).toFixed(1)):'-'}</span>
+  </div>`;
   if (sub) {
     const wr = d.wr != null ? (d.wr*100).toFixed(0)+'% WR · ' : '';
     sub.textContent = `${wr}${d.total} kỳ · ${d.repeat_pct}% lặp`;
@@ -3048,20 +3107,22 @@ async function loadTodayDraws() {
   const rows = (d.draws || []).map(r => {
     const sz = r.size || '';
     const psz = r.pred_size || '';
-    const rep = r.has_repeat ? '<span style="color:var(--gold);font-size:10px">●</span>' : '';
+    const rep = r.has_repeat ? '<span style="color:var(--gold);font-size:10px" title="số lặp">●</span>' : '';
+    const tri = r.numbers && r.numbers.length===3 && new Set(r.numbers).size===1
+      ? '<span style="color:var(--magenta);font-size:10px" title="triple">■</span>' : '';
     const wc = r.is_win === null || r.is_win === undefined
       ? '<span style="color:var(--muted)">—</span>'
       : r.is_win ? '<span style="color:var(--green);font-weight:700">W</span>'
                  : '<span style="color:var(--red)">L</span>';
     return `<tr>
       <td style="color:var(--muted);font-size:10px">${r.draw_time||''}</td>
-      <td style="font-weight:600">${rep}${(r.numbers||[]).join(' ')}</td>
+      <td style="font-weight:600">${tri||rep}${(r.numbers||[]).join(' ')}</td>
       <td><span class="${SC[sz]||''}">${SL[sz]||sz}</span></td>
       <td><span class="${SC[psz]||''}" style="font-size:10px">${SL[psz]||'—'}</span></td>
       <td style="text-align:center">${wc}</td>
     </tr>`;
   }).join('');
-  body.innerHTML = `<div style="max-height:260px;overflow-y:auto">
+  body.innerHTML = summaryRow + `<div style="max-height:220px;overflow-y:auto">
     <table class="vb-table" style="width:100%;font-size:11px">
       <thead><tr><th>Giờ</th><th>Số</th><th>Size</th><th>Pred</th><th>W</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -3106,6 +3167,27 @@ async function loadRecentOutcomes() {
   if (!d || d.error || !d.draws) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
   const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
   const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  // Populate "3 kỳ vừa ra" panel in the prediction card
+  const ldrPanel = document.getElementById('last-draw-result');
+  const ldrRows  = document.getElementById('last-draw-rows');
+  if (ldrPanel && ldrRows && d.draws.length) {
+    const last3 = d.draws.slice(0, 3);
+    ldrRows.innerHTML = last3.map(r => {
+      const sz = r.size || '';
+      const col = SC[sz] || '';
+      const nums = (r.numbers||[]).join('-');
+      const tri = r.numbers && new Set(r.numbers).size===1 ? ' ■' : '';
+      const rep = r.numbers && r.numbers.length > new Set(r.numbers).size && new Set(r.numbers).size>1 ? ' ●' : '';
+      const wc = r.is_win === true ? ' <span style="color:var(--green)">W</span>'
+               : r.is_win === false ? ' <span style="color:var(--red)">L</span>' : '';
+      return `<div style="display:flex;align-items:center;gap:6px;padding:2px 0">
+        <span style="color:var(--muted);font-size:10px;width:36px">#${r.draw_number}</span>
+        <span style="font-weight:700;letter-spacing:1px">${nums}${tri||rep}</span>
+        <span class="${col}" style="font-size:10px">${SL[sz]||sz}</span>${wc}
+      </div>`;
+    }).join('');
+    ldrPanel.style.display = '';
+  }
   const rows = d.draws.map(r => {
     const sz = r.size || '';
     const psz = r.pred_size || '';
@@ -3666,6 +3748,7 @@ async function refreshAll() {
     loadRepeatStats(),
     loadTodayDraws(),
     loadNumberHotToday(),
+    loadSumToday(),
   ]);
   // Nhóm 3: phân tích nặng — load sau
   await Promise.allSettled([
