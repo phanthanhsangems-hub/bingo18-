@@ -521,35 +521,34 @@ def pwa_manifest():
 @app.route('/sw.js')
 def service_worker():
     sw = r"""
-const CACHE = 'bingo18-sw-v3';
+const CACHE = 'bingo18-sw-v4';
 
-self.addEventListener('install', e => {
-  self.skipWaiting();
-});
+self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+    Promise.all(keys.map(k => caches.delete(k)))
   ));
   self.clients.claim();
 });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  // API calls: network-only, return {} on failure
-  if (url.pathname.startsWith('/api/')) {
-    e.respondWith(fetch(e.request).catch(() => new Response('{}', {headers:{'Content-Type':'application/json'}})));
+  // Dashboard + API: always network-only, never cache
+  if (url.pathname === '/' || url.pathname.startsWith('/api/')) {
+    e.respondWith(
+      fetch(e.request).catch(() =>
+        url.pathname.startsWith('/api/')
+          ? new Response('{}', {headers:{'Content-Type':'application/json'}})
+          : new Response('Đang kết nối lại...', {headers:{'Content-Type':'text/html'}})
+      )
+    );
     return;
   }
-  // Shell + all other: network-first, update cache, fall back to cache
-  e.respondWith(
-    fetch(e.request).then(r => {
-      if (r.ok) {
-        const clone = r.clone();
-        caches.open(CACHE).then(c => c.put(e.request, clone));
-      }
-      return r;
-    }).catch(() => caches.match(e.request))
-  );
+  // Static assets (icons, manifest): cache-first
+  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(res => {
+    if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
+    return res;
+  })));
 });
 self.addEventListener('push', e => {
   const d = e.data?.json() || {};
