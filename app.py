@@ -9708,23 +9708,22 @@ def wr_by_size():
         conn = db.get_connection()
         cur  = conn.cursor()
         cur.execute("""
-            SELECT sub.pred_size, COUNT(*) AS n,
-                   SUM(CASE WHEN sub.is_win THEN 1 ELSE 0 END) AS wins
+            SELECT
+                CASE WHEN arr_sum BETWEEN 10 AND 11 THEN 'HOA'
+                     WHEN arr_sum <= 9 THEN 'NHO'
+                     ELSE 'LON' END AS pred_size,
+                COUNT(*) AS n,
+                SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END) AS wins
             FROM (
-                SELECT
-                    CASE
-                        WHEN SUM(elem::int) BETWEEN 10 AND 11 THEN 'HOA'
-                        WHEN SUM(elem::int) <= 9 THEN 'NHO'
-                        ELSE 'LON'
-                    END AS pred_size,
-                    pr.is_win_size AS is_win
+                SELECT p.id,
+                       (SELECT SUM(v::int)
+                        FROM json_array_elements_text(p.predicted_numbers::json) v) AS arr_sum
                 FROM predictions p
-                JOIN prediction_results pr ON pr.prediction_id = p.id,
-                     json_array_elements_text(p.predicted_numbers::json) AS elem
                 WHERE p.model_name = 'majority_vote'
                 ORDER BY p.draw_number DESC LIMIT 500
             ) sub
-            GROUP BY sub.pred_size
+            JOIN prediction_results pr ON pr.prediction_id = sub.id
+            GROUP BY pred_size
         """ if USE_POSTGRES else """
             SELECT pred_size, COUNT(*) n, SUM(is_win) wins
             FROM (
