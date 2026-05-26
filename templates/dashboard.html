@@ -769,6 +769,14 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
           <div class="k">Streak</div>
           <div class="v" id="streak-badge">-</div>
         </div>
+        <div class="mi" id="wl-streak-wrap" style="display:none">
+          <div class="k">W/L</div>
+          <div class="v" id="wl-streak-badge">-</div>
+        </div>
+        <div class="mi">
+          <div class="k">Kỳ trước</div>
+          <div class="v cyan" id="last-draw-ago">--</div>
+        </div>
       </div>
 
       <div id="vote-breakdown-panel" style="display:none">
@@ -1061,10 +1069,16 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- SIZE STREAK #51 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">SIZE Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· liên tiếp cùng nhóm</span></div>
-    <div id="size-streak-body"><span class="loading">Đang tải</span></div>
+  <!-- SIZE STREAK #51 + WL STREAK #53 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">SIZE Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· liên tiếp cùng nhóm</span></div>
+      <div id="size-streak-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">W/L Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thắng/thua liên tiếp</span></div>
+      <div id="wl-streak-body"><span class="loading">Đang tải</span></div>
+    </div>
   </div>
 
   <!-- RECENT OUTCOMES #52 -->
@@ -1480,7 +1494,14 @@ async function loadHealth() {
       }
       if (sync.last_draw_time) {
         const ms=new Date(sync.last_draw_time).getTime();
-        if (!isNaN(ms)) _nextDrawTime=ms+6*60*1000;
+        if (!isNaN(ms)) {
+          _nextDrawTime=ms+6*60*1000;
+          const agoEl=document.getElementById('last-draw-ago');
+          if (agoEl) {
+            const ago=Math.round((Date.now()-ms)/60000);
+            agoEl.textContent=ago<=0?'<1p':ago+'p trước';
+          }
+        }
       }
     }
   } catch(_) {}
@@ -2912,6 +2933,36 @@ async function loadSizeStreak() {
     <div>${dots}</div>`;
 }
 
+// ── loadWlStreak (#53) ───────────────────────────────────────
+async function loadWlStreak() {
+  const body = document.getElementById('wl-streak-body');
+  const wrap = document.getElementById('wl-streak-wrap');
+  const badge = document.getElementById('wl-streak-badge');
+  const d = await fetchJSON('/api/wl-streak');
+  if (!d || d.error) {
+    if (body) body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>';
+    return;
+  }
+  const isWin = d.result === 'WIN';
+  const len = d.streak_len || 0;
+  const fire = isWin ? (len >= 7 ? '🔥🔥🔥' : len >= 5 ? '🔥🔥' : len >= 3 ? '🔥' : '') : (len >= 5 ? '❄️❄️' : len >= 3 ? '❄️' : '');
+  const col = isWin ? 'var(--green)' : 'var(--red)';
+  const label = isWin ? 'WIN' : 'LOSS';
+  if (badge) { badge.textContent=`${fire} ${label} ×${len}`; badge.className='v '+(isWin?'good':'warn'); }
+  if (wrap) wrap.style.display='';
+  if (!body) return;
+  const dots = (d.recent || []).slice(0,20).map(r =>
+    `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${r.win?'var(--green)':'var(--red)'};margin:1px"></span>`
+  ).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="font-size:26px;font-weight:700;color:${col}">${fire} ${label}</div>
+      <div style="font-size:20px;font-weight:700;color:var(--text)">×${len} <span style="font-size:12px;color:var(--muted);font-weight:400">kỳ liên tiếp</span></div>
+    </div>
+    <div style="margin-top:10px;font-size:11px;color:var(--muted);margin-bottom:4px">20 kỳ gần nhất:</div>
+    <div>${dots}</div>`;
+}
+
 // ── loadRecentOutcomes (#52) ──────────────────────────────────
 async function loadRecentOutcomes() {
   const body = document.getElementById('recent-outcomes-body');
@@ -3455,6 +3506,7 @@ async function refreshAll() {
     loadStatistics(),
     loadTodayWr(),
     loadStreakBadge(),
+    loadWlStreak(),
     loadSysHealth(),
     loadPredictions(),
   ]);

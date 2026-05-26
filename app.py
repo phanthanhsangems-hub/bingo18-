@@ -9162,6 +9162,37 @@ def size_streak():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/wl-streak')
+@limiter.limit("60 per minute")
+def wl_streak():
+    """Win/Loss streak hiện tại từ majority_vote predictions."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.draw_number, pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.model_name = 'majority_vote'
+            ORDER BY p.draw_number DESC LIMIT 50
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return jsonify({'result': None, 'streak_len': 0, 'recent': []})
+        last_win = rows[0][1]
+        streak = 0
+        for _, w in rows:
+            if w == last_win:
+                streak += 1
+            else:
+                break
+        recent = [{'draw_number': r[0], 'win': r[1]} for r in rows[:20]]
+        return jsonify({'result': 'WIN' if last_win else 'LOSS', 'streak_len': streak, 'recent': recent})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading
