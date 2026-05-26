@@ -9475,14 +9475,14 @@ def bet_signal():
         else:
             signals.append({'label': 'Streak', 'value': ('WIN' if is_win_streak else 'LOSS') + f' ×{wl_streak}', 'sign': '='})
 
-        # Signal 4: confidence vs avg
-        conf_delta = latest_conf - avg_conf
-        if conf_delta >= 0.08:
-            score += 10; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '+'})
-        elif conf_delta <= -0.08:
-            score -= 10; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '-'})
+        # Signal 4: confidence bucket (MED 50-65% is sweet spot, HIGH >65% NOT better)
+        if 0.50 <= latest_conf < 0.65:
+            score += 15; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}% MED', 'sign': '+'})
+        elif latest_conf < 0.50:
+            score -= 12; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}% LOW', 'sign': '-'})
         else:
-            signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '='})
+            # HIGH conf (>65%): WR=38.6% historically — only slight positive vs baseline
+            score += 3; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}% HIGH', 'sign': '='})
 
         score = max(0, min(100, score))
         if score >= 75:
@@ -9505,6 +9505,105 @@ def bet_signal():
             'is_win_streak': is_win_streak,
             'confidence': round(latest_conf, 4),
             'avg_conf': round(avg_conf, 4),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/voter-current')
+@limiter.limit("60 per minute")
+def voter_current():
+    """Vote breakdown của kỳ dự đoán gần nhất (majority_vote)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT draw_number, predicted_numbers, confidence, vote_breakdown
+            FROM predictions
+            WHERE model_name = 'majority_vote'
+            ORDER BY draw_number DESC LIMIT 1
+        """)
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return jsonify({'error': 'no data'})
+        draw_n, pred_raw, conf, vb_raw = row
+        try: pred = json.loads(pred_raw) if isinstance(pred_raw, str) else (pred_raw or [])
+        except Exception: pred = []
+        try:
+            vb = json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+        except Exception: vb = {}
+        detail = vb.get('all_votes_detail', {})
+        tally  = vb.get('size_tally', {})
+        weights_ema = vb.get('size_weights_ema', {})
+        voters = []
+        for name, v in detail.items():
+            voters.append({
+                'name': name,
+                'size': v.get('size'),
+                'conf': round(float(v.get('conf', 0)), 3),
+                'eff_w_pct': round(float(v.get('eff_w_pct', 0)), 1),
+                'winner': v.get('winner', False),
+                'streak': v.get('streak', 0),
+                'decay': round(float(v.get('decay', 1)), 2),
+            })
+        voters.sort(key=lambda x: -x['eff_w_pct'])
+        s = sum(pred)
+        pred_size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+        return jsonify({
+            'draw_number': draw_n,
+            'predicted_numbers': pred,
+            'predicted_size': pred_size,
+            'confidence': round(float(conf), 4) if conf else None,
+            'voters': voters,
+            'size_tally': tally,
+            'size_weights_ema': {k: round(float(v), 3) for k, v in weights_ema.items()},
+            'majority_count': vb.get('majority_count'),
+            'total_models': vb.get('total_models'),
+            'markov_abstained': vb.get('markov_abstained', False),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/pl-running')
+@limiter.limit("30 per minute")
+def pl_running():
+    """Cumulative P/L (±1 per kỳ) nếu theo đúng dự đoán majority_vote — 200 kỳ gần nhất."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.draw_number, pr.is_win_size, p.confidence
+            FROM (
+                SELECT id, draw_number, confidence FROM predictions
+                WHERE model_name = 'majority_vote'
+                ORDER BY draw_number DESC LIMIT 200
+            ) p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            ORDER BY p.draw_number ASC
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        cumulative = 0
+        points = []
+        for draw_n, is_win, conf in rows:
+            cumulative += 1 if is_win else -1
+            points.append({
+                'draw': draw_n,
+                'pl': cumulative,
+                'win': is_win,
+                'conf': round(float(conf), 3) if conf else None,
+            })
+        wins   = sum(1 for r in rows if r[1])
+        losses = sum(1 for r in rows if not r[1])
+        return jsonify({
+            'points': points,
+            'final_pl': cumulative,
+            'wins': wins,
+            'losses': losses,
+            'n': len(rows),
+            'wr': round(wins / len(rows), 4) if rows else None,
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500

@@ -1120,6 +1120,18 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="pair-today-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- VOTER CURRENT #67 + P/L RUNNING #68 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Vote hiện tại <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· các model đang vote gì</span></div>
+      <div id="voter-current-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">P/L tích lũy <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ±1 theo majority_vote · 200 kỳ</span></div>
+      <div id="pl-running-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
   <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -2163,6 +2175,7 @@ function initSSE() {
         loadRepeatStats();
         loadSizeStreak();
         loadNumberGap();
+        loadVoterCurrent();
       }, 3000);
     } catch(_) {}
   };
@@ -3176,6 +3189,73 @@ async function loadPairToday() {
     </div>`;
 }
 
+// ── loadVoterCurrent (#67) ───────────────────────────────────
+async function loadVoterCurrent() {
+  const body = document.getElementById('voter-current-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/voter-current');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const COL = {NHO:'var(--cyan)', HOA:'var(--gold)', LON:'var(--magenta)'};
+  const LBL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const maxW = Math.max(...(d.voters||[]).map(v => v.eff_w_pct), 1);
+  const rows = (d.voters||[]).map(v => {
+    const col = COL[v.size] || 'var(--dim)';
+    const barW = Math.round(v.eff_w_pct / maxW * 100);
+    const star = v.winner ? '<span style="color:var(--gold)">★</span>' : '<span style="opacity:0">★</span>';
+    return `<div style="display:flex;align-items:center;gap:5px;padding:3px 0;border-bottom:1px solid var(--border)">
+      ${star}
+      <span style="width:72px;font-size:10px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${v.name}">${v.name}</span>
+      <span style="width:26px;font-size:10px;font-weight:700;color:${col}">${LBL[v.size]||'?'}</span>
+      <div style="flex:1;background:var(--border);border-radius:2px;height:8px;overflow:hidden">
+        <div style="width:${barW}%;height:100%;background:${col};opacity:.8;border-radius:2px"></div>
+      </div>
+      <span style="font-size:10px;color:var(--muted);width:30px;text-align:right">${v.eff_w_pct}%</span>
+    </div>`;
+  }).join('');
+  const tally = d.size_tally || {};
+  const tallyStr = Object.entries(tally).sort(([,a],[,b])=>b-a).map(([sz,n])=>`<span style="color:${COL[sz]||'var(--muted)'}">${LBL[sz]||sz} ${n}</span>`).join(' · ');
+  const majority = d.majority_count != null ? `${d.majority_count}/${d.total_models} models` : '';
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:4px">
+      <div style="font-size:11px">${tallyStr}</div>
+      <div style="font-size:10px;color:var(--muted)">${majority} · kỳ #${d.draw_number}</div>
+    </div>
+    ${rows}`;
+}
+
+// ── loadPlRunning (#68) ───────────────────────────────────────
+async function loadPlRunning() {
+  const body = document.getElementById('pl-running-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/pl-running');
+  if (!d || d.error || !d.points?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const pts = d.points;
+  const values = pts.map(p => p.pl);
+  const minV = Math.min(...values, 0);
+  const maxV = Math.max(...values, 0);
+  const range = maxV - minV || 1;
+  const W = 280, H = 70;
+  const xS = i => Math.round(i / (pts.length - 1) * W);
+  const yS = v => Math.round(H - (v - minV) / range * (H - 4) - 2);
+  const pathD = pts.map((p, i) => `${i===0?'M':'L'}${xS(i)},${yS(p.pl)}`).join(' ');
+  const fillD = `${pathD} L${W},${yS(0)} L0,${yS(0)} Z`;
+  const lineCol = d.final_pl >= 0 ? 'var(--green)' : 'var(--red)';
+  const fillCol = d.final_pl >= 0 ? 'rgba(0,224,122,0.12)' : 'rgba(255,71,87,0.10)';
+  const zeroY = yS(0);
+  const sign = d.final_pl >= 0 ? '+' : '';
+  const wrPct = d.wr != null ? Math.round(d.wr*100) : '--';
+  body.innerHTML = `
+    <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:8px">
+      <span style="font-size:24px;font-weight:700;color:${lineCol}">${sign}${d.final_pl}</span>
+      <span style="font-size:10px;color:var(--muted)">${d.n} kỳ · WR ${wrPct}% · W${d.wins}/L${d.losses}</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block" preserveAspectRatio="none">
+      <line x1="0" y1="${zeroY}" x2="${W}" y2="${zeroY}" stroke="var(--dim)" stroke-width="1" stroke-dasharray="4,3"/>
+      <path d="${fillD}" fill="${fillCol}" stroke="none"/>
+      <path d="${pathD}" fill="none" stroke="${lineCol}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>`;
+}
+
 // ── loadWrBySize (#61) ───────────────────────────────────────
 async function loadWrBySize() {
   const body = document.getElementById('wr-by-size-body');
@@ -4100,6 +4180,8 @@ async function refreshAll() {
     loadConfBuckets(),
     loadStreakHistory(),
     loadPairToday(),
+    loadVoterCurrent(),
+    loadPlRunning(),
   ]);
 }
 
