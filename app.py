@@ -9652,6 +9652,147 @@ def sum_today():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/combo-hot-today')
+@limiter.limit("60 per minute")
+def combo_hot_today():
+    """Bộ số nào ra nhiều lần nhất hôm nay + bộ chưa ra hôm nay."""
+    from collections import Counter
+    from itertools import combinations_with_replacement
+    def _size(s):
+        return 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT numbers FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                ORDER BY draw_number DESC
+            """)
+        else:
+            cur.execute("SELECT numbers FROM draw_history WHERE date(draw_time)=date('now') ORDER BY draw_number DESC")
+        rows = cur.fetchall()
+        conn.close()
+        cnt = Counter()
+        for (raw,) in rows:
+            try: nums = json.loads(raw) if isinstance(raw, str) else (raw or [])
+            except Exception: nums = []
+            key = tuple(sorted(nums))
+            if len(key) == 3:
+                cnt[key] += 1
+        all_combos = set(combinations_with_replacement(range(1, 7), 3))
+        seen_today = set(cnt.keys())
+        not_seen   = sorted(all_combos - seen_today)
+        hot = [{'combo': list(k), 'count': v, 'size': _size(sum(k)),
+                'is_triple': len(set(k)) == 1, 'is_pair': len(set(k)) == 2}
+               for k, v in cnt.most_common(15)]
+        cold_today = [{'combo': list(k), 'size': _size(sum(k)),
+                       'is_triple': len(set(k)) == 1, 'is_pair': len(set(k)) == 2}
+                      for k in not_seen[:20]]
+        return jsonify({
+            'hot': hot,
+            'not_seen_today': cold_today,
+            'total_draws': len(rows),
+            'unique_combos_today': len(seen_today),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/wr-by-size')
+@limiter.limit("30 per minute")
+def wr_by_size():
+    """WR lịch sử khi model dự đoán mỗi SIZE (NHO/HOA/LON) — 500 kỳ gần nhất."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT sub.pred_size, COUNT(*) AS n,
+                   SUM(CASE WHEN sub.is_win THEN 1 ELSE 0 END) AS wins
+            FROM (
+                SELECT
+                    CASE
+                        WHEN SUM(elem::int) BETWEEN 10 AND 11 THEN 'HOA'
+                        WHEN SUM(elem::int) <= 9 THEN 'NHO'
+                        ELSE 'LON'
+                    END AS pred_size,
+                    pr.is_win_size AS is_win
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id,
+                     json_array_elements_text(p.predicted_numbers::json) AS elem
+                WHERE p.model_name = 'majority_vote'
+                ORDER BY p.draw_number DESC LIMIT 500
+            ) sub
+            GROUP BY sub.pred_size
+        """ if USE_POSTGRES else """
+            SELECT pred_size, COUNT(*) n, SUM(is_win) wins
+            FROM (
+                SELECT p.predicted_numbers, pr.is_win_size AS is_win,
+                       CASE WHEN json_extract(p.predicted_numbers,'$[0]')+
+                                 json_extract(p.predicted_numbers,'$[1]')+
+                                 json_extract(p.predicted_numbers,'$[2]') BETWEEN 10 AND 11 THEN 'HOA'
+                            WHEN json_extract(p.predicted_numbers,'$[0]')+
+                                 json_extract(p.predicted_numbers,'$[1]')+
+                                 json_extract(p.predicted_numbers,'$[2]') <= 9 THEN 'NHO'
+                            ELSE 'LON' END AS pred_size
+                FROM predictions p JOIN prediction_results pr ON pr.prediction_id=p.id
+                WHERE p.model_name='majority_vote'
+                ORDER BY p.draw_number DESC LIMIT 500
+            ) sub GROUP BY pred_size
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        result = {}
+        for sz, n, wins in rows:
+            result[sz] = {'n': n, 'wins': wins, 'wr': round(wins / n, 4) if n else 0}
+        return jsonify({'sizes': result, 'window': 500})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/hourly-today')
+@limiter.limit("30 per minute")
+def hourly_today():
+    """WR theo giờ hôm nay (VN time) — số kỳ và win rate mỗi giờ."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT EXTRACT(HOUR FROM d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh') AS hr,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END) AS wins
+                FROM draw_history d
+                LEFT JOIN predictions p
+                  ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE (d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                GROUP BY hr ORDER BY hr
+            """)
+        else:
+            cur.execute("""
+                SELECT strftime('%H', d.draw_time) AS hr, COUNT(*) AS total,
+                       SUM(pr.is_win_size) AS wins
+                FROM draw_history d
+                LEFT JOIN predictions p ON p.draw_number=d.draw_number AND p.model_name='majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id=p.id
+                WHERE date(d.draw_time)=date('now')
+                GROUP BY hr ORDER BY hr
+            """)
+        rows = cur.fetchall()
+        conn.close()
+        hours = []
+        for hr, total, wins in rows:
+            wins = wins or 0
+            wr = round(wins / total, 3) if total else None
+            hours.append({'hour': int(hr), 'total': total, 'wins': wins, 'wr': wr})
+        return jsonify({'hours': hours})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

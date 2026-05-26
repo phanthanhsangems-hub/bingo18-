@@ -1102,6 +1102,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">WR theo SIZE dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 500 kỳ gần nhất</span></div>
+      <div id="wr-by-size-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">WR theo giờ hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· win rate mỗi giờ</span></div>
+      <div id="hourly-today-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
+  <!-- COMBO HOT TODAY #63 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Bộ số hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ra nhiều nhất · chưa ra hôm nay</span></div>
+    <div id="combo-hot-today-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- SUM TODAY #58 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Phân bố tổng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· sum 3-18 vs 100 kỳ gần nhất</span></div>
@@ -3039,6 +3057,87 @@ async function loadNumberHotToday() {
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
 }
 
+// ── loadWrBySize (#61) ───────────────────────────────────────
+async function loadWrBySize() {
+  const body = document.getElementById('wr-by-size-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/wr-by-size');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const BASELINE = 37.5;
+  const rows = ['NHO','HOA','LON'].map(sz => {
+    const s = d.sizes[sz];
+    if (!s) return '';
+    const wr = Math.round((s.wr||0)*100);
+    const delta = wr - BASELINE;
+    const col = delta >= 5 ? 'var(--green)' : delta <= -5 ? 'var(--red)' : 'var(--muted)';
+    const sign = delta >= 0 ? '+' : '';
+    return `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--border)">
+      <span class="${SC[sz]}" style="font-weight:700;width:36px">${SL[sz]}</span>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:12px;overflow:hidden">
+        <div style="width:${wr}%;height:100%;background:var(--${SC[sz]});opacity:.7;border-radius:3px"></div>
+      </div>
+      <span style="width:32px;font-weight:700;color:${col}">${wr}%</span>
+      <span style="font-size:10px;color:${col}">${sign}${delta.toFixed(1)}</span>
+      <span style="font-size:10px;color:var(--muted)">(n=${s.n})</span>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:4px">baseline 37.5%</div>${rows}`;
+}
+
+// ── loadHourlyToday (#62) ─────────────────────────────────────
+async function loadHourlyToday() {
+  const body = document.getElementById('hourly-today-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/hourly-today');
+  if (!d || d.error || !d.hours?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxTotal = Math.max(...d.hours.map(h => h.total)) || 1;
+  const bars = d.hours.map(h => {
+    const wr = h.wr != null ? Math.round(h.wr*100) : null;
+    const col = wr == null ? 'var(--muted)' : wr >= 50 ? 'var(--green)' : wr >= 37.5 ? 'var(--gold)' : 'var(--red)';
+    const barW = Math.round(h.total / maxTotal * 100);
+    return `<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px">
+      <div style="width:20px;font-size:10px;color:var(--muted);text-align:right">${String(h.hour).padStart(2,'0')}h</div>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:12px;overflow:hidden">
+        <div style="width:${barW}%;height:100%;background:${col};opacity:.7;border-radius:3px"></div>
+      </div>
+      <div style="width:48px;font-size:11px;color:${col};text-align:right">${wr!=null?wr+'%':'—'} <span style="color:var(--muted);font-size:9px">${h.total}k</span></div>
+    </div>`;
+  }).join('');
+  body.innerHTML = bars;
+}
+
+// ── loadComboHotToday (#63) ───────────────────────────────────
+async function loadComboHotToday() {
+  const body = document.getElementById('combo-hot-today-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/combo-hot-today');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const hotRows = (d.hot||[]).map(c => {
+    const icon = c.is_triple ? '■ ' : c.is_pair ? '● ' : '';
+    return `<span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:12px;
+      border:1px solid var(--border);font-size:11px;margin:2px;font-weight:600;
+      color:var(--${SC[c.size]||'text'})">
+      ${icon}${c.combo.join('-')} <span style="color:var(--muted);font-weight:400;font-size:10px">×${c.count}</span>
+    </span>`;
+  }).join('');
+  const coldRows = (d.not_seen_today||[]).slice(0,20).map(c => {
+    const icon = c.is_triple ? '■ ' : c.is_pair ? '● ' : '';
+    return `<span style="display:inline-flex;padding:1px 6px;border-radius:10px;
+      border:1px solid var(--border);font-size:10px;margin:1px;color:var(--muted)">
+      ${icon}${c.combo.join('-')}
+    </span>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:4px">${d.total_draws} kỳ · ${d.unique_combos_today} bộ khác nhau · ${56-d.unique_combos_today} bộ chưa ra hôm nay</div>
+    <div style="margin-bottom:8px">${hotRows}</div>
+    <div style="font-size:10px;color:var(--muted);margin-bottom:4px">Chưa ra hôm nay (${56-d.unique_combos_today} bộ):</div>
+    <div>${coldRows}</div>`;
+}
+
 // ── loadComboGap (#60) ───────────────────────────────────────
 async function loadComboGap() {
   const body = document.getElementById('combo-gap-body');
@@ -3876,6 +3975,9 @@ async function refreshAll() {
     loadComboComeback(),
     loadAlertConfig(),
     loadComboGap(),
+    loadWrBySize(),
+    loadHourlyToday(),
+    loadComboHotToday(),
   ]);
 }
 
