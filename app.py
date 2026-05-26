@@ -9072,7 +9072,10 @@ def set_telegram_webhook():
 @app.route('/api/recent-outcomes')
 @limiter.limit("60 per minute")
 def recent_outcomes():
-    """10 kỳ gần nhất với kết quả thực tế và dự đoán."""
+    """10 kỳ gần nhất với kết quả thực tế và dự đoán (majority_vote)."""
+    def _size(nums):
+        s = sum(nums)
+        return 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
     try:
         conn = db.get_connection()
         cur  = conn.cursor()
@@ -9083,33 +9086,37 @@ def recent_outcomes():
                        d.size_category,
                        d.sum_value,
                        d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' AS draw_vn,
-                       pr.predicted_numbers,
-                       pr.predicted_size,
+                       p.predicted_numbers,
+                       p.confidence,
                        pr.is_win_size,
-                       pr.match_count,
-                       pr.confidence
+                       pr.match_count
                 FROM draw_history d
-                LEFT JOIN prediction_results pr ON pr.draw_number = d.draw_number
+                LEFT JOIN predictions p
+                  ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
                 ORDER BY d.draw_number DESC LIMIT 10
             """)
         else:
             cur.execute("""
                 SELECT d.draw_number, d.numbers, d.size_category, d.sum_value,
-                       d.draw_time, pr.predicted_numbers, pr.predicted_size,
-                       pr.is_win_size, pr.match_count, pr.confidence
+                       d.draw_time, p.predicted_numbers, p.confidence,
+                       pr.is_win_size, pr.match_count
                 FROM draw_history d
-                LEFT JOIN prediction_results pr ON pr.draw_number = d.draw_number
+                LEFT JOIN predictions p
+                  ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
                 ORDER BY d.draw_number DESC LIMIT 10
             """)
         rows = cur.fetchall()
         conn.close()
         results = []
         for r in rows:
-            draw_n, nums_raw, sz, total, draw_vn, pred_raw, pred_sz, is_win, match, conf = r
+            draw_n, nums_raw, sz, total, draw_vn, pred_raw, conf, is_win, match = r
             try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
             except Exception: nums = []
             try: pred = json.loads(pred_raw) if isinstance(pred_raw, str) else (pred_raw or [])
             except Exception: pred = []
+            pred_sz = _size(pred) if pred else None
             results.append({
                 'draw_number': draw_n,
                 'numbers': nums,
