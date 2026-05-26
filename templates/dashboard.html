@@ -1081,6 +1081,18 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- REPEAT STATS #54 + TODAY DRAWS #55 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Số lặp <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ≥2 số giống nhau trong 1 kỳ</span></div>
+      <div id="repeat-stats-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Kỳ hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· <span id="today-draws-sub">--</span></span></div>
+      <div id="today-draws-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
   <!-- RECENT OUTCOMES #52 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">10 kỳ gần nhất <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· kết quả thực tế vs dự đoán</span></div>
@@ -2933,6 +2945,66 @@ async function loadSizeStreak() {
     <div>${dots}</div>`;
 }
 
+// ── loadRepeatStats (#54) ────────────────────────────────────
+async function loadRepeatStats() {
+  const body = document.getElementById('repeat-stats-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/repeat-stats');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const isRep = d.streak_type === 'repeat';
+  const fire = isRep ? (d.streak_len >= 5 ? '🔥🔥' : d.streak_len >= 3 ? '🔥' : '') : (d.streak_len >= 5 ? '❄️❄️' : d.streak_len >= 3 ? '❄️' : '');
+  const streakLabel = isRep ? 'CÓ lặp' : 'KHÔNG lặp';
+  const dots = (d.recent || []).map(r =>
+    `<span title="${r.draw_number}" style="display:inline-block;width:10px;height:10px;border-radius:${r.triple?'0':'50%'};background:${r.has_repeat?'var(--gold)':'rgba(148,163,184,.35)'};margin:1px"></span>`
+  ).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <div style="font-size:18px;font-weight:700;color:var(--gold)">${fire} ${streakLabel} ×${d.streak_len}</div>
+    </div>
+    <div style="display:flex;gap:16px;font-size:12px;margin-bottom:8px">
+      <div><span style="color:var(--muted)">Lặp/100:</span> <b style="color:var(--gold)">${d.repeat_pct_100}%</b></div>
+      <div><span style="color:var(--muted)">Triple/100:</span> <b style="color:var(--text)">${d.triple_pct_100}%</b></div>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:4px">20 kỳ gần nhất (■=triple, ●=lặp):</div>
+    <div>${dots}</div>`;
+}
+
+// ── loadTodayDraws (#55) ─────────────────────────────────────
+async function loadTodayDraws() {
+  const body = document.getElementById('today-draws-body');
+  const sub  = document.getElementById('today-draws-sub');
+  if (!body) return;
+  const d = await fetchJSON('/api/today-draws');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  if (sub) {
+    const wr = d.wr != null ? (d.wr*100).toFixed(0)+'% WR · ' : '';
+    sub.textContent = `${wr}${d.total} kỳ · ${d.repeat_pct}% lặp`;
+  }
+  const rows = (d.draws || []).map(r => {
+    const sz = r.size || '';
+    const psz = r.pred_size || '';
+    const rep = r.has_repeat ? '<span style="color:var(--gold);font-size:10px">●</span>' : '';
+    const wc = r.is_win === null || r.is_win === undefined
+      ? '<span style="color:var(--muted)">—</span>'
+      : r.is_win ? '<span style="color:var(--green);font-weight:700">W</span>'
+                 : '<span style="color:var(--red)">L</span>';
+    return `<tr>
+      <td style="color:var(--muted);font-size:10px">${r.draw_time||''}</td>
+      <td style="font-weight:600">${rep}${(r.numbers||[]).join(' ')}</td>
+      <td><span class="${SC[sz]||''}">${SL[sz]||sz}</span></td>
+      <td><span class="${SC[psz]||''}" style="font-size:10px">${SL[psz]||'—'}</span></td>
+      <td style="text-align:center">${wc}</td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `<div style="max-height:260px;overflow-y:auto">
+    <table class="vb-table" style="width:100%;font-size:11px">
+      <thead><tr><th>Giờ</th><th>Số</th><th>Size</th><th>Pred</th><th>W</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+}
+
 // ── loadWlStreak (#53) ───────────────────────────────────────
 async function loadWlStreak() {
   const body = document.getElementById('wl-streak-body');
@@ -3527,6 +3599,8 @@ async function refreshAll() {
     loadDailyCard(),
     loadSizeStreak(),
     loadRecentOutcomes(),
+    loadRepeatStats(),
+    loadTodayDraws(),
   ]);
   // Nhóm 3: phân tích nặng — load sau
   await Promise.allSettled([

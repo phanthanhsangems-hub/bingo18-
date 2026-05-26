@@ -9193,6 +9193,129 @@ def wl_streak():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/today-draws')
+@limiter.limit("60 per minute")
+def today_draws():
+    """Tất cả kỳ hôm nay (VN time) với kết quả và dự đoán majority_vote."""
+    def _size(nums):
+        s = sum(nums)
+        return 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT d.draw_number,
+                       d.numbers,
+                       d.size_category,
+                       d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' AS draw_vn,
+                       p.predicted_numbers,
+                       p.confidence,
+                       pr.is_win_size,
+                       pr.match_count
+                FROM draw_history d
+                LEFT JOIN predictions p
+                  ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE (d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = CURRENT_DATE AT TIME ZONE 'Asia/Ho_Chi_Minh'
+                ORDER BY d.draw_number DESC
+            """)
+        else:
+            cur.execute("""
+                SELECT d.draw_number, d.numbers, d.size_category, d.draw_time,
+                       p.predicted_numbers, p.confidence, pr.is_win_size, pr.match_count
+                FROM draw_history d
+                LEFT JOIN predictions p
+                  ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
+                LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE date(d.draw_time) = date('now')
+                ORDER BY d.draw_number DESC
+            """)
+        rows = cur.fetchall()
+        conn.close()
+        results = []
+        for r in rows:
+            draw_n, nums_raw, sz, draw_vn, pred_raw, conf, is_win, match = r
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            try: pred = json.loads(pred_raw) if isinstance(pred_raw, str) else (pred_raw or [])
+            except Exception: pred = []
+            from collections import Counter
+            has_repeat = len(nums) > len(set(nums)) if nums else False
+            results.append({
+                'draw_number': draw_n,
+                'numbers': nums,
+                'size': sz,
+                'draw_time': str(draw_vn)[11:16] if draw_vn else None,
+                'pred_numbers': pred,
+                'pred_size': _size(pred) if pred else None,
+                'is_win': is_win,
+                'match_count': match,
+                'confidence': round(float(conf), 3) if conf else None,
+                'has_repeat': has_repeat,
+            })
+        wins = sum(1 for r in results if r['is_win'])
+        total_with_pred = sum(1 for r in results if r['is_win'] is not None)
+        repeats = sum(1 for r in results if r['has_repeat'])
+        return jsonify({
+            'draws': results,
+            'total': len(results),
+            'wins': wins,
+            'total_with_pred': total_with_pred,
+            'wr': round(wins / total_with_pred, 4) if total_with_pred else None,
+            'repeat_count': repeats,
+            'repeat_pct': round(repeats / len(results) * 100, 1) if results else 0,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/repeat-stats')
+@limiter.limit("60 per minute")
+def repeat_stats():
+    """Thống kê số lặp trong draw (≥2 số giống nhau): tỉ lệ, streak hiện tại, phân bố 100 kỳ."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, numbers FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 200"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        results = []
+        for draw_n, nums_raw in rows:
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            has_repeat = len(nums) > len(set(nums))
+            triple = len(nums) == 3 and len(set(nums)) == 1
+            results.append({'draw_number': draw_n, 'has_repeat': has_repeat, 'triple': triple})
+        # streak hiện tại
+        last_rep = results[0]['has_repeat'] if results else None
+        streak = 0
+        for r in results:
+            if r['has_repeat'] == last_rep:
+                streak += 1
+            else:
+                break
+        n100 = results[:100]
+        rep100 = sum(1 for r in n100 if r['has_repeat'])
+        tri100 = sum(1 for r in n100 if r['triple'])
+        recent20 = [{'draw_number': r['draw_number'], 'has_repeat': r['has_repeat'], 'triple': r['triple']} for r in results[:20]]
+        return jsonify({
+            'streak_type': 'repeat' if last_rep else 'no_repeat',
+            'streak_len': streak,
+            'repeat_pct_100': round(rep100 / len(n100) * 100, 1) if n100 else 0,
+            'triple_pct_100': round(tri100 / len(n100) * 100, 1) if n100 else 0,
+            'repeat_count_100': rep100,
+            'triple_count_100': tri100,
+            'recent': recent20,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading
