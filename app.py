@@ -520,53 +520,21 @@ def pwa_manifest():
 
 @app.route('/sw.js')
 def service_worker():
+    # Kill SW: xóa cache + tự unregister → dashboard chạy như plain web app
     sw = r"""
-const CACHE = 'bingo18-sw-v5';
-
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys.map(k => caches.delete(k))))
-      .then(() => self.clients.matchAll({includeUncontrolled:true}))
-      .then(clients => clients.forEach(c => c.postMessage({type:'sw-reload'})))
+      .then(() => self.registration.unregister())
   );
   self.clients.claim();
-});
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  const url = new URL(e.request.url);
-  // Dashboard + API: always network-only, never cache
-  if (url.pathname === '/' || url.pathname.startsWith('/api/')) {
-    e.respondWith(
-      fetch(e.request).catch(() =>
-        url.pathname.startsWith('/api/')
-          ? new Response('{}', {headers:{'Content-Type':'application/json'}})
-          : new Response('Đang kết nối lại...', {headers:{'Content-Type':'text/html'}})
-      )
-    );
-    return;
-  }
-  // Static assets (icons, manifest): cache-first
-  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(res => {
-    if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
-    return res;
-  })));
-});
-self.addEventListener('push', e => {
-  const d = e.data?.json() || {};
-  e.waitUntil(self.registration.showNotification(d.title || 'Bingo18', {
-    body: d.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: 'bingo18-draw',
-    renotify: true,
-  }));
 });
 """
     resp = make_response(sw)
     resp.headers['Content-Type'] = 'application/javascript'
-    resp.headers['Cache-Control'] = 'no-cache'
+    resp.headers['Cache-Control'] = 'no-store'
     return resp
 
 

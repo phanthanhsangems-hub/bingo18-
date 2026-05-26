@@ -666,21 +666,18 @@ footer a:hover { opacity: 1; }
 <meta name="apple-mobile-web-app-title" content="Bingo18">
 <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
 <script>
+// Unregister tất cả SW cũ + xóa cache → chạy như plain web app
 if('serviceWorker'in navigator){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});
-  navigator.serviceWorker.addEventListener('message',e=>{
-    if(e.data&&e.data.type==='sw-reload')location.reload();
+  navigator.serviceWorker.getRegistrations().then(regs=>{
+    regs.forEach(r=>r.unregister());
   });
+  caches.keys().then(keys=>keys.forEach(k=>caches.delete(k)));
 }
 </script>
 <script>(function(){var t=localStorage.getItem('bingo18-theme');if(t==='light')document.documentElement.setAttribute('data-theme','light');})();</script>
 <script>
-// ── PWA Service Worker (#51) ──────────────────────────────────
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
-}
+// ── Browser Notification permission (#52) ────────────────────
 // ── Browser Notification permission (#52) ────────────────────
 function requestNotifPermission() {
   if ('Notification' in window && Notification.permission === 'default') {
