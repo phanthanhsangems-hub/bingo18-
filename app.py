@@ -9218,7 +9218,7 @@ def today_draws():
                   ON p.draw_number = d.draw_number AND p.model_name = 'majority_vote'
                 LEFT JOIN prediction_results pr ON pr.prediction_id = p.id
                 WHERE (d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                      = CURRENT_DATE AT TIME ZONE 'Asia/Ho_Chi_Minh'
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                 ORDER BY d.draw_number DESC
             """)
         else:
