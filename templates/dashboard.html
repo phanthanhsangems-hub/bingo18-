@@ -1150,6 +1150,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- MOMENTUM #74 + NUMBER DEVIATION #72 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Momentum <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tín hiệu xu hướng · 20 kỳ gần nhất</span></div>
+      <div id="momentum-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Độ lệch số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thực tế vs lý thuyết · 300 kỳ</span></div>
+      <div id="number-deviation-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
+  <!-- WL CALENDAR #73 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Lịch WR 30 ngày <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· win rate mỗi ngày · xanh=tốt · đỏ=xấu</span></div>
+    <div id="wl-calendar-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -2196,6 +2214,7 @@ function initSSE() {
         loadVoterCurrent();
         loadDrawHeatmap();
         loadSizeSequence();
+        loadMomentum();
       }, 3000);
     } catch(_) {}
   };
@@ -3396,6 +3415,103 @@ async function loadSumRolling() {
     </div>`;
 }
 
+// ── loadMomentum (#74) ────────────────────────────────────────
+async function loadMomentum() {
+  const body = document.getElementById('momentum-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/momentum');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const dirCol = d.direction === 'up' ? 'var(--green)' : d.direction === 'down' ? 'var(--red)' : 'var(--gold)';
+  const dirIcon = d.direction === 'up' ? '▲' : d.direction === 'down' ? '▼' : '●';
+  const scoreBar = Math.abs(d.score);
+  const streakCol = d.streak_win ? 'var(--green)' : 'var(--red)';
+  const streakLbl = d.streak_win ? `WIN ×${d.streak_len}` : `LOSS ×${d.streak_len}`;
+  // Sequence dots
+  const dots = (d.sequence||[]).map((s,i) => {
+    const col = s.win ? 'var(--green)' : 'var(--red)';
+    const opacity = 0.4 + (d.n - i) / d.n * 0.6;
+    return `<div style="width:10px;height:10px;border-radius:50%;background:${col};opacity:${opacity.toFixed(2)}" title="${s.win?'W':'L'} conf=${s.conf}"></div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+      <span style="font-size:36px;font-weight:900;color:${dirCol};line-height:1">${dirIcon}</span>
+      <div>
+        <div style="font-size:20px;font-weight:700;color:${dirCol}">${d.score > 0 ? '+' : ''}${d.score}</div>
+        <div style="font-size:10px;color:var(--muted)">momentum score (−100 … +100)</div>
+      </div>
+      <div style="margin-left:auto;text-align:right">
+        <div style="font-size:13px;font-weight:700;color:${streakCol}">${streakLbl}</div>
+        <div style="font-size:10px;color:var(--muted)">W${d.wins}/L${d.losses} · WR ${d.wr!=null?Math.round(d.wr*100):'--'}%</div>
+      </div>
+    </div>
+    <div style="background:var(--border);border-radius:4px;height:8px;overflow:hidden;margin-bottom:10px">
+      <div style="width:${scoreBar}%;height:100%;background:${dirCol};opacity:.8;border-radius:4px;margin-left:${d.score<0?100-scoreBar:0}%"></div>
+    </div>
+    <div style="display:flex;gap:3px;flex-wrap:wrap">${dots}</div>
+    <div style="font-size:9px;color:var(--dim);margin-top:4px">← cũ hơn &nbsp;&nbsp; mới hơn →</div>`;
+}
+
+// ── loadNumberDeviation (#72) ─────────────────────────────────
+async function loadNumberDeviation() {
+  const body = document.getElementById('number-deviation-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-deviation');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const NCOL = ['var(--cyan)','var(--green)','var(--gold)','var(--magenta)','var(--purple)','var(--red)'];
+  const maxDelta = Math.max(...(d.numbers||[]).map(n => Math.abs(n.delta)), 1);
+  const rows = (d.numbers||[]).map((n, i) => {
+    const col = n.status === 'due' ? 'var(--cyan)' : n.status === 'hot' ? 'var(--red)' : 'var(--muted)';
+    const sign = n.delta >= 0 ? '+' : '';
+    const barW = Math.round(Math.abs(n.delta) / maxDelta * 60);
+    const barDir = n.delta >= 0 ? 'right' : 'left';
+    return `<div style="display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--border)">
+      <span style="font-weight:700;color:${NCOL[i]};width:14px;font-size:13px">${n.number}</span>
+      <div style="width:64px;position:relative;display:flex;align-items:center">
+        <div style="position:absolute;right:50%;width:${n.delta<0?barW:0}px;height:8px;background:var(--cyan);opacity:.7;border-radius:2px 0 0 2px"></div>
+        <div style="position:absolute;left:50%;width:${n.delta>=0?barW:0}px;height:8px;background:var(--red);opacity:.7;border-radius:0 2px 2px 0"></div>
+        <div style="width:1px;height:14px;background:var(--dim);margin:0 auto"></div>
+      </div>
+      <span style="font-size:10px;color:${col};font-weight:600;width:36px">${sign}${n.delta.toFixed(0)}</span>
+      <span style="font-size:10px;color:var(--muted)">${n.count} (${n.pct}%)</span>
+      ${n.status!=='normal'?`<span style="font-size:9px;padding:1px 4px;border-radius:3px;background:${col};color:#000;opacity:.85">${n.status==='due'?'DUE':'HOT'}</span>`:''}
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.draws} kỳ · expected ${d.expected_per_num}/số · tổng ${d.total_appearances} lần</div>
+    ${rows}`;
+}
+
+// ── loadWlCalendar (#73) ──────────────────────────────────────
+async function loadWlCalendar() {
+  const body = document.getElementById('wl-calendar-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/wl-calendar');
+  if (!d || d.error || !d.days?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const cells = d.days.map(day => {
+    const wr = day.wr != null ? Math.round(day.wr * 100) : null;
+    const col = wr == null ? 'var(--border)'
+      : wr >= 50 ? `rgba(0,224,122,${0.3 + (wr-50)/50*0.6})`
+      : wr >= 37.5 ? `rgba(245,200,66,${0.3 + (37.5-wr)/37.5*0.3})`
+      : `rgba(255,71,87,${0.3 + (37.5-wr)/37.5*0.5})`;
+    const label = day.date.slice(5); // MM-DD
+    const wrStr = wr != null ? `${wr}%` : '–';
+    return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px" title="${day.date}: WR ${wrStr} (${day.wins}/${day.total})">
+      <div style="width:32px;height:28px;border-radius:5px;background:${col};display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--text)">${wrStr}</div>
+      <div style="font-size:8px;color:var(--dim)">${label}</div>
+    </div>`;
+  }).join('');
+  const avgWr = d.days.filter(x => x.wr != null).reduce((s, x) => s + x.wr, 0) / (d.days.filter(x => x.wr != null).length || 1);
+  const best = [...d.days].sort((a,b)=>(b.wr||0)-(a.wr||0))[0];
+  const worst = [...d.days].sort((a,b)=>(a.wr||0)-(b.wr||0))[0];
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:8px;display:flex;gap:12px;flex-wrap:wrap">
+      <span>avg <span style="color:var(--text);font-weight:600">${Math.round(avgWr*100)}%</span></span>
+      <span style="color:var(--green)">best ${best?.date?.slice(5)} ${best?.wr!=null?Math.round(best.wr*100)+'%':''}</span>
+      <span style="color:var(--red)">worst ${worst?.date?.slice(5)} ${worst?.wr!=null?Math.round(worst.wr*100)+'%':''}</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:5px">${cells}</div>`;
+}
+
 // ── loadWrBySize (#61) ───────────────────────────────────────
 async function loadWrBySize() {
   const body = document.getElementById('wr-by-size-body');
@@ -4325,6 +4441,9 @@ async function refreshAll() {
     loadDrawHeatmap(),
     loadSizeSequence(),
     loadSumRolling(),
+    loadMomentum(),
+    loadNumberDeviation(),
+    loadWlCalendar(),
   ]);
 }
 

@@ -10122,6 +10122,149 @@ def sum_rolling():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/number-deviation')
+@limiter.limit("30 per minute")
+def number_deviation():
+    """Tần suất thực tế vs lý thuyết của mỗi số 1-6 trong N kỳ gần nhất."""
+    n = min(int(request.args.get('n', 300)), 1000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT numbers FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT %s", (n,)
+        )
+        rows = cur.fetchall()
+        conn.close()
+        counts = {i: 0 for i in range(1, 7)}
+        total_appearances = 0
+        for (nums_raw,) in rows:
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else list(nums_raw or [])
+            except Exception: nums = []
+            for x in nums:
+                if 1 <= x <= 6:
+                    counts[x] += 1
+                    total_appearances += 1
+        # Expected per number = total_appearances / 6 (uniform distribution)
+        expected = total_appearances / 6 if total_appearances else 0
+        result = []
+        for num in range(1, 7):
+            actual = counts[num]
+            delta  = actual - expected
+            pct    = round(actual / total_appearances * 100, 1) if total_appearances else 0
+            result.append({
+                'number': num,
+                'count': actual,
+                'expected': round(expected, 1),
+                'delta': round(delta, 1),
+                'pct': pct,
+                'status': 'due' if delta < -5 else ('hot' if delta > 5 else 'normal'),
+            })
+        return jsonify({
+            'numbers': result,
+            'draws': len(rows),
+            'total_appearances': total_appearances,
+            'expected_per_num': round(expected, 1),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/wl-calendar')
+@limiter.limit("20 per minute")
+def wl_calendar():
+    """WR per ngày (VN time) trong 30 ngày gần nhất."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+                (dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS vn_date,
+                COUNT(*) AS total,
+                SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END) AS wins
+            FROM (
+                SELECT id, draw_number, draw_time FROM draw_history
+                WHERE draw_time >= NOW() - INTERVAL '30 days'
+            ) dh
+            JOIN predictions p
+                ON p.draw_number = dh.draw_number
+               AND p.model_name = 'majority_vote'
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            GROUP BY vn_date
+            ORDER BY vn_date ASC
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        days = []
+        for vn_date, total, wins in rows:
+            wr = round(wins / total, 4) if total else None
+            days.append({
+                'date': str(vn_date),
+                'total': int(total),
+                'wins': int(wins),
+                'wr': wr,
+            })
+        return jsonify({'days': days, 'n': len(days)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/momentum')
+@limiter.limit("60 per minute")
+def momentum():
+    """Weighted momentum score dựa trên 20 kỳ gần nhất (kỳ mới hơn = trọng số cao hơn)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT pr.is_win_size, p.confidence
+            FROM (
+                SELECT id, confidence FROM predictions
+                WHERE model_name = 'majority_vote'
+                ORDER BY draw_number DESC LIMIT 20
+            ) p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            ORDER BY p.id DESC
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return jsonify({'error': 'no data'})
+        # Weighted score: most recent = highest weight
+        n = len(rows)
+        score = 0.0
+        total_w = 0.0
+        sequence = []
+        for i, (is_win, conf) in enumerate(rows):
+            w = (n - i)  # weight: n for most recent, 1 for oldest
+            score += w * (1 if is_win else -1)
+            total_w += w
+            sequence.append({'win': is_win, 'conf': round(float(conf), 3) if conf else None})
+        norm_score = round(score / total_w * 100, 1)  # -100 to +100
+        # Current streak
+        streak_val = rows[0][0]
+        streak_len = 0
+        for is_win, _ in rows:
+            if is_win == streak_val:
+                streak_len += 1
+            else:
+                break
+        wins = sum(1 for r in rows if r[0])
+        return jsonify({
+            'score': norm_score,
+            'direction': 'up' if norm_score > 10 else ('down' if norm_score < -10 else 'neutral'),
+            'streak_win': streak_val,
+            'streak_len': streak_len,
+            'sequence': sequence,
+            'wins': wins,
+            'losses': n - wins,
+            'n': n,
+            'wr': round(wins / n, 4) if n else None,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading
