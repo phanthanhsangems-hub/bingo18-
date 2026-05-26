@@ -521,11 +521,9 @@ def pwa_manifest():
 @app.route('/sw.js')
 def service_worker():
     sw = r"""
-const CACHE = 'bingo18-sw-v1';
-const SHELL = ['/'];
+const CACHE = 'bingo18-sw-v3';
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
   self.skipWaiting();
 });
 self.addEventListener('activate', e => {
@@ -537,13 +535,21 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  // Network-first for API calls
+  // API calls: network-only, return {} on failure
   if (url.pathname.startsWith('/api/')) {
     e.respondWith(fetch(e.request).catch(() => new Response('{}', {headers:{'Content-Type':'application/json'}})));
     return;
   }
-  // Cache-first for shell
-  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+  // Shell + all other: network-first, update cache, fall back to cache
+  e.respondWith(
+    fetch(e.request).then(r => {
+      if (r.ok) {
+        const clone = r.clone();
+        caches.open(CACHE).then(c => c.put(e.request, clone));
+      }
+      return r;
+    }).catch(() => caches.match(e.request))
+  );
 });
 self.addEventListener('push', e => {
   const d = e.data?.json() || {};
