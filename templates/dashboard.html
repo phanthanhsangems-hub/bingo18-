@@ -665,7 +665,15 @@ footer a:hover { opacity: 1; }
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Bingo18">
 <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-<script>if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});</script>
+<script>
+if('serviceWorker'in navigator){
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  navigator.serviceWorker.addEventListener('message',e=>{
+    if(e.data&&e.data.type==='sw-reload')location.reload();
+  });
+  navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload());
+}
+</script>
 <script>(function(){var t=localStorage.getItem('bingo18-theme');if(t==='light')document.documentElement.setAttribute('data-theme','light');})();</script>
 <script>
 // ── PWA Service Worker (#51) ──────────────────────────────────

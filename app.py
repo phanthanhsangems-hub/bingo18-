@@ -521,13 +521,16 @@ def pwa_manifest():
 @app.route('/sw.js')
 def service_worker():
     sw = r"""
-const CACHE = 'bingo18-sw-v4';
+const CACHE = 'bingo18-sw-v5';
 
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.map(k => caches.delete(k)))
-  ));
+  e.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.map(k => caches.delete(k))))
+      .then(() => self.clients.matchAll({includeUncontrolled:true}))
+      .then(clients => clients.forEach(c => c.postMessage({type:'sw-reload'})))
+  );
   self.clients.claim();
 });
 self.addEventListener('fetch', e => {
@@ -1151,7 +1154,9 @@ def number_freq_n():
 # ── API: Dashboard ────────────────────────────────────────────
 @app.route('/')
 def home():
-    return _load_dashboard()
+    resp = make_response(_load_dashboard())
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
+    return resp
 
 
 @app.route('/api/health')
