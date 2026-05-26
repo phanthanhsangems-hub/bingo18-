@@ -9081,7 +9081,7 @@ def recent_outcomes():
                 SELECT d.draw_number,
                        d.numbers,
                        d.size_category,
-                       d.total_sum,
+                       d.sum_value,
                        d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' AS draw_vn,
                        pr.predicted_numbers,
                        pr.predicted_size,
@@ -9094,7 +9094,7 @@ def recent_outcomes():
             """)
         else:
             cur.execute("""
-                SELECT d.draw_number, d.numbers, d.size_category, d.total_sum,
+                SELECT d.draw_number, d.numbers, d.size_category, d.sum_value,
                        d.draw_time, pr.predicted_numbers, pr.predicted_size,
                        pr.is_win_size, pr.match_count, pr.confidence
                 FROM draw_history d
