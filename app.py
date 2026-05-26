@@ -9359,13 +9359,16 @@ def bet_signal():
     try:
         conn = db.get_connection()
         cur  = conn.cursor()
-        # WR last 50 (majority_vote)
+        # WR last 50 (majority_vote) — subquery to avoid ORDER BY inside aggregate
         cur.execute("""
-            SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
-            FROM predictions p
-            JOIN prediction_results pr ON pr.prediction_id = p.id
-            WHERE p.model_name='majority_vote'
-            ORDER BY p.draw_number DESC LIMIT 50
+            SELECT COUNT(*), SUM(CASE WHEN is_win_size THEN 1 ELSE 0 END)
+            FROM (
+                SELECT pr.is_win_size
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.model_name='majority_vote'
+                ORDER BY p.draw_number DESC LIMIT 50
+            ) sub50
         """)
         r = cur.fetchone()
         n50, w50 = (r[0] or 0), (r[1] or 0)
@@ -9409,11 +9412,13 @@ def bet_signal():
         r = cur.fetchone()
         latest_conf = float(r[0]) if r else 0.5
 
-        # Avg confidence last 100
+        # Avg confidence last 100 — subquery
         cur.execute("""
-            SELECT AVG(confidence) FROM predictions
-            WHERE model_name='majority_vote'
-            ORDER BY draw_number DESC LIMIT 100
+            SELECT AVG(confidence) FROM (
+                SELECT confidence FROM predictions
+                WHERE model_name='majority_vote'
+                ORDER BY draw_number DESC LIMIT 100
+            ) sub_conf
         """)
         r = cur.fetchone()
         avg_conf = float(r[0]) if r and r[0] else 0.5
