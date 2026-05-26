@@ -872,15 +872,19 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <!-- BET SIGNAL #56 + NUMBER HOT TODAY #57 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+  <!-- BET SIGNAL #56 + NUMBER HOT TODAY #57 + NUMBER GAP #59 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Tín hiệu đánh <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tổng hợp WR + streak + conf</span></div>
+      <div class="panel-ttl">Tín hiệu đánh <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· WR + streak + conf</span></div>
       <div id="bet-signal-body"><span class="loading">Đang tải</span></div>
     </div>
     <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Số nóng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất 1-6 trong ngày</span></div>
+      <div class="panel-ttl">Số nóng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất 1-6</span></div>
       <div id="number-hot-today-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Số chưa ra <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· kỳ từ lần xuất hiện cuối</span></div>
+      <div id="number-gap-body"><span class="loading">Đang tải</span></div>
     </div>
   </div>
 
@@ -2107,6 +2111,16 @@ function initSSE() {
         loadPredictions();
         loadStatistics();
         loadHotCombosToday();
+        loadStreakBadge();
+        loadWlStreak();
+        loadBetSignal();
+        loadRecentOutcomes();
+        loadTodayDraws();
+        loadNumberHotToday();
+        loadSumToday();
+        loadRepeatStats();
+        loadSizeStreak();
+        loadNumberGap();
       }, 3000);
     } catch(_) {}
   };
@@ -3019,6 +3033,31 @@ async function loadNumberHotToday() {
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
 }
 
+// ── loadNumberGap (#59) ──────────────────────────────────────
+async function loadNumberGap() {
+  const body = document.getElementById('number-gap-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-gap');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxGap = Math.max(...(d.numbers||[]).map(n => n.gap ?? 0)) || 1;
+  const bars = (d.numbers||[]).map(n => {
+    const gap = n.gap ?? 999;
+    const hot  = gap === 0;
+    const cold = gap >= 5;
+    const col  = hot ? 'var(--green)' : cold ? 'var(--red)' : 'var(--accent)';
+    const barW = hot ? 100 : Math.round((1 - gap / Math.max(maxGap, 1)) * 100);
+    const fire = gap >= 10 ? '❄️' : gap >= 5 ? '🌡️' : '';
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+      <div style="width:16px;text-align:right;font-weight:700;color:${col};font-size:13px">${n.number}</div>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:14px;overflow:hidden">
+        <div style="width:${barW}%;height:100%;background:${col};border-radius:3px;opacity:.8"></div>
+      </div>
+      <div style="width:44px;font-size:11px;color:${cold?'var(--red)':hot?'var(--green)':'var(--muted)'};text-align:right">${fire} ${gap === 0 ? 'vừa ra' : gap+'k trước'}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">kỳ #${d.latest_draw}</div>${bars}`;
+}
+
 // ── loadSumToday (#58) ───────────────────────────────────────
 async function loadSumToday() {
   const body = document.getElementById('sum-today-body');
@@ -3122,11 +3161,34 @@ async function loadTodayDraws() {
       <td style="text-align:center">${wc}</td>
     </tr>`;
   }).join('');
-  body.innerHTML = summaryRow + `<div style="max-height:220px;overflow-y:auto">
+  // Transition matrix: SIZE[i] → SIZE[i+1] for today's draws (newest first, so reverse)
+  const draws = d.draws || [];
+  const trans = {NHO:{NHO:0,HOA:0,LON:0}, HOA:{NHO:0,HOA:0,LON:0}, LON:{NHO:0,HOA:0,LON:0}};
+  for (let i = draws.length - 1; i > 0; i--) {
+    const from = draws[i].size, to = draws[i-1].size;
+    if (trans[from] && trans[from][to] !== undefined) trans[from][to]++;
+  }
+  const SZK = ['NHO','HOA','LON'];
+  const tRows = SZK.map(from => {
+    const total = SZK.reduce((s,t) => s + trans[from][t], 0) || 1;
+    const cells = SZK.map(to => {
+      const pct = Math.round(trans[from][to] / total * 100);
+      const hot = pct === Math.max(...SZK.map(t=>Math.round(trans[from][t]/total*100)));
+      return `<td style="text-align:center;font-size:11px;color:${hot?'var(--text)':'var(--muted)'};font-weight:${hot?700:400}">${pct}%</td>`;
+    }).join('');
+    return `<tr><td style="font-size:11px;color:var(--muted);padding-right:4px">${SL[from]}</td>${cells}</tr>`;
+  }).join('');
+  const matrixHtml = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+    <div style="font-size:10px;color:var(--muted);margin-bottom:4px">Chuyển tiếp SIZE hôm nay (→ sau kỳ đó)</div>
+    <table class="vb-table" style="width:100%;font-size:11px">
+      <thead><tr><th></th><th style="text-align:center">→NHỎ</th><th style="text-align:center">→HÒA</th><th style="text-align:center">→LỚN</th></tr></thead>
+      <tbody>${tRows}</tbody>
+    </table></div>`;
+  body.innerHTML = summaryRow + `<div style="max-height:200px;overflow-y:auto">
     <table class="vb-table" style="width:100%;font-size:11px">
       <thead><tr><th>Giờ</th><th>Số</th><th>Size</th><th>Pred</th><th>W</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table></div>`;
+    </table></div>` + matrixHtml;
 }
 
 // ── loadWlStreak (#53) ───────────────────────────────────────
@@ -3725,6 +3787,7 @@ async function refreshAll() {
     loadStreakBadge(),
     loadWlStreak(),
     loadBetSignal(),
+    loadNumberGap(),
     loadSysHealth(),
     loadPredictions(),
   ]);

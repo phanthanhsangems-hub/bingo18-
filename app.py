@@ -9510,6 +9510,44 @@ def bet_signal():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/number-gap')
+@limiter.limit("60 per minute")
+def number_gap():
+    """Bao nhiêu kỳ từ lần cuối mỗi số 1-6 xuất hiện (kỳ gần nhất lên trước)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, numbers FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 100"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        last_seen = {}  # number -> draw_number
+        last_gap  = {}  # number -> gap (draws since last seen)
+        for i, (draw_n, nums_raw) in enumerate(rows):
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            for n in nums:
+                if n not in last_seen:
+                    last_seen[n] = draw_n
+                    last_gap[n]  = i  # gap = position index (0 = appeared in latest draw)
+        result = []
+        latest_draw = rows[0][0] if rows else 0
+        for n in range(1, 7):
+            gap = last_gap.get(n)
+            ls  = last_seen.get(n)
+            result.append({
+                'number': n,
+                'last_draw': ls,
+                'gap': gap,  # None if not seen in last 100
+                'gap_label': f'{gap}k' if gap is not None else '>100k',
+            })
+        return jsonify({'numbers': result, 'latest_draw': latest_draw})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/sum-today')
 @limiter.limit("60 per minute")
 def sum_today():
