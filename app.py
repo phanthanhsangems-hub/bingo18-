@@ -9510,6 +9510,56 @@ def bet_signal():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/combo-gap')
+@limiter.limit("30 per minute")
+def combo_gap():
+    """56 bộ số (sorted, repeats allowed), xếp theo số kỳ từ lần ra cuối."""
+    from itertools import combinations_with_replacement
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, numbers FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 2000"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        # Build last_seen map: sorted_tuple -> (draw_number, gap_index)
+        last_seen = {}  # sorted_tuple -> draw_number
+        last_gap  = {}  # sorted_tuple -> position index (0=most recent draw)
+        latest_draw = rows[0][0] if rows else 0
+        for idx, (draw_n, nums_raw) in enumerate(rows):
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            key = tuple(sorted(nums))
+            if key not in last_seen:
+                last_seen[key] = draw_n
+                last_gap[key]  = idx
+        # All 56 combos
+        all_combos = list(combinations_with_replacement(range(1, 7), 3))
+        result = []
+        for c in all_combos:
+            gap = last_gap.get(c)
+            ls  = last_seen.get(c)
+            s   = sum(c)
+            size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+            is_triple = len(set(c)) == 1
+            is_pair   = len(set(c)) == 2
+            result.append({
+                'combo': list(c),
+                'size': size,
+                'sum': s,
+                'is_triple': is_triple,
+                'is_pair': is_pair,
+                'last_draw': ls,
+                'gap': gap,  # None if not seen in last 2000
+            })
+        result.sort(key=lambda x: (-(x['gap'] if x['gap'] is not None else 9999)))
+        return jsonify({'combos': result, 'latest_draw': latest_draw, 'window': 2000})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/number-gap')
 @limiter.limit("60 per minute")
 def number_gap():

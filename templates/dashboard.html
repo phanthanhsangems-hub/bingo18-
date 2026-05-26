@@ -1120,10 +1120,16 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <!-- RECENT OUTCOMES #52 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">10 kỳ gần nhất <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· kết quả thực tế vs dự đoán</span></div>
-    <div id="recent-outcomes-body"><span class="loading">Đang tải</span></div>
+  <!-- COMBO GAP #60 + RECENT OUTCOMES #52 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Bộ số lạnh nhất <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· chưa ra lâu nhất (2000 kỳ)</span></div>
+      <div id="combo-gap-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">10 kỳ gần nhất <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· kết quả thực tế vs dự đoán</span></div>
+      <div id="recent-outcomes-body"><span class="loading">Đang tải</span></div>
+    </div>
   </div>
 
   <!-- VOTER WEIGHT TUNER #50 -->
@@ -3033,6 +3039,34 @@ async function loadNumberHotToday() {
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
 }
 
+// ── loadComboGap (#60) ───────────────────────────────────────
+async function loadComboGap() {
+  const body = document.getElementById('combo-gap-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/combo-gap');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const top = (d.combos||[]).slice(0, 15);
+  const maxGap = top[0]?.gap ?? 1;
+  const rows = top.map((c, i) => {
+    const gap = c.gap ?? 9999;
+    const barW = Math.round(gap / maxGap * 100);
+    const szCol = SC[c.size] || 'muted';
+    const icon  = c.is_triple ? '■' : c.is_pair ? '●' : '';
+    const fire  = gap >= 100 ? '❄️❄️' : gap >= 50 ? '❄️' : gap >= 20 ? '🌡️' : '';
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+      <div style="width:14px;font-size:10px;color:var(--muted);text-align:right">${i+1}</div>
+      <div style="width:50px;font-weight:700;font-size:12px;color:var(--${szCol})">${icon}${c.combo.join('-')}</div>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:12px;overflow:hidden">
+        <div style="width:${barW}%;height:100%;background:var(--${szCol});opacity:.7;border-radius:3px"></div>
+      </div>
+      <div style="width:52px;font-size:10px;color:var(--muted);text-align:right">${fire} ${gap}k trước</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">kỳ mới nhất: #${d.latest_draw} · cửa sổ 2000 kỳ</div>${rows}`;
+}
+
 // ── loadNumberGap (#59) ──────────────────────────────────────
 async function loadNumberGap() {
   const body = document.getElementById('number-gap-body');
@@ -3261,20 +3295,21 @@ async function loadRecentOutcomes() {
         : '<span style="color:var(--red)">L</span>';
     const szSpan = sz ? `<span class="${SC[sz]||''}">${SL[sz]||sz}</span>` : '—';
     const pszSpan = psz ? `<span class="${SC[psz]||''}">${SL[psz]||psz}</span>` : '—';
-    const nums = (r.numbers||[]).join(' ');
-    const pnums = (r.pred_numbers||[]).join(' ');
+    const nums = (r.numbers||[]).join('-');
+    const pnums = (r.pred_numbers||[]).join('-');
+    const mc = r.match_count != null ? `<span style="color:var(--muted);font-size:10px">${r.match_count}✓</span>` : '';
     return `<tr>
-      <td style="color:var(--muted);font-size:11px">${r.draw_number}</td>
-      <td style="font-weight:600">${nums}</td>
+      <td style="color:var(--muted);font-size:10px">${r.draw_number}</td>
+      <td style="font-weight:600;font-size:11px">${nums}</td>
       <td>${szSpan}</td>
-      <td style="color:var(--dim)">${pnums||'—'}</td>
+      <td style="color:var(--dim);font-size:10px">${pnums||'—'}</td>
       <td>${pszSpan}</td>
-      <td style="text-align:center">${winChip}</td>
+      <td style="text-align:center">${winChip} ${mc}</td>
     </tr>`;
   }).join('');
-  body.innerHTML = `<table class="vb-table" style="width:100%;font-size:12px">
+  body.innerHTML = `<table class="vb-table" style="width:100%;font-size:11px">
     <thead><tr>
-      <th>Kỳ</th><th>Số ra</th><th>Size</th><th style="color:var(--dim)">Dự đoán</th><th>Pred Size</th><th>KQ</th>
+      <th>Kỳ</th><th>Số ra</th><th>Size</th><th style="color:var(--dim)">Pred</th><th>Sz</th><th>KQ</th>
     </tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
@@ -3840,6 +3875,7 @@ async function refreshAll() {
     loadPlSim(),
     loadComboComeback(),
     loadAlertConfig(),
+    loadComboGap(),
   ]);
 }
 
