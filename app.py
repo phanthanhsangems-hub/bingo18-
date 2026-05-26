@@ -1823,6 +1823,11 @@ def multi_preview():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/next-prediction')
+def next_prediction_hyphen():
+    return multi_preview()
+
+
 @app.route('/api/next_prediction')
 def get_next_prediction():
     try:
@@ -9062,6 +9067,92 @@ def set_telegram_webhook():
         timeout=10
     )
     return jsonify(r.json())
+
+
+@app.route('/api/recent-outcomes')
+@limiter.limit("60 per minute")
+def recent_outcomes():
+    """10 kỳ gần nhất với kết quả thực tế và dự đoán."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT d.draw_number,
+                       d.numbers,
+                       d.size_category,
+                       d.total_sum,
+                       d.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh' AS draw_vn,
+                       pr.predicted_numbers,
+                       pr.predicted_size,
+                       pr.is_win_size,
+                       pr.match_count,
+                       pr.confidence
+                FROM draw_history d
+                LEFT JOIN prediction_results pr ON pr.draw_number = d.draw_number
+                ORDER BY d.draw_number DESC LIMIT 10
+            """)
+        else:
+            cur.execute("""
+                SELECT d.draw_number, d.numbers, d.size_category, d.total_sum,
+                       d.draw_time, pr.predicted_numbers, pr.predicted_size,
+                       pr.is_win_size, pr.match_count, pr.confidence
+                FROM draw_history d
+                LEFT JOIN prediction_results pr ON pr.draw_number = d.draw_number
+                ORDER BY d.draw_number DESC LIMIT 10
+            """)
+        rows = cur.fetchall()
+        conn.close()
+        results = []
+        for r in rows:
+            draw_n, nums_raw, sz, total, draw_vn, pred_raw, pred_sz, is_win, match, conf = r
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            try: pred = json.loads(pred_raw) if isinstance(pred_raw, str) else (pred_raw or [])
+            except Exception: pred = []
+            results.append({
+                'draw_number': draw_n,
+                'numbers': nums,
+                'size': sz,
+                'total': total,
+                'draw_time': str(draw_vn)[:16] if draw_vn else None,
+                'pred_numbers': pred,
+                'pred_size': pred_sz,
+                'is_win': is_win,
+                'match_count': match,
+                'confidence': round(float(conf), 4) if conf else None,
+            })
+        return jsonify({'draws': results})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/size-streak')
+@limiter.limit("60 per minute")
+def size_streak():
+    """SIZE nào đang streak (liên tiếp) và streak dài bao nhiêu kỳ."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT draw_number, size_category FROM draw_history "
+            "ORDER BY draw_number DESC LIMIT 50"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        if not rows:
+            return jsonify({'streak_size': None, 'streak_len': 0, 'recent': []})
+        last_sz = rows[0][1]
+        streak = 0
+        for _, sz in rows:
+            if sz == last_sz:
+                streak += 1
+            else:
+                break
+        recent = [{'draw_number': r[0], 'size': r[1]} for r in rows[:20]]
+        return jsonify({'streak_size': last_sz, 'streak_len': streak, 'recent': recent})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 def create_app():

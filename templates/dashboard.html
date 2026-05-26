@@ -1061,6 +1061,18 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- SIZE STREAK #51 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">SIZE Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· liên tiếp cùng nhóm</span></div>
+    <div id="size-streak-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- RECENT OUTCOMES #52 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">10 kỳ gần nhất <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· kết quả thực tế vs dự đoán</span></div>
+    <div id="recent-outcomes-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- VOTER WEIGHT TUNER #50 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Voter Weight Tuner <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· override thủ công multiplier</span></div>
@@ -2872,6 +2884,72 @@ async function loadHoaStatus() {
       : ''}`;
 }
 
+// ── loadSizeStreak (#51) ──────────────────────────────────────
+async function loadSizeStreak() {
+  const body = document.getElementById('size-streak-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/size-streak');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const sz = d.streak_size || '';
+  const len = d.streak_len || 0;
+  const fire = len >= 7 ? '🔥🔥🔥' : len >= 5 ? '🔥🔥' : len >= 3 ? '🔥' : '';
+  const label = SL[sz] || sz;
+  const col = SC[sz] || '';
+  const dots = (d.recent || []).slice(0, 20).map(r => {
+    const c = SC[r.size] || 'muted';
+    return `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--${c});margin:1px;title='${r.draw_number}'"></span>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="font-size:26px;font-weight:700;color:var(--${col})">${fire} ${label}</div>
+      <div>
+        <div style="font-size:20px;font-weight:700;color:var(--text)">×${len} <span style="font-size:12px;color:var(--muted);font-weight:400">kỳ liên tiếp</span></div>
+      </div>
+    </div>
+    <div style="margin-top:10px;font-size:11px;color:var(--muted);margin-bottom:4px">20 kỳ gần nhất:</div>
+    <div>${dots}</div>`;
+}
+
+// ── loadRecentOutcomes (#52) ──────────────────────────────────
+async function loadRecentOutcomes() {
+  const body = document.getElementById('recent-outcomes-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/recent-outcomes');
+  if (!d || d.error || !d.draws) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const SL = {NHO:'NHỎ', HOA:'HÒA', LON:'LỚN'};
+  const SC = {NHO:'cyan', HOA:'gold', LON:'magenta'};
+  const rows = d.draws.map(r => {
+    const sz = r.size || '';
+    const psz = r.pred_size || '';
+    const isWin = r.is_win;
+    const winChip = isWin === null || isWin === undefined
+      ? '<span style="color:var(--muted)">—</span>'
+      : isWin
+        ? '<span style="color:var(--green);font-weight:700">W</span>'
+        : '<span style="color:var(--red)">L</span>';
+    const szSpan = sz ? `<span class="${SC[sz]||''}">${SL[sz]||sz}</span>` : '—';
+    const pszSpan = psz ? `<span class="${SC[psz]||''}">${SL[psz]||psz}</span>` : '—';
+    const nums = (r.numbers||[]).join(' ');
+    const pnums = (r.pred_numbers||[]).join(' ');
+    return `<tr>
+      <td style="color:var(--muted);font-size:11px">${r.draw_number}</td>
+      <td style="font-weight:600">${nums}</td>
+      <td>${szSpan}</td>
+      <td style="color:var(--dim)">${pnums||'—'}</td>
+      <td>${pszSpan}</td>
+      <td style="text-align:center">${winChip}</td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `<table class="vb-table" style="width:100%;font-size:12px">
+    <thead><tr>
+      <th>Kỳ</th><th>Số ra</th><th>Size</th><th style="color:var(--dim)">Dự đoán</th><th>Pred Size</th><th>KQ</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 // ── loadVoterTuner (#50) ──────────────────────────────────────
 async function loadVoterTuner() {
   const body = document.getElementById('voter-tuner-body');
@@ -3395,6 +3473,8 @@ async function refreshAll() {
     loadSumDist(),
     loadDbMonitor(),
     loadDailyCard(),
+    loadSizeStreak(),
+    loadRecentOutcomes(),
   ]);
   // Nhóm 3: phân tích nặng — load sau
   await Promise.allSettled([
