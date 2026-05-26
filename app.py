@@ -9316,6 +9316,195 @@ def repeat_stats():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/number-hot-today')
+@limiter.limit("60 per minute")
+def number_hot_today():
+    """Tần suất mỗi số 1-6 xuất hiện trong các kỳ hôm nay (VN time)."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT numbers FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                ORDER BY draw_number DESC
+            """)
+        else:
+            cur.execute("SELECT numbers FROM draw_history WHERE date(draw_time)=date('now') ORDER BY draw_number DESC")
+        rows = cur.fetchall()
+        conn.close()
+        from collections import Counter
+        cnt = Counter()
+        total_draws = 0
+        for (nums_raw,) in rows:
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            for n in nums:
+                cnt[n] += 1
+            total_draws += 1
+        freq = [{'number': i, 'count': cnt.get(i, 0)} for i in range(1, 7)]
+        max_cnt = max(f['count'] for f in freq) if freq else 1
+        for f in freq:
+            f['pct'] = round(f['count'] / max_cnt * 100) if max_cnt else 0
+        return jsonify({'freq': freq, 'total_draws': total_draws, 'total_slots': total_draws * 3})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/bet-signal')
+@limiter.limit("30 per minute")
+def bet_signal():
+    """Tín hiệu đánh: tổng hợp WL streak + WR50 + WR today + confidence thành score 0-100."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        # WR last 50 (majority_vote)
+        cur.execute("""
+            SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.model_name='majority_vote'
+            ORDER BY p.draw_number DESC LIMIT 50
+        """)
+        r = cur.fetchone()
+        n50, w50 = (r[0] or 0), (r[1] or 0)
+        wr50 = w50 / n50 if n50 else 0.375
+
+        # WR today (majority_vote)
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
+                FROM predictions p
+                JOIN prediction_results pr ON pr.prediction_id = p.id
+                WHERE p.model_name='majority_vote'
+                  AND (p.prediction_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            """)
+        else:
+            cur.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN pr.is_win_size THEN 1 ELSE 0 END)
+                FROM predictions p JOIN prediction_results pr ON pr.prediction_id=p.id
+                WHERE p.model_name='majority_vote' AND date(p.prediction_time)=date('now')
+            """)
+        r = cur.fetchone()
+        n_today, w_today = (r[0] or 0), (r[1] or 0)
+        wr_today = w_today / n_today if n_today else None
+
+        # W/L streak
+        cur.execute("""
+            SELECT p.draw_number, pr.is_win_size
+            FROM predictions p JOIN prediction_results pr ON pr.prediction_id=p.id
+            WHERE p.model_name='majority_vote'
+            ORDER BY p.draw_number DESC LIMIT 20
+        """)
+        wl_rows = cur.fetchall()
+
+        # Latest confidence
+        cur.execute("""
+            SELECT confidence FROM predictions
+            WHERE model_name='majority_vote'
+            ORDER BY draw_number DESC LIMIT 1
+        """)
+        r = cur.fetchone()
+        latest_conf = float(r[0]) if r else 0.5
+
+        # Avg confidence last 100
+        cur.execute("""
+            SELECT AVG(confidence) FROM predictions
+            WHERE model_name='majority_vote'
+            ORDER BY draw_number DESC LIMIT 100
+        """)
+        r = cur.fetchone()
+        avg_conf = float(r[0]) if r and r[0] else 0.5
+
+        conn.close()
+
+        # W/L streak
+        wl_streak = 0
+        is_win_streak = None
+        if wl_rows:
+            is_win_streak = wl_rows[0][1]
+            for _, w in wl_rows:
+                if w == is_win_streak:
+                    wl_streak += 1
+                else:
+                    break
+
+        BASELINE = 0.375
+        signals = []
+        score = 50  # start neutral
+
+        # Signal 1: WR50 vs baseline
+        delta50 = wr50 - BASELINE
+        if delta50 >= 0.10:
+            score += 20; signals.append({'label': 'WR50', 'value': f'{wr50*100:.0f}%', 'sign': '+'})
+        elif delta50 >= 0.04:
+            score += 10; signals.append({'label': 'WR50', 'value': f'{wr50*100:.0f}%', 'sign': '+'})
+        elif delta50 <= -0.10:
+            score -= 20; signals.append({'label': 'WR50', 'value': f'{wr50*100:.0f}%', 'sign': '-'})
+        elif delta50 <= -0.04:
+            score -= 10; signals.append({'label': 'WR50', 'value': f'{wr50*100:.0f}%', 'sign': '-'})
+        else:
+            signals.append({'label': 'WR50', 'value': f'{wr50*100:.0f}%', 'sign': '='})
+
+        # Signal 2: WR today
+        if wr_today is not None and n_today >= 5:
+            delta_today = wr_today - BASELINE
+            if delta_today >= 0.08:
+                score += 15; signals.append({'label': 'WR hôm nay', 'value': f'{wr_today*100:.0f}%', 'sign': '+'})
+            elif delta_today <= -0.08:
+                score -= 15; signals.append({'label': 'WR hôm nay', 'value': f'{wr_today*100:.0f}%', 'sign': '-'})
+            else:
+                signals.append({'label': 'WR hôm nay', 'value': f'{wr_today*100:.0f}%', 'sign': '='})
+
+        # Signal 3: W/L streak
+        if is_win_streak and wl_streak >= 4:
+            score += 15; signals.append({'label': 'Streak', 'value': f'WIN ×{wl_streak}', 'sign': '+'})
+        elif is_win_streak and wl_streak >= 2:
+            score += 7; signals.append({'label': 'Streak', 'value': f'WIN ×{wl_streak}', 'sign': '+'})
+        elif not is_win_streak and wl_streak >= 4:
+            score -= 15; signals.append({'label': 'Streak', 'value': f'LOSS ×{wl_streak}', 'sign': '-'})
+        elif not is_win_streak and wl_streak >= 2:
+            score -= 7; signals.append({'label': 'Streak', 'value': f'LOSS ×{wl_streak}', 'sign': '-'})
+        else:
+            signals.append({'label': 'Streak', 'value': ('WIN' if is_win_streak else 'LOSS') + f' ×{wl_streak}', 'sign': '='})
+
+        # Signal 4: confidence vs avg
+        conf_delta = latest_conf - avg_conf
+        if conf_delta >= 0.08:
+            score += 10; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '+'})
+        elif conf_delta <= -0.08:
+            score -= 10; signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '-'})
+        else:
+            signals.append({'label': 'Conf', 'value': f'{latest_conf*100:.0f}%', 'sign': '='})
+
+        score = max(0, min(100, score))
+        if score >= 75:
+            label, color = 'MẠNH', 'green'
+        elif score >= 55:
+            label, color = 'TỐT', 'cyan'
+        elif score >= 40:
+            label, color = 'TRUNG BÌNH', 'gold'
+        else:
+            label, color = 'YẾU', 'red'
+
+        return jsonify({
+            'score': score,
+            'label': label,
+            'color': color,
+            'signals': signals,
+            'wr50': round(wr50, 4),
+            'wr_today': round(wr_today, 4) if wr_today is not None else None,
+            'wl_streak': wl_streak,
+            'is_win_streak': is_win_streak,
+            'confidence': round(latest_conf, 4),
+            'avg_conf': round(avg_conf, 4),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

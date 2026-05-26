@@ -867,6 +867,18 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- BET SIGNAL #56 + NUMBER HOT TODAY #57 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Tín hiệu đánh <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tổng hợp WR + streak + conf</span></div>
+      <div id="bet-signal-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Số nóng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất 1-6 trong ngày</span></div>
+      <div id="number-hot-today-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
   <!-- 3 PANELS -->
   <div class="panels">
 
@@ -2945,6 +2957,57 @@ async function loadSizeStreak() {
     <div>${dots}</div>`;
 }
 
+// ── loadBetSignal (#56) ───────────────────────────────────────
+async function loadBetSignal() {
+  const body = document.getElementById('bet-signal-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/bet-signal');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const col = d.color || 'muted';
+  const barW = d.score || 0;
+  const signRows = (d.signals || []).map(s => {
+    const sc = s.sign === '+' ? 'var(--green)' : s.sign === '-' ? 'var(--red)' : 'var(--muted)';
+    const icon = s.sign === '+' ? '▲' : s.sign === '-' ? '▼' : '■';
+    return `<div style="display:flex;justify-content:space-between;font-size:11px;padding:2px 0;border-bottom:1px solid var(--border)">
+      <span style="color:var(--muted)">${s.label}</span>
+      <span style="color:${sc};font-weight:600">${icon} ${s.value}</span>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+      <div style="font-size:28px;font-weight:800;color:var(--${col})">${d.label}</div>
+      <div style="flex:1">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:3px">Score: ${d.score}/100</div>
+        <div style="background:var(--border);border-radius:4px;height:8px;overflow:hidden">
+          <div style="width:${barW}%;height:100%;background:var(--${col});border-radius:4px;transition:width .4s"></div>
+        </div>
+      </div>
+    </div>
+    <div>${signRows}</div>`;
+}
+
+// ── loadNumberHotToday (#57) ──────────────────────────────────
+async function loadNumberHotToday() {
+  const body = document.getElementById('number-hot-today-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-hot-today');
+  if (!d || d.error || !d.freq) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxCnt = Math.max(...d.freq.map(f => f.count)) || 1;
+  const bars = d.freq.map(f => {
+    const pct = Math.round(f.count / maxCnt * 100);
+    const hot = f.count === maxCnt;
+    const col = hot ? 'var(--gold)' : f.count === 0 ? 'rgba(148,163,184,.2)' : 'var(--accent)';
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+      <div style="width:16px;text-align:right;font-weight:700;color:${hot?'var(--gold)':'var(--text)'};font-size:13px">${f.number}</div>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:14px;overflow:hidden">
+        <div style="width:${pct}%;height:100%;background:${col};border-radius:3px;transition:width .4s"></div>
+      </div>
+      <div style="width:28px;font-size:11px;color:var(--muted)">${f.count}×</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
+}
+
 // ── loadRepeatStats (#54) ────────────────────────────────────
 async function loadRepeatStats() {
   const body = document.getElementById('repeat-stats-body');
@@ -3579,6 +3642,7 @@ async function refreshAll() {
     loadTodayWr(),
     loadStreakBadge(),
     loadWlStreak(),
+    loadBetSignal(),
     loadSysHealth(),
     loadPredictions(),
   ]);
@@ -3601,6 +3665,7 @@ async function refreshAll() {
     loadRecentOutcomes(),
     loadRepeatStats(),
     loadTodayDraws(),
+    loadNumberHotToday(),
   ]);
   // Nhóm 3: phân tích nặng — load sau
   await Promise.allSettled([
