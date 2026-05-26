@@ -9792,6 +9792,132 @@ def hourly_today():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/confidence-buckets')
+@limiter.limit("30 per minute")
+def confidence_buckets():
+    """WR theo mức confidence: LOW(<50%) / MED(50-65%) / HIGH(>65%) — 1000 kỳ gần nhất."""
+    BUCKETS = [
+        ('LOW',  0.00, 0.50),
+        ('MED',  0.50, 0.65),
+        ('HIGH', 0.65, 1.01),
+    ]
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.confidence, pr.is_win_size
+            FROM (
+                SELECT id, confidence FROM predictions
+                WHERE model_name = 'majority_vote'
+                ORDER BY draw_number DESC LIMIT 1000
+            ) p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        result = []
+        for label, lo, hi in BUCKETS:
+            subset = [(conf, win) for conf, win in rows if lo <= float(conf or 0) < hi]
+            n = len(subset)
+            wins = sum(1 for _, w in subset if w)
+            wr = round(wins / n, 4) if n else None
+            avg_conf = round(sum(float(c) for c, _ in subset) / n, 4) if n else None
+            result.append({
+                'label': label, 'lo': lo, 'hi': hi,
+                'n': n, 'wins': wins, 'wr': wr, 'avg_conf': avg_conf,
+            })
+        return jsonify({'buckets': result, 'window': 1000})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/pair-today')
+@limiter.limit("60 per minute")
+def pair_today():
+    """Cặp số xuất hiện cùng nhau nhiều nhất hôm nay (VN time)."""
+    from collections import Counter
+    from itertools import combinations
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        if USE_POSTGRES:
+            cur.execute("""
+                SELECT numbers FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                ORDER BY draw_number DESC
+            """)
+        else:
+            cur.execute("SELECT numbers FROM draw_history WHERE date(draw_time)=date('now') ORDER BY draw_number DESC")
+        rows = cur.fetchall()
+        conn.close()
+        pair_cnt = Counter()
+        single_cnt = Counter()
+        total = 0
+        for (raw,) in rows:
+            try: nums = json.loads(raw) if isinstance(raw, str) else (raw or [])
+            except Exception: nums = []
+            if len(nums) != 3: continue
+            total += 1
+            for n in nums:
+                single_cnt[n] += 1
+            for a, b in combinations(sorted(set(nums)), 2):
+                pair_cnt[(a, b)] += 1
+        pairs = [{'pair': list(k), 'count': v, 'pct': round(v / total * 100, 1) if total else 0}
+                 for k, v in pair_cnt.most_common(15)]
+        singles = [{'number': k, 'count': v} for k, v in sorted(single_cnt.items())]
+        return jsonify({'pairs': pairs, 'singles': singles, 'total_draws': total})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/streak-history')
+@limiter.limit("30 per minute")
+def streak_history():
+    """Phân bố độ dài streak W/L từ lịch sử majority_vote predictions."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT pr.is_win_size
+            FROM (
+                SELECT id FROM predictions
+                WHERE model_name = 'majority_vote'
+                ORDER BY draw_number DESC LIMIT 2000
+            ) p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+        """)
+        rows = [r[0] for r in cur.fetchall()]
+        conn.close()
+        if not rows:
+            return jsonify({'win_dist': {}, 'loss_dist': {}, 'avg_win_streak': 0, 'avg_loss_streak': 0})
+        # Build streak list
+        win_streaks, loss_streaks = [], []
+        cur_val, cur_len = rows[0], 1
+        for val in rows[1:]:
+            if val == cur_val:
+                cur_len += 1
+            else:
+                (win_streaks if cur_val else loss_streaks).append(cur_len)
+                cur_val, cur_len = val, 1
+        (win_streaks if cur_val else loss_streaks).append(cur_len)
+        from collections import Counter
+        win_dist  = dict(sorted(Counter(win_streaks).items()))
+        loss_dist = dict(sorted(Counter(loss_streaks).items()))
+        avg_w = round(sum(win_streaks)  / len(win_streaks),  2) if win_streaks  else 0
+        avg_l = round(sum(loss_streaks) / len(loss_streaks), 2) if loss_streaks else 0
+        max_w = max(win_streaks)  if win_streaks  else 0
+        max_l = max(loss_streaks) if loss_streaks else 0
+        return jsonify({
+            'win_dist': win_dist, 'loss_dist': loss_dist,
+            'avg_win_streak': avg_w, 'avg_loss_streak': avg_l,
+            'max_win_streak': max_w, 'max_loss_streak': max_l,
+            'total_win_streaks': len(win_streaks), 'total_loss_streaks': len(loss_streaks),
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

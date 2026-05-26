@@ -1102,6 +1102,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <!-- CONFIDENCE BUCKETS #64 + STREAK HISTORY #65 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">WR theo Confidence <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· LOW / MED / HIGH · 1000 kỳ</span></div>
+      <div id="conf-buckets-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Streak lịch sử <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· phân bố độ dài W/L streak</span></div>
+      <div id="streak-history-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
+  <!-- PAIR TODAY #66 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Cặp số hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· cặp số xuất hiện cùng nhiều nhất</span></div>
+    <div id="pair-today-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -3057,6 +3075,107 @@ async function loadNumberHotToday() {
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.total_draws} kỳ · ${d.total_slots} lượt số</div>${bars}`;
 }
 
+// ── loadConfBuckets (#64) ────────────────────────────────────
+async function loadConfBuckets() {
+  const body = document.getElementById('conf-buckets-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/confidence-buckets');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const BASELINE = 37.5;
+  const rows = (d.buckets||[]).map(b => {
+    if (!b.n) return '';
+    const wr = b.wr != null ? Math.round(b.wr*100) : null;
+    const delta = wr != null ? wr - BASELINE : null;
+    const col = delta == null ? 'var(--muted)' : delta >= 5 ? 'var(--green)' : delta <= -5 ? 'var(--red)' : 'var(--gold)';
+    const BL = {LOW:'THẤP <50%', MED:'TRUNG 50-65%', HIGH:'CAO >65%'};
+    const barW = wr ?? 0;
+    return `<div style="padding:6px 0;border-bottom:1px solid var(--border)">
+      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px">
+        <span style="color:var(--muted)">${BL[b.label]||b.label}</span>
+        <span style="color:var(--muted)">n=${b.n} · avg conf ${b.avg_conf!=null?(b.avg_conf*100).toFixed(0)+'%':'-'}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <div style="flex:1;background:var(--border);border-radius:3px;height:14px;overflow:hidden">
+          <div style="width:${barW}%;height:100%;background:${col};opacity:.8;border-radius:3px"></div>
+        </div>
+        <span style="font-weight:700;color:${col};width:36px">${wr!=null?wr+'%':'—'}</span>
+        <span style="font-size:10px;color:${col};width:36px">${delta!=null?(delta>=0?'+':'')+delta.toFixed(1):'—'}</span>
+      </div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:4px">baseline 37.5% · ${d.window} kỳ</div>${rows}`;
+}
+
+// ── loadStreakHistory (#65) ───────────────────────────────────
+async function loadStreakHistory() {
+  const body = document.getElementById('streak-history-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/streak-history');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const mkBars = (dist, col) => {
+    const max = Math.max(...Object.values(dist)) || 1;
+    return Object.entries(dist).slice(0,8).map(([len, cnt]) =>
+      `<div style="display:flex;align-items:center;gap:4px;margin-bottom:2px">
+        <div style="width:14px;font-size:10px;color:var(--muted);text-align:right">${len}</div>
+        <div style="flex:1;background:var(--border);border-radius:2px;height:10px;overflow:hidden">
+          <div style="width:${Math.round(cnt/max*100)}%;height:100%;background:${col};opacity:.75;border-radius:2px"></div>
+        </div>
+        <div style="width:20px;font-size:10px;color:var(--muted)">${cnt}</div>
+      </div>`
+    ).join('');
+  };
+  body.innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div>
+        <div style="font-size:11px;color:var(--green);margin-bottom:4px">WIN streak (avg ${d.avg_win_streak}k, max ${d.max_win_streak}k)</div>
+        ${mkBars(d.win_dist,'var(--green)')}
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--red);margin-bottom:4px">LOSS streak (avg ${d.avg_loss_streak}k, max ${d.max_loss_streak}k)</div>
+        ${mkBars(d.loss_dist,'var(--red)')}
+      </div>
+    </div>`;
+}
+
+// ── loadPairToday (#66) ───────────────────────────────────────
+async function loadPairToday() {
+  const body = document.getElementById('pair-today-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/pair-today');
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxCnt = (d.pairs[0]?.count) || 1;
+  const pairChips = (d.pairs||[]).slice(0,12).map(p => {
+    const barW = Math.round(p.count/maxCnt*100);
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+      <span style="font-weight:700;width:28px;font-size:13px">${p.pair.join('-')}</span>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:12px;overflow:hidden">
+        <div style="width:${barW}%;height:100%;background:var(--accent);opacity:.8;border-radius:3px"></div>
+      </div>
+      <span style="font-size:11px;color:var(--muted);width:44px">${p.count}× (${p.pct}%)</span>
+    </div>`;
+  }).join('');
+  const singleBars = (d.singles||[]).map(s => {
+    const mc = Math.max(...(d.singles||[]).map(x=>x.count)) || 1;
+    const col = s.count === mc ? 'var(--gold)' : 'var(--accent)';
+    return `<div style="display:flex;align-items:center;gap:4px">
+      <span style="font-weight:700;color:${col};font-size:12px">${s.number}</span>
+      <div style="width:40px;background:var(--border);border-radius:2px;height:8px;overflow:hidden">
+        <div style="width:${Math.round(s.count/mc*100)}%;height:100%;background:${col};opacity:.7;border-radius:2px"></div>
+      </div>
+      <span style="font-size:10px;color:var(--muted)">${s.count}</span>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:8px">${d.total_draws} kỳ hôm nay</div>
+    <div style="display:grid;grid-template-columns:1fr auto;gap:14px;align-items:start">
+      <div>${pairChips}</div>
+      <div>
+        <div style="font-size:10px;color:var(--muted);margin-bottom:4px">Số đơn</div>
+        <div style="display:flex;flex-direction:column;gap:4px">${singleBars}</div>
+      </div>
+    </div>`;
+}
+
 // ── loadWrBySize (#61) ───────────────────────────────────────
 async function loadWrBySize() {
   const body = document.getElementById('wr-by-size-body');
@@ -3978,6 +4097,9 @@ async function refreshAll() {
     loadWrBySize(),
     loadHourlyToday(),
     loadComboHotToday(),
+    loadConfBuckets(),
+    loadStreakHistory(),
+    loadPairToday(),
   ]);
 }
 
