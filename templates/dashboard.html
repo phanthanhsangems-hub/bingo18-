@@ -2714,7 +2714,7 @@ function makeSvgLineChart(series, {W=600,H=110,PAD={l:34,r:10,t:8,b:22},baseline
     ? `<line x1="${PAD.l}" y1="${yS(baseline).toFixed(1)}" x2="${W-PAD.r}" y2="${yS(baseline).toFixed(1)}" stroke="rgba(255,255,255,.18)" stroke-width="1" stroke-dasharray="4 3"/>`
     : '';
   const lines = series.map(s=>
-    `<polyline points="${polyLine(s.pts)}" fill="none" stroke="${s.color}" stroke-width="${s.width||2}" opacity="${s.opacity||.85}" ${s.dash?`stroke-dasharray="${s.dash}"`:''/>`
+    `<polyline points="${polyLine(s.pts)}" fill="none" stroke="${s.color}" stroke-width="${s.width||2}" opacity="${s.opacity||.85}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`
   ).join('');
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;font-family:inherit">${baselineSvg}${lines}${yTicks}</svg>`;
 }
