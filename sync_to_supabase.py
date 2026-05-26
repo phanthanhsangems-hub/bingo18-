@@ -593,6 +593,46 @@ def check_hoa_reeval(conn, reeval_state: dict):
         logger.warning("check_hoa_reeval: %s", e)
 
 
+def check_system_health_alert(conn, sh_alerted: dict):
+    """Alert khi system health thay đổi sang warn/bad dựa trên WR50."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    now = time.time()
+    if now - sh_alerted.get('last_check', 0) < 1800:  # check mỗi 30 phút
+        return
+    sh_alerted['last_check'] = now
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT COALESCE(is_win_size, is_win, FALSE)
+            FROM prediction_results ORDER BY id DESC LIMIT 50
+        """)
+        rows = [bool(r[0]) for r in cur.fetchall()]
+        cur.close()
+    except Exception as e:
+        logger.warning("check_system_health_alert: %s", e)
+        return
+    if len(rows) < 20:
+        return
+    wr50 = sum(rows) / len(rows)
+    status = 'BAD' if wr50 < 0.30 else ('WARN' if wr50 < 0.34 else 'GOOD')
+    prev   = sh_alerted.get('status', 'GOOD')
+    if status == prev:
+        return
+    sh_alerted['status'] = status
+    if status == 'GOOD':
+        _tg_send(f"✅ *System Health phục hồi*\nWR 50 kỳ: *{wr50*100:.1f}%* ≥ 34%")
+        logger.info("System health recovered: WR50=%.1f%%", wr50 * 100)
+    else:
+        icon = '❌' if status == 'BAD' else '⚠️'
+        msg  = 'Cần kiểm tra model ngay!' if status == 'BAD' else 'Đang dưới baseline, theo dõi.'
+        _tg_send(
+            f"{icon} *System Health: {status}*\n"
+            f"WR 50 kỳ: *{wr50*100:.1f}%*\n{msg}"
+        )
+        logger.info("System health %s: WR50=%.1f%%", status, wr50 * 100)
+
+
 def check_confidence_gap(conn, gap_alerted: dict):
     """#47 Alert khi avg confidence - actual WR > 15% trong 20 kỳ đã đánh giá."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
@@ -1091,6 +1131,7 @@ def mode_watch():
     hoa_reeval_state:  dict = {}  # {last_ts} (#49)
     wr_alerted:        dict = {}  # {low, recovered} (#42)
     conf_gap_alerted:  dict = {}  # {active} (#47)
+    sh_alerted:        dict = {}  # {status, last_check} system health
     last_draw_time_utc       = None  # #24 gap detector
 
     while True:
@@ -1136,6 +1177,8 @@ def mode_watch():
                     check_wr_alert(conn, wr_alerted)
                     # #47: confidence gap alert
                     check_confidence_gap(conn, conf_gap_alerted)
+                    # system health alert (WR50 trend)
+                    check_system_health_alert(conn, sh_alerted)
                     # #49: HOA monthly re-evaluation
                     check_hoa_reeval(conn, hoa_reeval_state)
             else:

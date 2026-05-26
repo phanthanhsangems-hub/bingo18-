@@ -1071,7 +1071,17 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
 
   <!-- PREDICTION TIMELINE -->
   <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Timeline dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ gần nhất</span></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Timeline dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ gần nhất</span></div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button class="mwr-n-btn active" data-tl-filter="all"  onclick="setTlFilter('all',this)">Tất cả</button>
+        <button class="mwr-n-btn"        data-tl-filter="win"  onclick="setTlFilter('win',this)">WIN</button>
+        <button class="mwr-n-btn"        data-tl-filter="loss" onclick="setTlFilter('loss',this)">LOSS</button>
+        <button class="mwr-n-btn"        data-tl-filter="NHO"  onclick="setTlFilter('NHO',this)">NHỎ</button>
+        <button class="mwr-n-btn"        data-tl-filter="HOA"  onclick="setTlFilter('HOA',this)">HÒA</button>
+        <button class="mwr-n-btn"        data-tl-filter="LON"  onclick="setTlFilter('LON',this)">LỚN</button>
+      </div>
+    </div>
     <div id="pred-timeline-body"><span class="loading">Đang tải</span></div>
   </div>
 
@@ -3005,26 +3015,117 @@ async function loadSysHealth() {
   const el = document.getElementById('sys-health-body');
   if (!el) return;
   const d = await fetchJSON('/api/system-health-badge');
-  if (!d) { el.innerHTML = '<span style="color:var(--muted)">Lỗi</span>'; return; }
-  const STATUS_COL = {good:'var(--green)', warn:'var(--gold)', bad:'var(--red)', unknown:'var(--muted)'};
-  const STATUS_LBL = {good:'✅ GOOD', warn:'⚠️ WARN', bad:'❌ BAD', unknown:'? UNKNOWN'};
-  const sc  = STATUS_COL[d.status] || STATUS_COL.unknown;
-  const sl  = STATUS_LBL[d.status] || STATUS_LBL.unknown;
-  const wr50txt = d.wr50 != null ? `${(d.wr50*100).toFixed(1)}%` : '—';
-  const wrCol   = d.wr50 != null ? (d.wr50 >= 0.375 ? 'var(--green)' : d.wr50 >= 0.30 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
-  const gapTxt  = d.gap_min != null ? `${d.gap_min.toFixed(0)}p${d.active ? ' (giờ game)' : ''}` : '—';
-  const decTxt  = `${(d.worst_decay * 100).toFixed(0)}%${d.worst_voter ? ' (' + d.worst_voter + ')' : ''}`;
-  el.innerHTML = `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-    <div style="font-size:20px;font-weight:700;color:${sc}">${sl}</div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap">
-      <div><div style="font-size:10px;color:var(--muted)">WR 50 kỳ</div><div style="font-size:14px;font-weight:600;color:${wrCol}">${wr50txt}</div></div>
-      <div><div style="font-size:10px;color:var(--muted)">Worst decay</div><div style="font-size:14px;font-weight:600">${decTxt}</div></div>
-      <div><div style="font-size:10px;color:var(--muted)">Draw gap</div><div style="font-size:14px;font-weight:600">${gapTxt}</div></div>
+  if (!d) { el.innerHTML = '<span style="color:var(--muted)">Không thể tải</span>'; return; }
+
+  const SC  = {good:'var(--green)', warn:'var(--gold)', bad:'var(--red)', unknown:'var(--muted)'};
+  const ICO = {good:'✅', warn:'⚠️', bad:'❌', unknown:'?'};
+  const LBL = {good:'GOOD', warn:'WARN', bad:'BAD', unknown:'UNKNOWN'};
+  const sc  = SC[d.status]  || SC.unknown;
+  const ico = ICO[d.status] || ICO.unknown;
+  const lbl = LBL[d.status] || LBL.unknown;
+
+  const wr50 = d.wr50 != null ? d.wr50 : null;
+  const wr50Txt = wr50 != null ? `${(wr50*100).toFixed(1)}%` : '—';
+  const wr50Col = wr50 != null ? (wr50 >= 0.375 ? 'var(--green)' : wr50 >= 0.30 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
+  const wr50Bar = wr50 != null ? Math.min(100, Math.round(wr50 * 100)) : 0;
+
+  const decTxt  = d.worst_decay != null ? `${(d.worst_decay*100).toFixed(0)}%` : '—';
+  const decSub  = d.worst_voter || '';
+  const decCol  = d.worst_decay != null ? (d.worst_decay >= 0.7 ? 'var(--green)' : d.worst_decay >= 0.55 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
+
+  const gapTxt  = d.gap_min != null ? `${Math.round(d.gap_min)}p` : '—';
+  const gapSub  = d.active ? 'giờ game' : 'ngoài giờ';
+  const gapCol  = d.gap_min != null ? (d.gap_min <= 8 ? 'var(--green)' : d.gap_min <= 15 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
+
+  function metric(label, val, col, sub) {
+    return `<div style="flex:1;min-width:70px;padding:8px 10px;background:rgba(255,255,255,0.04);border-radius:6px;border-left:3px solid ${col}">
+      <div style="font-size:10px;color:var(--muted);margin-bottom:2px">${label}</div>
+      <div style="font-size:16px;font-weight:700;color:${col}">${val}</div>
+      ${sub ? `<div style="font-size:10px;color:var(--dim)">${sub}</div>` : ''}
+    </div>`;
+  }
+
+  el.innerHTML = `<div style="display:flex;gap:10px;align-items:stretch;flex-wrap:wrap">
+    <div style="min-width:72px;padding:10px 14px;border-radius:8px;background:${sc}18;
+      border:1.5px solid ${sc};display:flex;flex-direction:column;align-items:center;
+      justify-content:center;gap:4px;flex-shrink:0">
+      <div style="font-size:26px;line-height:1">${ico}</div>
+      <div style="font-size:13px;font-weight:800;color:${sc};letter-spacing:.5px">${lbl}</div>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:6px;min-width:200px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${metric('WR 50 kỳ', wr50Txt, wr50Col, '')}
+        ${metric('Worst decay', decTxt, decCol, decSub)}
+        ${metric('Draw gap', gapTxt, gapCol, gapSub)}
+      </div>
+      <div style="height:5px;border-radius:3px;background:rgba(255,255,255,0.08);overflow:hidden">
+        <div style="height:100%;width:${wr50Bar}%;background:${wr50Col};border-radius:3px;transition:width .4s"></div>
+      </div>
+      <div style="font-size:10px;color:var(--muted)">WR50 bar · baseline 37.5%</div>
     </div>
   </div>`;
 }
 
 // ── Prediction timeline strip ─────────────────────────────────
+let _tlAllDraws = [];
+let _tlFilter   = 'all';
+
+function setTlFilter(f, btn) {
+  _tlFilter = f;
+  document.querySelectorAll('[data-tl-filter]').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  _renderTimeline();
+}
+
+function _renderTimeline() {
+  const el = document.getElementById('pred-timeline-body');
+  if (!el || !_tlAllDraws.length) return;
+
+  const SZ_SHORT = {NHO:'N', HOA:'H', LON:'L'};
+  const SZ_COL   = {NHO:'var(--green)', HOA:'var(--gold)', LON:'var(--red)'};
+
+  const filtered = _tlFilter === 'all'  ? _tlAllDraws
+    : _tlFilter === 'win'               ? _tlAllDraws.filter(d => d.is_win === true)
+    : _tlFilter === 'loss'              ? _tlAllDraws.filter(d => d.is_win === false)
+    : _tlAllDraws.filter(d => d.pred_size === _tlFilter);
+
+  const squares = filtered.map(dr => {
+    const pending = dr.is_win === null || dr.is_win === undefined;
+    const winBg   = dr.is_win ? 'rgba(52,211,153,0.2)' : 'rgba(248,113,113,0.2)';
+    const bg      = pending ? 'rgba(255,255,255,0.06)' : winBg;
+    const border  = pending ? 'rgba(255,255,255,0.12)' : (dr.is_win ? '#34d399' : '#f87171');
+    const ps      = SZ_SHORT[dr.pred_size] || '?';
+    const psCol   = SZ_COL[dr.pred_size]   || 'var(--text)';
+    const as      = dr.actual_size ? SZ_SHORT[dr.actual_size] : '';
+    const asCol   = SZ_COL[dr.actual_size] || 'var(--muted)';
+    const conf    = dr.confidence != null ? `${(dr.confidence*100).toFixed(0)}%` : '';
+    const tip     = `#${dr.draw_number}  Dự: ${dr.pred_size||'?'} → Thực: ${dr.actual_size||'chưa có'}${conf ? '  conf:'+conf : ''}`;
+    return `<div title="${tip}" style="position:relative;width:34px;height:38px;border-radius:5px;
+      background:${bg};border:1px solid ${border};
+      display:flex;flex-direction:column;align-items:center;justify-content:center;
+      gap:1px;cursor:default;flex-shrink:0">
+      <span style="font-size:11px;font-weight:800;color:${psCol}">${ps}</span>
+      ${as ? `<span style="font-size:9px;font-weight:600;color:${asCol}">${as}</span>` : '<span style="font-size:9px;color:rgba(255,255,255,0.2)">·</span>'}
+    </div>`;
+  }).join('');
+
+  const wins  = filtered.filter(d => d.is_win === true).length;
+  const losses= filtered.filter(d => d.is_win === false).length;
+  const evald = wins + losses;
+  const wr    = evald ? (wins/evald*100).toFixed(1) : null;
+  const wrCol = wr != null ? (parseFloat(wr) >= 37.5 ? 'var(--green)' : parseFloat(wr) >= 30 ? 'var(--gold)' : 'var(--red)') : 'var(--muted)';
+
+  el.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px">${squares || '<span style="color:var(--muted);font-size:12px">Không có kỳ nào khớp</span>'}</div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:11px">
+      <span style="color:var(--muted)">Hiển thị: <b style="color:var(--text)">${filtered.length}</b></span>
+      <span style="color:var(--green)">✅ ${wins} thắng</span>
+      <span style="color:var(--red)">❌ ${losses} thua</span>
+      ${wr != null ? `<span style="color:${wrCol}">WR: <b>${wr}%</b></span>` : ''}
+      <span style="color:var(--muted)">■ trên=Dự · ■ dưới=Thực · xám=chưa KQ</span>
+    </div>`;
+}
+
 async function loadPredTimeline() {
   const el = document.getElementById('pred-timeline-body');
   if (!el) return;
@@ -3033,29 +3134,8 @@ async function loadPredTimeline() {
     el.innerHTML = '<span style="color:var(--muted);font-size:12px">Không có dữ liệu</span>';
     return;
   }
-  const SZ_SHORT = {NHO:'N', HOA:'H', LON:'L'};
-  const squares = d.draws.map(dr => {
-    let bg, fc;
-    if (dr.is_win === null || dr.is_win === undefined) { bg = 'rgba(255,255,255,0.08)'; fc = 'var(--muted)'; }
-    else if (dr.is_win) { bg = 'rgba(52,211,153,0.25)'; fc = 'var(--green)'; }
-    else { bg = 'rgba(248,113,113,0.25)'; fc = 'var(--red)'; }
-    const ps = SZ_SHORT[dr.pred_size] || '?';
-    const as = dr.actual_size ? SZ_SHORT[dr.actual_size] : '';
-    const tip = `#${dr.draw_number} Dự: ${dr.pred_size||'?'} → Thực: ${dr.actual_size||'?'}${dr.confidence ? ' conf:' + (dr.confidence*100).toFixed(0)+'%' : ''}`;
-    return `<div title="${tip}" style="width:28px;height:28px;border-radius:4px;background:${bg};
-      display:flex;flex-direction:column;align-items:center;justify-content:center;
-      cursor:default;flex-shrink:0">
-      <span style="font-size:10px;font-weight:700;color:${fc}">${ps}</span>
-      ${as ? `<span style="font-size:8px;color:var(--muted)">${as}</span>` : ''}
-    </div>`;
-  }).join('');
-  const wins  = d.draws.filter(dr => dr.is_win === true).length;
-  const evald = d.draws.filter(dr => dr.is_win !== null && dr.is_win !== undefined).length;
-  const wr    = evald ? `${wins}/${evald} = ${(wins/evald*100).toFixed(0)}%` : '—';
-  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px">${squares}</div>
-    <div style="font-size:10px;color:var(--muted)">
-      ■ xanh=Thắng · ■ đỏ=Thua · ■ xám=Chưa đánh giá · WR: <b>${wr}</b>
-    </div>`;
+  _tlAllDraws = d.draws;
+  _renderTimeline();
 }
 
 // ── Voter health table ─────────────────────────────────────────
