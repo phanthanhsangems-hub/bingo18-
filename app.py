@@ -10423,6 +10423,49 @@ def size_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/size-transition')
+@limiter.limit("20 per minute")
+@cache_resp(ttl=120)
+def size_transition():
+    """3×3 transition matrix: P(size_next | size_curr) trên N kỳ gần nhất."""
+    try:
+        n = min(int(request.args.get('n', 1000)), 5000)
+    except ValueError:
+        n = 1000
+    try:
+        conn = db.get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT size_category FROM draw_history ORDER BY draw_number DESC LIMIT %s" % (n + 1,)
+        )
+        rows = [r[0] for r in cur.fetchall() if r[0]]
+        conn.close()
+
+        SIZES = ['NHO', 'HOA', 'LON']
+        counts = {s: {t: 0 for t in SIZES} for s in SIZES}
+        totals = {s: 0 for s in SIZES}
+
+        # rows is DESC, so rows[i+1] is older, rows[i] is newer
+        for i in range(len(rows) - 1):
+            curr = rows[i + 1]  # current draw (older)
+            nxt  = rows[i]      # next draw (newer)
+            if curr in SIZES and nxt in SIZES:
+                counts[curr][nxt] += 1
+                totals[curr] += 1
+
+        matrix = {}
+        for s in SIZES:
+            total = totals[s] or 1
+            matrix[s] = {
+                t: {'count': counts[s][t], 'pct': round(counts[s][t] / total * 100, 1)}
+                for t in SIZES
+            }
+
+        return jsonify({'matrix': matrix, 'totals': totals, 'n': len(rows)})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/smart-summary')
 @limiter.limit("30 per minute")
 def smart_summary():

@@ -689,6 +689,25 @@ footer a:hover { opacity: 1; }
 .digit-box.rolling{animation:dice-tumble .78s cubic-bezier(.3,0,.35,1.25) forwards;}
 .icon-btn.snd-off{opacity:.4;}
 
+/* ── Size Transition Matrix ── */
+.st-wrap { overflow-x: auto; }
+.st-table { border-collapse: collapse; font-size: 13px; min-width: 320px; }
+.st-table th { color: var(--muted); font-size: 10px; font-weight: 700; padding: 6px 12px;
+  text-align: center; text-transform: uppercase; letter-spacing: .08em; }
+.st-row-hdr { text-align: right !important; padding-right: 16px !important; }
+.st-table td { padding: 7px 12px; text-align: center; }
+.st-label { text-align: right !important; padding-right: 16px !important;
+  font-size: 11px; color: var(--muted); }
+.st-cell { border-radius: 5px; padding: 5px 0; }
+.st-pct { font-size: 15px; font-weight: 800; display: block; }
+.st-cnt { font-size: 9px; color: var(--muted); display: block; margin-top: 1px; }
+
+/* ── Disagree Alert ── */
+#disagree-alert {
+  margin: 6px 0 2px; padding: 5px 10px; border-radius: 6px;
+  font-size: 12px; font-weight: 600; cursor: default;
+}
+
 /* ── Draw Ticker ── */
 .draw-ticker {
   display:flex;align-items:center;gap:10px;overflow:hidden;
@@ -969,6 +988,8 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
         <div style="color:var(--muted);font-size:10px;margin-bottom:4px">3 kỳ vừa ra</div>
         <div id="last-draw-rows"></div>
       </div>
+
+      <div id="disagree-alert" style="display:none"></div>
 
       <div class="wl-sect">
         <div class="wl-lbl">20 kỳ gần nhất (trái = cũ hơn)</div>
@@ -1288,6 +1309,21 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
   </div>
 
   <div class="sec-hdr" id="sec-analysis"><span class="sec-title">PHÂN TÍCH CHI TIẾT</span></div>
+  <!-- SIZE TRANSITION MATRIX -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Size Transition Matrix
+        <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· xác suất kỳ tiếp sau mỗi SIZE</span>
+      </div>
+      <div style="display:flex;gap:5px">
+        <button class="mwr-n-btn active" onclick="setSizeTransN(500,this)">500</button>
+        <button class="mwr-n-btn" onclick="setSizeTransN(1000,this)">1000</button>
+        <button class="mwr-n-btn" onclick="setSizeTransN(2000,this)">2000</button>
+      </div>
+    </div>
+    <div id="size-trans-body"><span class="loading">Đang tải</span></div>
+  </div>
+
   <!-- VOTER CURRENT #67 + P/L RUNNING #68 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -1792,6 +1828,34 @@ async function loadNextPrediction() {
       vbAdapt.innerHTML = adaptHtml;
     }
     vbPanel.style.display='';
+
+    // Disagreement alert
+    const alertEl = document.getElementById('disagree-alert');
+    if (alertEl) {
+      const share = vb.vote_share;
+      const nVoters = Object.keys(vb.all_votes || {}).length;
+      if (share != null && nVoters >= 2) {
+        const pct = Math.round(share * 100);
+        let style, msg, tipTxt;
+        if (share < 0.45) {
+          style = 'background:rgba(255,77,77,.12);border:1px solid rgba(255,77,77,.35);color:var(--red)';
+          msg   = `🔴 SPLIT CAO — đồng thuận ${pct}% · Rủi ro cao`;
+          tipTxt= 'Các model voter chia rẽ mạnh. Xác suất dự đoán đúng thường thấp hơn khi consensus thấp.';
+        } else if (share < 0.65) {
+          style = 'background:rgba(255,193,7,.1);border:1px solid rgba(255,193,7,.3);color:var(--gold)';
+          msg   = `⚠ SPLIT — đồng thuận ${pct}% · Cẩn thận`;
+          tipTxt= 'Có sự phân tán giữa các model voter. Nên thận trọng hơn khi đặt cược.';
+        } else {
+          alertEl.style.display = 'none';
+          return;
+        }
+        alertEl.style.cssText = style + ';margin:6px 0 2px;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:default;';
+        alertEl.innerHTML = `<span data-tip="${tipTxt}">${msg}</span>`;
+        alertEl.style.display = '';
+      } else {
+        alertEl.style.display = 'none';
+      }
+    }
   } else if (vbPanel) vbPanel.style.display='none';
 }
 
@@ -4713,7 +4777,7 @@ async function refreshAll() {
 async function loadGroup3() {
   // Batch A — analytics gần fold trước
   await Promise.allSettled([
-    loadModelWr(), loadConfTrend(), loadPairHeatmap(), loadWrByHour(),
+    loadSizeTrans(), loadModelWr(), loadConfTrend(), loadPairHeatmap(), loadWrByHour(),
     loadColdStreaks(), loadMultiPreview(), loadNumberByHour(), loadDrawdown(),
     loadWrDow(), loadSizeConfusion(), loadVoterHealth(), loadAlertLog(),
     loadHoaStatus(), loadVoterTuner(), loadCalChart(), loadModelVsRandom(),
@@ -5124,6 +5188,53 @@ function initScrollToTop() {
   window.addEventListener('scroll', () => {
     btn.classList.toggle('visible', window.scrollY > 380);
   }, {passive: true});
+}
+
+// ── Size Transition Matrix ───────────────────────────────────
+let _stN = 500;
+function setSizeTransN(n, btn) {
+  _stN = n;
+  document.querySelectorAll('[onclick*="setSizeTransN"]').forEach(b =>
+    b.classList.toggle('active', parseInt(b.textContent) === n));
+  loadSizeTrans();
+}
+
+async function loadSizeTrans() {
+  const body = document.getElementById('size-trans-body');
+  if (!body) return;
+  const d = await fetchJSON(`/api/size-transition?n=${_stN}`);
+  if (!d || d.error) { body.innerHTML = '<span style="color:var(--red)">Lỗi tải dữ liệu</span>'; return; }
+  const SIZES = ['NHO','HOA','LON'];
+  const SZ_LBL = {NHO:'NHỎ',HOA:'HÒA',LON:'LỚN'};
+  const SZ_COL = {NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--red)'};
+  const SZ_BG  = {NHO:'rgba(0,229,255,',HOA:'rgba(255,193,7,',LON:'rgba(255,77,77,'};
+  const m = d.matrix;
+  let html = '<div class="st-wrap"><table class="st-table"><thead><tr>';
+  html += `<th class="st-row-hdr" data-tip="Sau khi ra SIZE này, kỳ tiếp theo sẽ ra gì?">Kỳ hiện tại ↓</th>`;
+  SIZES.forEach(s => html += `<th style="color:${SZ_COL[s]}">${SZ_LBL[s]}</th>`);
+  html += '</tr></thead><tbody>';
+  SIZES.forEach(from => {
+    const row = m[from]; if (!row) return;
+    const pcts = SIZES.map(t => row[t]?.pct || 0);
+    const maxPct = Math.max(...pcts);
+    const total = d.totals[from] || 0;
+    html += `<tr><td class="st-label"><span style="color:${SZ_COL[from]};font-weight:700">${SZ_LBL[from]}</span>
+      <span style="display:block;font-size:9px;color:var(--dim)">${total} kỳ</span></td>`;
+    SIZES.forEach(to => {
+      const cell = row[to] || {pct:0,count:0};
+      const isMax = cell.pct === maxPct && cell.pct > 0;
+      const alpha = (cell.pct / 100 * 0.38).toFixed(2);
+      const border = isMax ? `border:1px solid ${SZ_COL[to]}` : 'border:1px solid rgba(255,255,255,.04)';
+      html += `<td><div class="st-cell" style="background:${SZ_BG[to]}${alpha});${border}">
+        <span class="st-pct" style="color:${isMax?SZ_COL[to]:'var(--text)'}">${cell.pct}%</span>
+        <span class="st-cnt">${cell.count} kỳ</span></div></td>`;
+    });
+    html += '</tr>';
+  });
+  html += `</tbody></table></div>`;
+  html += `<div style="font-size:10px;color:var(--muted);margin-top:8px">
+    ${d.n} kỳ · Ô viền màu = xác suất cao nhất trong hàng · baseline NHO≈44% HOA≈14% LON≈42%</div>`;
+  body.innerHTML = html;
 }
 
 // ── loadSmartSummary ──────────────────────────────────────────
