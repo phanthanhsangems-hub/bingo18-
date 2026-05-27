@@ -407,7 +407,7 @@ circle.fill {
 .cc-col-more:hover { opacity:.75; }
 
 /* ── SSE LIVE TOAST ── */
-#live-toast { position:fixed; bottom:20px; right:20px; z-index:9999; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
+#live-toast { position:fixed; bottom:62px; right:14px; z-index:9999; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
 .live-toast-item { background:rgba(15,20,40,.95); border:1px solid var(--cyan); border-radius:10px; padding:10px 14px; min-width:200px; max-width:300px; animation:toast-in .35s ease; pointer-events:auto; }
 @keyframes toast-in { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
 .lt-title { font-size:11px; font-weight:700; color:var(--cyan); text-transform:uppercase; letter-spacing:.06em; margin-bottom:4px; }
@@ -689,6 +689,68 @@ footer a:hover { opacity: 1; }
 .digit-box.rolling{animation:dice-tumble .78s cubic-bezier(.3,0,.35,1.25) forwards;}
 .icon-btn.snd-off{opacity:.4;}
 
+/* ── Draw Ticker ── */
+.draw-ticker {
+  display:flex;align-items:center;gap:10px;overflow:hidden;
+  padding:6px 10px;margin-bottom:8px;border-radius:8px;
+  background:rgba(255,255,255,.02);border:1px solid var(--border);
+}
+.dt-label {
+  font-size:9px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.1em;color:var(--muted);white-space:nowrap;flex-shrink:0;
+}
+.dt-chips {
+  display:flex;gap:6px;overflow-x:auto;flex:1;
+  scrollbar-width:none;
+}
+.dt-chips::-webkit-scrollbar{display:none;}
+.dt-chip {
+  display:flex;align-items:center;gap:5px;flex-shrink:0;
+  padding:3px 8px;border-radius:20px;font-size:11px;cursor:default;
+  background:rgba(255,255,255,.04);border:1px solid var(--border);
+  animation:chip-in .3s ease;
+}
+@keyframes chip-in{from{opacity:0;transform:translateX(10px)}to{opacity:1;transform:translateX(0)}}
+.dt-chip.new-chip{border-color:var(--cyan);background:rgba(0,229,255,.08);}
+.dc-draw{color:var(--muted);font-size:9px;}
+.dc-nums{font-weight:700;letter-spacing:.06em;}
+.dc-sz{font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;}
+.dc-sz.nho{background:rgba(0,229,255,.15);color:var(--cyan);}
+.dc-sz.hoa{background:rgba(255,193,7,.12);color:var(--gold);}
+.dc-sz.lon{background:rgba(255,77,77,.12);color:var(--red);}
+.dc-wl{font-size:11px;}
+
+/* ── Skeleton shimmer ── */
+.skel-line {
+  height:11px;border-radius:4px;margin-bottom:6px;
+  background:linear-gradient(90deg,rgba(255,255,255,.04) 0%,rgba(255,255,255,.1) 50%,rgba(255,255,255,.04) 100%);
+  background-size:200% 100%;
+  animation:skel-shimmer 1.4s ease-in-out infinite;
+}
+.skel-line.w80{width:80%;}.skel-line.w60{width:60%;}.skel-line.w40{width:40%;}
+@keyframes skel-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* ── Hero flash on new draw ── */
+@keyframes hero-flash {
+  0%  {box-shadow:0 0 0 0 rgba(0,229,255,.7);}
+  40% {box-shadow:0 0 24px 8px rgba(0,229,255,.25);}
+  100%{box-shadow:0 0 0 0 rgba(0,229,255,0);}
+}
+.card-hi.draw-flash{animation:hero-flash 1.4s ease;}
+
+/* ── Scroll-to-top button ── */
+#scroll-top-btn {
+  position:fixed;right:14px;bottom:66px;z-index:98;
+  width:36px;height:36px;border-radius:50%;
+  background:rgba(0,229,255,.12);border:1px solid rgba(0,229,255,.3);
+  color:var(--cyan);font-size:17px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  opacity:0;pointer-events:none;
+  transition:opacity .25s,transform .25s;transform:translateY(8px);
+}
+#scroll-top-btn.visible{opacity:1;pointer-events:auto;transform:translateY(0);}
+#scroll-top-btn:hover{background:rgba(0,229,255,.22);}
+
 /* ── Smart Summary Banner ── */
 #smart-summary-banner {
   display:flex;gap:10px;flex-wrap:wrap;align-items:center;
@@ -817,6 +879,12 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <button class="icon-btn" onclick="toggleSound()" id="snd-toggle" title="Bật/tắt âm thanh">🔊</button>
     </div>
   </header>
+
+  <!-- DRAW TICKER -->
+  <div class="draw-ticker">
+    <span class="dt-label">Recent</span>
+    <div id="dt-chips" class="dt-chips"><span style="color:var(--muted);font-size:11px">Đang tải...</span></div>
+  </div>
 
   <!-- CHECKPOINT BANNER -->
   <div id="checkpoint-banner">
@@ -2297,6 +2365,9 @@ function showDrawToast(draw) {
     <div class="lt-meta">Tổng ${draw.sum_value} · ${sz}</div>`;
   toast.appendChild(el);
   setTimeout(() => el.remove(), 8000);
+  // Ticker + hero flash
+  addTickerChip({...draw, size: sz, is_win: null});
+  flashHero();
 }
 
 function initSSE() {
@@ -4990,6 +5061,59 @@ function spinDice(el, value, delay) {
   }, delay);
 }
 
+// ── Draw Ticker ──────────────────────────────────────────────
+const _SZ_CLS2 = {NHO:'nho',HOA:'hoa',LON:'lon'};
+function makeDtChip(draw, isNew) {
+  const nums = Array.isArray(draw.numbers) ? draw.numbers : JSON.parse(draw.numbers || '[]');
+  const sz = draw.size || draw.size_category || '';
+  const wl = draw.is_win === true ? '✅' : draw.is_win === false ? '❌' : '';
+  const chip = document.createElement('div');
+  chip.className = 'dt-chip' + (isNew ? ' new-chip' : '');
+  chip.title = `Kỳ #${draw.draw_number} · tổng ${draw.total || draw.sum_value || ''}`;
+  chip.innerHTML = `<span class="dc-draw">#${draw.draw_number}</span>
+    <span class="dc-nums">${nums.join('-')}</span>
+    <span class="dc-sz ${_SZ_CLS2[sz]||''}">${sz}</span>
+    ${wl ? `<span class="dc-wl">${wl}</span>` : ''}`;
+  return chip;
+}
+
+async function initDrawTicker() {
+  const chips = document.getElementById('dt-chips');
+  if (!chips) return;
+  const d = await fetchJSON('/api/recent-outcomes');
+  if (!d || !d.draws) { chips.innerHTML = ''; return; }
+  chips.innerHTML = '';
+  [...d.draws].reverse().forEach(draw => chips.appendChild(makeDtChip(draw, false)));
+  chips.scrollLeft = chips.scrollWidth;
+}
+
+function addTickerChip(draw) {
+  const chips = document.getElementById('dt-chips');
+  if (!chips) return;
+  chips.appendChild(makeDtChip(draw, true));
+  chips.scrollLeft = chips.scrollWidth;
+  setTimeout(() => { const last = chips.lastChild; if (last) last.classList.remove('new-chip'); }, 2500);
+  while (chips.children.length > 12) chips.removeChild(chips.firstChild);
+}
+
+function flashHero() {
+  const hero = document.querySelector('.card-hi');
+  if (!hero) return;
+  hero.classList.remove('draw-flash');
+  void hero.offsetWidth; // reflow to restart animation
+  hero.classList.add('draw-flash');
+  setTimeout(() => hero.classList.remove('draw-flash'), 1500);
+}
+
+// ── Scroll-to-top ─────────────────────────────────────────────
+function initScrollToTop() {
+  const btn = document.getElementById('scroll-top-btn');
+  if (!btn) return;
+  window.addEventListener('scroll', () => {
+    btn.classList.toggle('visible', window.scrollY > 380);
+  }, {passive: true});
+}
+
 // ── loadSmartSummary ──────────────────────────────────────────
 async function loadSmartSummary() {
   const d = await fetchJSON('/api/smart-summary');
@@ -5123,6 +5247,8 @@ setInterval(updateCheckpoint, 60000);
 initSSE();
 initCardCollapse();
 initBottomNav();
+initScrollToTop();
+initDrawTicker();
 setInterval(() => { _g3done = false; }, 10 * 60 * 1000); // heavy refresh every 10 min
 
 // ── Galaxy star field ──────────────────────────────────────────
@@ -5142,6 +5268,8 @@ setInterval(() => { _g3done = false; }, 10 * 60 * 1000); // heavy refresh every 
   document.body.appendChild(frag);
 })();
 </script>
+
+<button id="scroll-top-btn" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="Lên đầu">↑</button>
 
 <nav class="bottom-nav" aria-label="Sections">
   <a href="#" id="nav-top" class="active"><span class="nav-ico">🏠</span>Top</a>
