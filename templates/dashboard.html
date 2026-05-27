@@ -85,6 +85,19 @@ body {
   box-shadow: 0 0 32px rgba(0,229,255,.09), 0 2px 14px rgba(0,0,0,.55);
 }
 
+/* ── CARD COLLAPSE ── */
+.card.cc-collapsed > *:not(.cc-btn):not(:first-child) { display: none !important; }
+.card.cc-collapsed .panel-ttl,
+.card.cc-collapsed .card-title { margin-bottom: 0; }
+.cc-btn {
+  position: absolute; top: 10px; right: 12px; z-index: 2;
+  background: none; border: 1px solid var(--border);
+  color: var(--muted); font-size: 9px; font-family: monospace;
+  padding: 2px 5px; border-radius: 3px; cursor: pointer; line-height: 1.4;
+  transition: color .15s, border-color .15s;
+}
+.cc-btn:hover { color: var(--cyan); border-color: var(--cyan); }
+
 /* ── COLOURS ── */
 .good    { color: var(--green)   !important; }
 .warn    { color: var(--gold)    !important; }
@@ -4909,6 +4922,26 @@ function spinDice(el, value, delay) {
   }, delay);
 }
 
+function initCardCollapse() {
+  document.querySelectorAll('.card').forEach((card, idx) => {
+    if (!card.querySelector('.panel-ttl, .card-title')) return;
+    const btn = document.createElement('button');
+    btn.className = 'cc-btn';
+    btn.title = 'Thu/mở';
+    btn.innerHTML = '&#9660;';
+    btn.addEventListener('click', () => {
+      const col = card.classList.toggle('cc-collapsed');
+      btn.innerHTML = col ? '&#9654;' : '&#9660;';
+      try { localStorage.setItem('cc_' + idx, col ? '1' : '0'); } catch(e) {}
+    });
+    card.appendChild(btn);
+    if (localStorage.getItem('cc_' + idx) === '1') {
+      card.classList.add('cc-collapsed');
+      btn.innerHTML = '&#9654;';
+    }
+  });
+}
+
 refreshAll();
 updateClock();
 setInterval(updateClock, 1000);
@@ -4917,6 +4950,7 @@ setInterval(refreshAll, REFRESH_INTERVAL);
 updateCheckpoint();
 setInterval(updateCheckpoint, 60000);
 initSSE();
+initCardCollapse();
 
 // ── Galaxy star field ──────────────────────────────────────────
 (function(){
