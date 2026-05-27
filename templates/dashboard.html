@@ -271,8 +271,24 @@ circle.fill {
 @media (min-width: 1100px) { .panels { grid-template-columns: 1fr 1fr 1fr; } }
 
 .panel-ttl {
-  font-size: 11px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: .12em; color: var(--muted); margin-bottom: 14px;
+  font-size: 12px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .14em; color: rgba(180,196,228,.85); margin-bottom: 14px;
+}
+
+/* ── SECTION DIVIDER ── */
+.sec-hdr {
+  display: flex; align-items: center; gap: 12px;
+  margin: 34px 0 20px; user-select: none;
+}
+.sec-hdr::before, .sec-hdr::after {
+  content: ''; flex: 1; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+}
+.sec-title {
+  font-size: 11px; font-weight: 700; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--cyan); white-space: nowrap;
+  padding: 5px 16px; border: 1px solid rgba(0,229,255,.22); border-radius: 20px;
+  background: rgba(0,229,255,.06);
 }
 
 /* SIZE DIST */
@@ -885,6 +901,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">TÍN HIỆU HÔM NAY</span></div>
   <!-- BET SIGNAL #56 + NUMBER HOT TODAY #57 + NUMBER GAP #59 -->
   <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -901,6 +918,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">PHÂN BỐ & MÔ HÌNH</span></div>
   <!-- 3 PANELS -->
   <div class="panels">
 
@@ -924,18 +942,9 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <div id="voter-fresh-note" style="display:none;font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--border);padding-top:6px"></div>
     </div>
 
-    <div class="card">
-      <div class="panel-ttl">Tần suất số (100 kỳ)</div>
-      <div id="freq-bars"><span class="loading">Đang tải</span></div>
-      <div id="cold-numbers"></div>
-      <div class="freq-legend">
-        <span><i style="background:var(--gold)"></i>Hot</span>
-        <span><i style="background:rgba(148,163,184,.35)"></i>Cold</span>
-        <span><i style="background:rgba(0,229,255,.3)"></i>Bình thường</span>
-      </div>
-    </div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">WIN RATE & HIỆU SUẤT</span></div>
   <!-- WIN RATE THEO GIỜ -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Win Rate theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· khung giờ đánh trúng nhiều nhất</span></div>
@@ -983,12 +992,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <div class="panel-ttl" style="margin-bottom:0">Number Heat Trend <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 20 kỳ vs 100 kỳ baseline</span></div>
     </div>
     <div id="number-trend-body"><span class="loading">Đang tải</span></div>
-  </div>
-
-  <!-- WR THEO THỨ #21 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Win Rate theo thứ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ngày nào model đánh tốt nhất</span></div>
-    <div id="wr-weekday-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- P/L SIMULATION #19 -->
@@ -1103,6 +1106,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">CHUỖI & STREAK</span></div>
   <!-- SIZE STREAK #51 + WL STREAK #53 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -1133,6 +1137,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="pair-today-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">PHÂN TÍCH CHI TIẾT</span></div>
   <!-- VOTER CURRENT #67 + P/L RUNNING #68 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -1247,6 +1252,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">HỆ THỐNG & CÔNG CỤ</span></div>
   <!-- VOTER WEIGHT TUNER #50 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Voter Weight Tuner <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· override thủ công multiplier</span></div>
@@ -1312,12 +1318,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="confusion-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- ROLLING WR WINDOWS #36 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Win Rate theo cửa sổ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 / 14 / 30 / 50 / 100 kỳ gần nhất</span></div>
-    <div id="rolling-wr-body"><span class="loading">Đang tải</span></div>
-  </div>
-
   <!-- NUMBER FREQ LAST N DRAWS #40 -->
   <div class="card" style="margin-bottom:14px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
@@ -1338,6 +1338,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="combo-cold-grid"><span class="loading">Đang tải</span></div>
   </div>
 
+  <div class="sec-hdr"><span class="sec-title">TRA CỨU & LỊCH SỬ</span></div>
   <!-- SEARCH HISTORY -->
   <div class="card" style="margin-bottom:14px" id="search-card">
     <div class="panel-ttl">Tra cứu lịch sử</div>
@@ -1829,10 +1830,11 @@ async function loadFrequency() {
     fetchJSON('/api/hot_cold_numbers?window=100'),
   ]);
   if (!freq) return;
+  const cont=document.getElementById('freq-bars');
+  if (!cont) return;
   const hotSet=new Set((hc?.hot||[]).map(x=>x.number));
   const coldSet=new Set((hc?.cold||[]).map(x=>x.number));
   const maxV=Math.max(...Object.values(freq));
-  const cont=document.getElementById('freq-bars');
   cont.innerHTML='';
   [1,2,3,4,5,6].forEach(n=>{
     const v=freq[n]||0;
@@ -4513,13 +4515,11 @@ async function refreshAll() {
   // Nhóm 2: cards chính
   await Promise.allSettled([
     loadLearningStatus(),
-    loadFrequency(),
     loadHotCombosToday(),
     loadSizeDist(),
     loadVoterStats(),
     load3DrawForecast(),
     loadPredTimeline(),
-    loadRollingWr(),
     loadNumberFreqN(),
     loadDailyTrend(),
     loadSumDist(),
@@ -4555,7 +4555,6 @@ async function refreshAll() {
     loadDrawSpeed(),
     loadComboRank(),
     loadNumberTrend(),
-    loadWrWeekday(),
     loadPlSim(),
     loadComboComeback(),
     loadAlertConfig(),
