@@ -10609,6 +10609,167 @@ def combo_detail():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/weight-optimizer')
+@limiter.limit("5 per minute")
+def weight_optimizer():
+    """Grid search over voter effective multipliers to find SIZE-optimal weights.
+    Uses stored vote_breakdown.all_votes_detail (conf + size per voter) vs actual SIZE.
+    Returns: per-voter standalone accuracy, optimal multiplier combo, WR improvement.
+    """
+    if not USE_POSTGRES:
+        return jsonify({'error': 'PostgreSQL required'}), 400
+    try:
+        import itertools
+        import numpy as np
+
+        n = min(int(request.args.get('n', 500)), 2000)
+        conn = db.get_connection()
+        cur  = db.get_connection().cursor()
+        conn.close()
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT p.vote_breakdown,
+                CASE
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 9  THEN 'NHO'
+                    WHEN (SELECT SUM(v::int) FROM json_array_elements_text(pr.actual_numbers::json) v) <= 11 THEN 'HOA'
+                    ELSE 'LON'
+                END AS actual_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.model_name = 'majority_vote'
+              AND p.vote_breakdown IS NOT NULL
+              AND pr.actual_numbers IS NOT NULL
+            ORDER BY p.draw_number DESC LIMIT %s
+        """, (n,))
+        rows = cur.fetchall()
+        conn.close()
+
+        if len(rows) < 30:
+            return jsonify({'error': 'insufficient data', 'n': len(rows)})
+
+        # Parse rows
+        data = []
+        current_wins = 0
+        for vb_raw, actual_size in rows:
+            try:
+                vb = json.loads(vb_raw) if isinstance(vb_raw, str) else (vb_raw or {})
+                detail = vb.get('all_votes_detail') or {}
+                final_size = vb.get('final_size') or vb.get('majority_size')
+                voter_preds = {}
+                for vname, d in detail.items():
+                    if not isinstance(d, dict):
+                        continue
+                    sz = d.get('size', '')
+                    if sz not in ('NHO', 'HOA', 'LON'):
+                        continue
+                    voter_preds[vname] = {'conf': float(d.get('conf', 0.4)), 'size': sz}
+                if not voter_preds:
+                    continue
+                data.append({'v': voter_preds, 'actual': actual_size, 'final': final_size})
+                if final_size == actual_size:
+                    current_wins += 1
+            except Exception:
+                continue
+
+        if len(data) < 30:
+            return jsonify({'error': 'insufficient parsed data', 'raw': len(rows)})
+
+        current_wr = round(current_wins / len(data) * 100, 2)
+
+        # Collect all voter names seen
+        voter_names_set: set = set()
+        for row in data:
+            voter_names_set.update(row['v'].keys())
+        voter_names = sorted(voter_names_set)
+        n_voters = len(voter_names)
+        n_rows   = len(data)
+        v_idx    = {v: i for i, v in enumerate(voter_names)}
+
+        # Per-voter standalone SIZE accuracy
+        voter_acc: dict = {v: {'correct': 0, 'total': 0} for v in voter_names}
+        for row in data:
+            for vname, vd in row['v'].items():
+                voter_acc[vname]['total'] += 1
+                if vd['size'] == row['actual']:
+                    voter_acc[vname]['correct'] += 1
+
+        baseline = 0.375
+        voter_stats_out = {}
+        for vname in voter_names:
+            a = voter_acc[vname]
+            t = a['total']
+            wr = a['correct'] / t if t > 0 else baseline
+            voter_stats_out[vname] = {
+                'accuracy': round(wr * 100, 1),
+                'edge_pp': round((wr - baseline) * 100, 1),
+                'total': t,
+            }
+
+        # Build numpy arrays for vectorized scoring
+        # nho_contrib[v, j] = conf of voter v on draw j if they voted NHO, else 0
+        nho_c = np.zeros((n_voters, n_rows), dtype=np.float32)
+        hoa_c = np.zeros((n_voters, n_rows), dtype=np.float32)
+        lon_c = np.zeros((n_voters, n_rows), dtype=np.float32)
+        actual_idx_arr = np.zeros(n_rows, dtype=np.int8)  # 0=NHO 1=HOA 2=LON
+
+        for j, row in enumerate(data):
+            actual_idx_arr[j] = 0 if row['actual'] == 'NHO' else (1 if row['actual'] == 'HOA' else 2)
+            for vname, vd in row['v'].items():
+                i = v_idx[vname]
+                c = vd['conf']
+                if vd['size'] == 'NHO': nho_c[i, j] = c
+                elif vd['size'] == 'HOA': hoa_c[i, j] = c
+                else: lon_c[i, j] = c
+
+        # Grid search over multiplier levels per voter
+        weight_levels = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 2.5], dtype=np.float32)
+        n_levels = len(weight_levels)
+
+        best_wins = -1
+        best_combo = None
+
+        for combo in itertools.product(range(n_levels), repeat=n_voters):
+            w = weight_levels[list(combo)]
+            if w.sum() == 0:
+                continue
+            # Weighted scores per draw
+            nho_s = w @ nho_c  # (n_rows,)
+            hoa_s = w @ hoa_c
+            lon_s = w @ lon_c
+            # Predict: argmax with HOA block
+            stack   = np.stack([nho_s, hoa_s, lon_s])  # (3, n_rows)
+            pred_i  = np.argmax(stack, axis=0).astype(np.int8)
+            hoa_mask = (pred_i == 1)
+            if hoa_mask.any():
+                pred_i = np.where(hoa_mask,
+                                  np.where(lon_s >= nho_s, np.int8(2), np.int8(0)),
+                                  pred_i)
+            wins = int(np.sum(pred_i == actual_idx_arr))
+            if wins > best_wins:
+                best_wins = wins
+                best_combo = combo
+
+        best_wr = round(best_wins / n_rows * 100, 2)
+        optimal_weights = {voter_names[i]: float(weight_levels[best_combo[i]])
+                           for i in range(n_voters)}
+        improvement = round(best_wr - current_wr, 2)
+
+        return jsonify({
+            'n': n_rows,
+            'current_wr': current_wr,
+            'best_wr': best_wr,
+            'improvement_pp': improvement,
+            'optimal_weights': optimal_weights,
+            'voter_accuracy': voter_stats_out,
+            'baseline': round(baseline * 100, 1),
+            'note': f'Grid {n_levels}^{n_voters}={n_levels**n_voters} combos, {n_rows} draws',
+        })
+    except Exception as e:
+        logger.exception("weight_optimizer error")
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

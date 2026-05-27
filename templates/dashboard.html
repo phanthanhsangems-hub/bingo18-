@@ -1535,6 +1535,15 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="voter-health-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- WEIGHT OPTIMIZER -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+      <div class="panel-ttl" style="margin-bottom:0">Weight Optimizer <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· grid search voter mults</span></div>
+      <button class="mwr-n-btn active" id="wo-run-btn" onclick="runWeightOptimizer()">▶ Chạy</button>
+    </div>
+    <div id="weight-optimizer-body" style="font-size:12px;color:var(--muted)">Nhấn "Chạy" để tìm voter weights tối ưu trên 500 kỳ gần nhất.</div>
+  </div>
+
   <!-- ALERT LOG -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Alert Log <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 15 cảnh báo gần nhất</span></div>
@@ -5584,6 +5593,98 @@ document.addEventListener('keydown', e => {
     if (!e.target.closest('[data-tip]')) { tip.style.opacity='0'; _hovered=false; setTimeout(()=>{ if(!_hovered) tip.style.display='none'; },130); }
   });
 })();
+
+// ── Weight Optimizer ─────────────────────────────────────────
+async function runWeightOptimizer() {
+  const btn = document.getElementById('wo-run-btn');
+  const body = document.getElementById('weight-optimizer-body');
+  if (!body) return;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang tính...'; }
+  body.innerHTML = '<span style="color:var(--muted)">Đang chạy grid search (~2–4 giây)...</span>';
+  try {
+    const d = await fetchJSON('/api/weight-optimizer?n=500');
+    if (!d || d.error) {
+      body.innerHTML = `<span style="color:var(--red)">${d?.error || 'Lỗi'}</span>`;
+      return;
+    }
+    const BASE = 37.5;
+    const _col = (wr) => wr >= BASE + 2 ? 'var(--green)' : wr >= BASE ? 'var(--gold)' : 'var(--red)';
+    const _sgn = (x) => (x >= 0 ? '+' : '') + x.toFixed(1);
+
+    // Voter accuracy table
+    let html = `<div style="margin-bottom:10px;font-size:11px;color:var(--dim)">${d.note} · ${d.n} draws</div>`;
+    html += `<table class="vs-table"><thead><tr>
+      <th>Voter</th>
+      <th class="r">Accuracy</th>
+      <th class="r">vs Base</th>
+      <th class="r">Optimal ×</th>
+    </tr></thead><tbody>`;
+    const voters = d.voter_accuracy || {};
+    for (const [vname, vd] of Object.entries(voters)) {
+      const optMult = d.optimal_weights?.[vname] ?? '—';
+      const col = _col(vd.accuracy);
+      const edgeCls = vd.edge_pp >= 2 ? 'good' : vd.edge_pp >= 0 ? '' : vd.edge_pp >= -5 ? 'warn' : 'bad';
+      html += `<tr>
+        <td>${vname}</td>
+        <td class="r"><span class="vs-wr ${edgeCls}" style="color:${col}">${vd.accuracy}%</span></td>
+        <td class="r"><span class="vs-wr ${edgeCls}">${_sgn(vd.edge_pp)}pp</span></td>
+        <td class="r" style="font-weight:600;color:var(--cyan)">${optMult}×</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+
+    // WR summary
+    const improveCol = d.improvement_pp > 0 ? 'var(--green)' : 'var(--muted)';
+    html += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:11px">
+      <span style="color:var(--muted)">System WR: </span>
+      <span style="color:${_col(d.current_wr)};font-weight:600">${d.current_wr}%</span>
+      <span style="color:var(--muted)"> → Optimal: </span>
+      <span style="color:${_col(d.best_wr)};font-weight:600">${d.best_wr}%</span>
+      <span style="color:${improveCol}"> (${_sgn(d.improvement_pp)}pp)</span>
+    </div>`;
+
+    // Apply button (only if improvement > 0)
+    if (d.improvement_pp > 0 && d.optimal_weights) {
+      html += `<button class="calc-btn" style="margin-top:8px;font-size:11px;padding:4px 12px"
+        onclick="_applyOptimalWeights(${JSON.stringify(d.optimal_weights)})">
+        Apply optimal weights
+      </button><span id="wo-apply-status" style="font-size:11px;margin-left:8px;color:var(--muted)"></span>`;
+    }
+    body.innerHTML = html;
+  } catch(e) {
+    body.innerHTML = `<span style="color:var(--red)">Lỗi: ${e.message}</span>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '▶ Chạy lại'; }
+  }
+}
+
+async function _applyOptimalWeights(optWeights) {
+  // Fetch current computed auto-mults to compute the needed override ratio
+  const statusEl = document.getElementById('wo-apply-status');
+  if (statusEl) statusEl.textContent = 'Đang lấy current mults...';
+  try {
+    const overrides = await fetchJSON('/api/voter-overrides');
+    const computed = overrides?.computed || {};
+    const results = [];
+    for (const [voter, optEff] of Object.entries(optWeights)) {
+      if (optEff === 0) continue; // skip zeroed voters
+      // auto_mult ≈ computed[voter].auto_mult (already clamped 0.4–2.5)
+      const autoMult = computed[voter]?.auto_mult || 1.0;
+      // override = optEff / autoMult, clamped to [0.1, 5.0]
+      const override = Math.max(0.1, Math.min(5.0, optEff / autoMult));
+      const resp = await fetch('/api/voter-overrides', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({voter, mult: Math.round(override * 100) / 100})
+      });
+      const r = await resp.json();
+      results.push(`${voter}: ${r.ok ? '✓' : '✗'}`);
+    }
+    if (statusEl) statusEl.textContent = results.join(', ') + ' — applied!';
+  } catch(e) {
+    if (statusEl) statusEl.textContent = 'Lỗi: ' + e.message;
+  }
+}
 
 // ── Card timestamps (MutationObserver) ────────────────────────
 function initCardTimestamps() {
