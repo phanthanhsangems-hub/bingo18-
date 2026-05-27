@@ -10265,6 +10265,123 @@ def momentum():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/pred-window-wr')
+@limiter.limit("20 per minute")
+def pred_window_wr():
+    """WR của majority_vote theo nhiều cửa sổ: 20/50/100/200/500/1000 kỳ gần nhất."""
+    windows = [20, 50, 100, 200, 500, 1000]
+    max_n   = max(windows)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT pr.is_win_size
+            FROM (
+                SELECT id FROM predictions
+                WHERE model_name = 'majority_vote'
+                ORDER BY draw_number DESC LIMIT %s
+            ) p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            ORDER BY p.id DESC
+        """, (max_n,))
+        rows = [r[0] for r in cur.fetchall()]
+        conn.close()
+        result = []
+        for w in windows:
+            subset = rows[:w]
+            if not subset:
+                continue
+            wins = sum(1 for x in subset if x)
+            result.append({
+                'window': w,
+                'wins': wins,
+                'total': len(subset),
+                'wr': round(wins / len(subset), 4),
+            })
+        return jsonify({'windows': result})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/number-pair-matrix')
+@limiter.limit("20 per minute")
+def number_pair_matrix():
+    """6×6 co-occurrence matrix: số lần số i và số j cùng xuất hiện trong 1 kỳ (N kỳ gần nhất)."""
+    n = min(int(request.args.get('n', 500)), 2000)
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            "SELECT numbers FROM draw_history ORDER BY draw_number DESC LIMIT %s", (n,)
+        )
+        rows = cur.fetchall()
+        conn.close()
+        matrix = [[0] * 6 for _ in range(6)]
+        total_draws = 0
+        for (nums_raw,) in rows:
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else list(nums_raw or [])
+            except Exception: nums = []
+            nums_valid = [x for x in nums if 1 <= x <= 6]
+            total_draws += 1
+            seen = set()
+            for x in nums_valid:
+                for y in nums_valid:
+                    if x != y:
+                        matrix[x - 1][y - 1] += 1
+                seen.add(x)
+            # Self (diagonal): count appearances of each number
+            for x in nums_valid:
+                matrix[x - 1][x - 1] += 1
+        # Normalize to percentage of draws
+        result = []
+        for i in range(6):
+            row = []
+            for j in range(6):
+                count = matrix[i][j]
+                pct = round(count / total_draws * 100, 1) if total_draws else 0
+                row.append({'count': count, 'pct': pct})
+            result.append(row)
+        return jsonify({'matrix': result, 'draws': total_draws, 'n': n})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/size-by-hour')
+@limiter.limit("20 per minute")
+def size_by_hour():
+    """Phân bố SIZE (NHO/HOA/LON) theo từng giờ trong ngày — lịch sử toàn bộ."""
+    try:
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        cur.execute("""
+            SELECT
+                EXTRACT(HOUR FROM draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS hour,
+                SUM(CASE WHEN sum_value BETWEEN 3 AND 9  THEN 1 ELSE 0 END) AS nho,
+                SUM(CASE WHEN sum_value BETWEEN 10 AND 11 THEN 1 ELSE 0 END) AS hoa,
+                SUM(CASE WHEN sum_value BETWEEN 12 AND 18 THEN 1 ELSE 0 END) AS lon,
+                COUNT(*) AS total
+            FROM draw_history
+            WHERE draw_time IS NOT NULL
+            GROUP BY hour
+            ORDER BY hour
+        """)
+        rows = cur.fetchall()
+        conn.close()
+        hours = []
+        for hour, nho, hoa, lon, total in rows:
+            total = total or 1
+            hours.append({
+                'hour': int(hour),
+                'nho': int(nho), 'nho_pct': round(nho / total * 100, 1),
+                'hoa': int(hoa), 'hoa_pct': round(hoa / total * 100, 1),
+                'lon': int(lon), 'lon_pct': round(lon / total * 100, 1),
+                'total': int(total),
+            })
+        return jsonify({'hours': hours})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading

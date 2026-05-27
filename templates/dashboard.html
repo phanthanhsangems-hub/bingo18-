@@ -1168,6 +1168,24 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="wl-calendar-body"><span class="loading">Đang tải</span></div>
   </div>
 
+  <!-- PRED WINDOW WR #75 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">WR theo cửa sổ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 20/50/100/200/500/1k kỳ gần nhất</span></div>
+    <div id="pred-window-wr-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- NUMBER PAIR MATRIX #76 + SIZE BY HOUR #77 -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">Ma trận cặp số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất đồng xuất hiện · 500 kỳ</span></div>
+      <div id="number-pair-matrix-body"><span class="loading">Đang tải</span></div>
+    </div>
+    <div class="card" style="margin-bottom:0">
+      <div class="panel-ttl">SIZE theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· NHỎ/HÒA/LỚN per giờ · toàn bộ lịch sử</span></div>
+      <div id="size-by-hour-body"><span class="loading">Đang tải</span></div>
+    </div>
+  </div>
+
   <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -3512,6 +3530,105 @@ async function loadWlCalendar() {
     <div style="display:flex;flex-wrap:wrap;gap:5px">${cells}</div>`;
 }
 
+// ── loadPredWindowWr (#75) ────────────────────────────────────
+async function loadPredWindowWr() {
+  const body = document.getElementById('pred-window-wr-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/pred-window-wr');
+  if (!d || d.error || !d.windows?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const BASELINE = 37.5;
+  const allWr = d.windows.map(w => w.wr * 100);
+  const maxWr = Math.max(...allWr, 50);
+  const bars = d.windows.map(w => {
+    const wr = Math.round(w.wr * 100);
+    const delta = wr - BASELINE;
+    const col = delta >= 8 ? 'var(--green)' : delta >= 2 ? 'var(--cyan)' : delta <= -8 ? 'var(--red)' : 'var(--gold)';
+    const sign = delta >= 0 ? '+' : '';
+    const barW = Math.round(wr / maxWr * 100);
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+      <span style="width:36px;font-size:10px;color:var(--muted);text-align:right">${w.window}k</span>
+      <div style="flex:1;background:var(--border);border-radius:3px;height:14px;overflow:hidden;position:relative">
+        <div style="width:${barW}%;height:100%;background:${col};opacity:.75;border-radius:3px"></div>
+        <div style="position:absolute;left:${Math.round(BASELINE/maxWr*100)}%;top:0;bottom:0;width:1px;background:var(--muted);opacity:.5"></div>
+      </div>
+      <span style="width:28px;font-weight:700;color:${col};font-size:11px">${wr}%</span>
+      <span style="font-size:10px;color:${col};width:30px">${sign}${delta.toFixed(1)}</span>
+      <span style="font-size:9px;color:var(--dim)">${w.wins}/${w.total}</span>
+    </div>`;
+  }).join('');
+  // Trend arrow: compare window[0] (recent 20) vs window[3] (200)
+  const recent = d.windows[0]?.wr || 0;
+  const mid    = d.windows[3]?.wr || d.windows[2]?.wr || 0;
+  const trend  = recent > mid + 0.02 ? '▲ cải thiện' : recent < mid - 0.02 ? '▼ giảm' : '● ổn định';
+  const tCol   = recent > mid + 0.02 ? 'var(--green)' : recent < mid - 0.02 ? 'var(--red)' : 'var(--gold)';
+  body.innerHTML = `
+    <div style="font-size:10px;margin-bottom:8px">xu hướng: <span style="color:${tCol};font-weight:700">${trend}</span> <span style="color:var(--dim)">(20k vs 200k)</span></div>
+    ${bars}`;
+}
+
+// ── loadNumberPairMatrix (#76) ────────────────────────────────
+async function loadNumberPairMatrix() {
+  const body = document.getElementById('number-pair-matrix-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/number-pair-matrix');
+  if (!d || d.error || !d.matrix?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const NCOL = ['#00e5ff','#00e07a','#f5c842','#e040fb','#a855f7','#ff4757'];
+  // Find max off-diagonal for scaling
+  let maxVal = 1;
+  for (let i=0;i<6;i++) for (let j=0;j<6;j++) if (i!==j && d.matrix[i][j].count > maxVal) maxVal = d.matrix[i][j].count;
+  const headerNums = [1,2,3,4,5,6].map((n,i)=>`<th style="width:28px;text-align:center;font-size:10px;color:${NCOL[i]};padding:2px">${n}</th>`).join('');
+  const rows = d.matrix.map((row, i) => {
+    const cells = row.map((cell, j) => {
+      if (i === j) {
+        return `<td style="width:28px;height:24px;text-align:center;font-size:9px;background:rgba(255,255,255,.04);border-radius:3px;color:${NCOL[i]};font-weight:700">${cell.pct}%</td>`;
+      }
+      const intensity = Math.min(cell.count / maxVal, 1);
+      const bg = `rgba(${i < j ? '0,229,255' : '168,85,247'},${(0.05 + intensity * 0.55).toFixed(2)})`;
+      return `<td style="width:28px;height:24px;text-align:center;font-size:9px;background:${bg};border-radius:3px;color:var(--text)" title="${i+1}↔${j+1}: ${cell.count}× (${cell.pct}%)">${cell.pct}%</td>`;
+    }).join('');
+    return `<tr><th style="font-size:10px;color:${NCOL[i]};padding:2px 4px 2px 0;text-align:right">${i+1}</th>${cells}</tr>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="font-size:10px;color:var(--muted);margin-bottom:6px">${d.draws} kỳ · đường chéo = tần suất xuất hiện</div>
+    <div style="overflow-x:auto">
+      <table style="border-collapse:separate;border-spacing:3px">
+        <thead><tr><th></th>${headerNums}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ── loadSizeByHour (#77) ──────────────────────────────────────
+async function loadSizeByHour() {
+  const body = document.getElementById('size-by-hour-body');
+  if (!body) return;
+  const d = await fetchJSON('/api/size-by-hour');
+  if (!d || d.error || !d.hours?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const maxTotal = Math.max(...d.hours.map(h => h.total), 1);
+  const rows = d.hours.map(h => {
+    const total = h.total || 1;
+    const nW = Math.round(h.nho_pct);
+    const hW = Math.round(h.hoa_pct);
+    const lW = Math.round(h.lon_pct);
+    return `<div style="display:flex;align-items:center;gap:4px;margin-bottom:3px">
+      <div style="width:22px;font-size:9px;color:var(--dim);text-align:right">${String(h.hour).padStart(2,'0')}h</div>
+      <div style="flex:1;height:12px;display:flex;border-radius:3px;overflow:hidden">
+        <div style="width:${nW}%;background:var(--cyan);opacity:.75" title="NHỎ ${h.nho_pct}%"></div>
+        <div style="width:${hW}%;background:var(--gold);opacity:.75" title="HÒA ${h.hoa_pct}%"></div>
+        <div style="width:${lW}%;background:var(--magenta);opacity:.75" title="LỚN ${h.lon_pct}%"></div>
+      </div>
+      <div style="font-size:9px;color:var(--dim);width:28px;text-align:right">${h.total}</div>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="display:flex;gap:10px;font-size:9px;margin-bottom:6px">
+      <span style="color:var(--cyan)">■ NHỎ</span>
+      <span style="color:var(--gold)">■ HÒA</span>
+      <span style="color:var(--magenta)">■ LỚN</span>
+    </div>
+    ${rows}`;
+}
+
 // ── loadWrBySize (#61) ───────────────────────────────────────
 async function loadWrBySize() {
   const body = document.getElementById('wr-by-size-body');
@@ -4444,6 +4561,9 @@ async function refreshAll() {
     loadMomentum(),
     loadNumberDeviation(),
     loadWlCalendar(),
+    loadPredWindowWr(),
+    loadNumberPairMatrix(),
+    loadSizeByHour(),
   ]);
 }
 
