@@ -688,6 +688,63 @@ footer a:hover { opacity: 1; }
 }
 .digit-box.rolling{animation:dice-tumble .78s cubic-bezier(.3,0,.35,1.25) forwards;}
 .icon-btn.snd-off{opacity:.4;}
+
+/* ── Smart Summary Banner ── */
+#smart-summary-banner {
+  display:flex;gap:10px;flex-wrap:wrap;align-items:center;
+  padding:9px 14px;margin:8px 0 10px;border-radius:8px;
+  background:rgba(0,229,255,.05);border:1px solid rgba(0,229,255,.15);
+  font-size:12px;
+}
+.smry-item{display:flex;flex-direction:column;gap:1px;}
+.smry-lbl{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;}
+.smry-val{font-weight:700;font-size:13px;}
+.smry-sep{width:1px;height:28px;background:var(--border);flex-shrink:0;align-self:center;}
+.smry-badge{padding:3px 10px;border-radius:20px;font-size:10px;font-weight:700;
+  text-transform:uppercase;letter-spacing:.1em;align-self:center;}
+.smry-badge.hot{background:rgba(0,224,122,.15);color:#00e07a;border:1px solid rgba(0,224,122,.3);}
+.smry-badge.warm{background:rgba(255,193,7,.1);color:var(--gold);border:1px solid rgba(255,193,7,.3);}
+.smry-badge.cold{background:rgba(255,77,77,.1);color:var(--red);border:1px solid rgba(255,77,77,.3);}
+
+/* ── Combo Probability Calculator ── */
+.calc-grid{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;}
+.calc-num-in{
+  width:46px;text-align:center;padding:8px 0;font-size:18px;font-weight:700;
+  background:rgba(255,255,255,.06);border:1px solid var(--border);
+  border-radius:var(--rs);color:var(--text);outline:none;
+  -moz-appearance:textfield;
+}
+.calc-num-in::-webkit-outer-spin-button,.calc-num-in::-webkit-inner-spin-button{-webkit-appearance:none;}
+.calc-num-in:focus{border-color:var(--cyan);}
+.calc-sep{color:var(--muted);font-size:18px;font-weight:300;}
+.calc-btn{
+  background:var(--cyan);color:#000;border:none;border-radius:var(--rs);
+  padding:8px 18px;font-weight:700;font-size:13px;cursor:pointer;
+}
+.calc-stat{display:flex;justify-content:space-between;align-items:baseline;
+  padding:5px 0;border-bottom:1px solid rgba(255,255,255,.04);}
+.calc-stat:last-child{border-bottom:none;}
+.calc-stat .ck{color:var(--muted);font-size:11px;}
+.calc-stat .cv{font-weight:600;font-size:13px;}
+
+/* ── Bottom Navigation Bar ── */
+.bottom-nav{
+  position:fixed;bottom:0;left:0;right:0;z-index:100;
+  display:flex;justify-content:center;align-items:stretch;
+  background:rgba(18,3,38,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-top:1px solid var(--border);height:50px;
+}
+.bottom-nav a{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  flex:1;max-width:80px;padding:0 2px;
+  color:var(--muted);text-decoration:none;font-size:8.5px;font-weight:600;
+  letter-spacing:.04em;text-transform:uppercase;gap:2px;
+  transition:color .2s;border-top:2px solid transparent;
+}
+.bottom-nav a .nav-ico{font-size:15px;line-height:1;}
+.bottom-nav a.active{color:var(--cyan);border-top-color:var(--cyan);}
+.bottom-nav a:hover{color:var(--cyan);}
+body{padding-bottom:58px;}
 </style>
 <link rel="manifest" href="/static/manifest.json">
 <meta name="theme-color" content="#1a0533">
@@ -770,6 +827,19 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <span id="cp-ctrl" style="color:var(--muted);font-size:12px"></span>
     <span id="cp-eta" style="color:var(--muted);font-size:12px"></span>
     <div id="cp-trend" style="display:none"></div>
+  </div>
+
+  <!-- SMART SUMMARY BANNER -->
+  <div id="smart-summary-banner">
+    <div class="smry-item"><span class="smry-lbl">WR 20 kỳ</span><span class="smry-val" id="smry-wr20">--</span></div>
+    <div class="smry-sep"></div>
+    <div class="smry-item"><span class="smry-lbl">Streak</span><span class="smry-val" id="smry-streak">--</span></div>
+    <div class="smry-sep"></div>
+    <div class="smry-item"><span class="smry-lbl">Size hot 10 kỳ</span><span class="smry-val" id="smry-hot-size">--</span></div>
+    <div class="smry-sep"></div>
+    <div class="smry-item"><span class="smry-lbl">Combo chờ lâu nhất</span><span class="smry-val" id="smry-coldest">--</span></div>
+    <div style="flex:1"></div>
+    <span class="smry-badge" id="smry-status" style="opacity:.4">---</span>
   </div>
 
   <!-- HERO + CONFIDENCE -->
@@ -901,7 +971,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">TÍN HIỆU HÔM NAY</span></div>
+  <div class="sec-hdr" id="sec-signal"><span class="sec-title">TÍN HIỆU HÔM NAY</span></div>
   <!-- BET SIGNAL #56 + NUMBER HOT TODAY #57 + NUMBER GAP #59 -->
   <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -918,7 +988,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">PHÂN BỐ & MÔ HÌNH</span></div>
+  <div class="sec-hdr" id="sec-dist"><span class="sec-title">PHÂN BỐ & MÔ HÌNH</span></div>
   <!-- 3 PANELS -->
   <div class="panels">
 
@@ -944,7 +1014,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
 
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">WIN RATE & HIỆU SUẤT</span></div>
+  <div class="sec-hdr" id="sec-wr"><span class="sec-title">WIN RATE & HIỆU SUẤT</span></div>
   <!-- WIN RATE THEO GIỜ -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Win Rate theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· khung giờ đánh trúng nhiều nhất</span></div>
@@ -1106,7 +1176,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">CHUỖI & STREAK</span></div>
+  <div class="sec-hdr" id="sec-streak"><span class="sec-title">CHUỖI & STREAK</span></div>
   <!-- SIZE STREAK #51 + WL STREAK #53 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -1137,7 +1207,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="pair-today-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">PHÂN TÍCH CHI TIẾT</span></div>
+  <div class="sec-hdr" id="sec-analysis"><span class="sec-title">PHÂN TÍCH CHI TIẾT</span></div>
   <!-- VOTER CURRENT #67 + P/L RUNNING #68 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
     <div class="card" style="margin-bottom:0">
@@ -1252,7 +1322,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">HỆ THỐNG & CÔNG CỤ</span></div>
+  <div class="sec-hdr" id="sec-tools"><span class="sec-title">HỆ THỐNG & CÔNG CỤ</span></div>
   <!-- VOTER WEIGHT TUNER #50 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Voter Weight Tuner <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· override thủ công multiplier</span></div>
@@ -1338,7 +1408,22 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="combo-cold-grid"><span class="loading">Đang tải</span></div>
   </div>
 
-  <div class="sec-hdr"><span class="sec-title">TRA CỨU & LỊCH SỬ</span></div>
+  <div class="sec-hdr" id="sec-search"><span class="sec-title">TRA CỨU & LỊCH SỬ</span></div>
+  <!-- COMBO PROBABILITY CALCULATOR -->
+  <div class="card" style="margin-bottom:14px" id="combo-calc-card">
+    <div class="panel-ttl">Xác suất combo cụ thể <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất, gap, hot/cold</span></div>
+    <div class="calc-grid">
+      <input class="calc-num-in" id="cn1" type="number" min="1" max="6" placeholder="?" />
+      <span class="calc-sep">-</span>
+      <input class="calc-num-in" id="cn2" type="number" min="1" max="6" placeholder="?" />
+      <span class="calc-sep">-</span>
+      <input class="calc-num-in" id="cn3" type="number" min="1" max="6" placeholder="?" />
+      <button class="calc-btn" onclick="doComboDetail()">Tính</button>
+    </div>
+    <div style="font-size:10px;color:var(--muted);margin-bottom:10px">Nhập 3 số từ 1-6 (số lặp được, VD: 1 1 4, kết quả dựa trên ~64k kỳ)</div>
+    <div id="combo-calc-result"></div>
+  </div>
+
   <!-- SEARCH HISTORY -->
   <div class="card" style="margin-bottom:14px" id="search-card">
     <div class="panel-ttl">Tra cứu lịch sử</div>
@@ -4511,6 +4596,7 @@ async function refreshAll() {
     loadNumberGap(),
     loadSysHealth(),
     loadPredictions(),
+    loadSmartSummary(),
   ]);
   // Nhóm 2: cards chính
   await Promise.allSettled([
@@ -4921,6 +5007,109 @@ function spinDice(el, value, delay) {
   }, delay);
 }
 
+// ── loadSmartSummary ──────────────────────────────────────────
+async function loadSmartSummary() {
+  const d = await fetchJSON('/api/smart-summary');
+  if (!d || d.error) return;
+  const wr20El = document.getElementById('smry-wr20');
+  const streakEl = document.getElementById('smry-streak');
+  const hotSizeEl = document.getElementById('smry-hot-size');
+  const coldestEl = document.getElementById('smry-coldest');
+  const statusEl = document.getElementById('smry-status');
+  if (wr20El && d.wr20 != null) {
+    const pct = Math.round(d.wr20 * 100);
+    wr20El.textContent = pct + '%';
+    wr20El.style.color = pct >= 50 ? 'var(--green)' : pct >= 35 ? 'var(--gold)' : 'var(--red)';
+  }
+  if (streakEl && d.streak) {
+    const s = d.streak;
+    streakEl.textContent = (s.type === 'WIN' ? '🟢 ' : '🔴 ') + s.length;
+    streakEl.style.color = s.type === 'WIN' ? 'var(--green)' : 'var(--red)';
+  }
+  if (hotSizeEl && d.hot_size) {
+    const sc = {NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--red)'};
+    hotSizeEl.textContent = d.hot_size + ' (' + d.hot_size_count + '/10)';
+    hotSizeEl.style.color = sc[d.hot_size] || 'var(--text)';
+  }
+  if (coldestEl && d.coldest_combo) {
+    const c = d.coldest_combo;
+    coldestEl.textContent = c.combo.join('-') + ' · ' + (c.gap != null ? c.gap + ' kỳ' : '?');
+  }
+  if (statusEl && d.status) {
+    statusEl.textContent = d.status === 'hot' ? 'HOT' : d.status === 'warm' ? 'WARM' : 'COLD';
+    statusEl.className = 'smry-badge ' + d.status;
+  }
+}
+
+// ── doComboDetail ─────────────────────────────────────────────
+async function doComboDetail() {
+  const n1 = parseInt(document.getElementById('cn1').value);
+  const n2 = parseInt(document.getElementById('cn2').value);
+  const n3 = parseInt(document.getElementById('cn3').value);
+  const res = document.getElementById('combo-calc-result');
+  if (!res) return;
+  if ([n1,n2,n3].some(n => !n || n < 1 || n > 6)) {
+    res.innerHTML = '<span style="color:var(--muted);font-size:12px">Nhập 3 số từ 1-6 (số lặp được)</span>';
+    return;
+  }
+  res.innerHTML = '<span class="loading">Đang tính...</span>';
+  const d = await fetchJSON('/api/combo-detail?nums=' + n1 + '-' + n2 + '-' + n3);
+  if (!d || d.error) {
+    res.innerHTML = '<span style="color:var(--red)">' + (d && d.error ? d.error : 'Lỗi') + '</span>';
+    return;
+  }
+  const sc = {NHO:'var(--cyan)',HOA:'var(--gold)',LON:'var(--red)'};
+  const sizeColor = sc[d.size] || 'var(--text)';
+  const hotStyle = d.is_hot ? 'color:var(--green)' : d.is_cold ? 'color:var(--red)' : 'color:var(--muted)';
+  const hotLbl = d.is_hot ? '🔥 Hot (ra sớm hơn kỳ vọng)' : d.is_cold ? '🧊 Cold (chưa ra lâu)' : 'Bình thường';
+  const lastLine = d.last_seen != null
+    ? 'Kỳ #' + d.last_seen + ' · ' + d.gap_since_last + ' kỳ trước'
+    : 'Chưa thấy trong 2000 kỳ gần nhất';
+  res.innerHTML = `
+    <div class="calc-stat"><span class="ck">Combo (sorted)</span><span class="cv">${d.sorted_combo.join(' - ')}</span></div>
+    <div class="calc-stat"><span class="ck">Size · Tổng</span><span class="cv" style="${sizeColor}">${d.size}</span><span style="color:var(--muted);font-size:11px;margin-left:6px">tổng = ${d.sum}</span></div>
+    <div class="calc-stat"><span class="ck">Số lần ra / tổng kỳ</span><span class="cv">${d.occurrences} / ${d.total_draws} kỳ · <b>${d.frequency_pct}%</b></span></div>
+    <div class="calc-stat"><span class="ck">Lần cuối ra</span><span class="cv">${lastLine}</span></div>
+    <div class="calc-stat"><span class="ck">Gap trung bình</span><span class="cv">${d.avg_gap != null ? d.avg_gap.toFixed(1) + ' kỳ' : '--'} <span style="color:var(--muted);font-size:10px">(kỳ vọng: ${d.expected_gap != null ? d.expected_gap : '--'})</span></span></div>
+    <div class="calc-stat"><span class="ck">Gap min / max</span><span class="cv">${d.min_gap != null ? d.min_gap + ' / ' + d.max_gap + ' kỳ' : '--'}</span></div>
+    <div class="calc-stat"><span class="ck">Trạng thái</span><span class="cv" style="${hotStyle}">${hotLbl}</span></div>
+  `;
+}
+
+// ── initBottomNav ─────────────────────────────────────────────
+function initBottomNav() {
+  const sections = [
+    {id:'sec-signal', nav:'nav-signal'},
+    {id:'sec-wr',     nav:'nav-wr'},
+    {id:'sec-streak', nav:'nav-streak'},
+    {id:'sec-analysis',nav:'nav-analysis'},
+    {id:'sec-tools',  nav:'nav-tools'},
+    {id:'sec-search', nav:'nav-search'},
+  ];
+  const navLinks = document.querySelectorAll('.bottom-nav a');
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      const matched = sections.find(s => s.id === e.target.id);
+      if (!matched) return;
+      navLinks.forEach(l => l.classList.remove('active'));
+      const el = document.getElementById(matched.nav);
+      if (el) el.classList.add('active');
+    });
+  }, {rootMargin: '-25% 0px -55% 0px', threshold: 0});
+  sections.forEach(s => { const el = document.getElementById(s.id); if (el) obs.observe(el); });
+  const topEl = document.querySelector('.main-grid');
+  if (topEl) {
+    const topObs = new IntersectionObserver((entries) => {
+      if (!entries[0].isIntersecting) return;
+      navLinks.forEach(l => l.classList.remove('active'));
+      const nt = document.getElementById('nav-top');
+      if (nt) nt.classList.add('active');
+    }, {rootMargin: '0px 0px -60% 0px', threshold: 0});
+    topObs.observe(topEl);
+  }
+}
+
 function initCardCollapse() {
   document.querySelectorAll('.card').forEach((card, idx) => {
     if (!card.querySelector('.panel-ttl, .card-title')) return;
@@ -4950,6 +5139,7 @@ updateCheckpoint();
 setInterval(updateCheckpoint, 60000);
 initSSE();
 initCardCollapse();
+initBottomNav();
 
 // ── Galaxy star field ──────────────────────────────────────────
 (function(){
@@ -4968,5 +5158,15 @@ initCardCollapse();
   document.body.appendChild(frag);
 })();
 </script>
+
+<nav class="bottom-nav" aria-label="Sections">
+  <a href="#" id="nav-top" class="active"><span class="nav-ico">🏠</span>Top</a>
+  <a href="#sec-signal" id="nav-signal"><span class="nav-ico">📡</span>Tín hiệu</a>
+  <a href="#sec-wr" id="nav-wr"><span class="nav-ico">📊</span>Win Rate</a>
+  <a href="#sec-streak" id="nav-streak"><span class="nav-ico">🔥</span>Streak</a>
+  <a href="#sec-analysis" id="nav-analysis"><span class="nav-ico">🔍</span>Phân tích</a>
+  <a href="#sec-tools" id="nav-tools"><span class="nav-ico">⚙️</span>Hệ thống</a>
+  <a href="#sec-search" id="nav-search"><span class="nav-ico">🔎</span>Tra cứu</a>
+</nav>
 </body>
 </html>

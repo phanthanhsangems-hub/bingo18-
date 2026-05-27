@@ -10382,6 +10382,149 @@ def size_by_hour():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/smart-summary')
+@limiter.limit("30 per minute")
+def smart_summary():
+    """Banner tóm tắt: WR20, streak, hot SIZE 10 kỳ, coldest combo."""
+    from itertools import combinations_with_replacement
+    from collections import Counter
+    try:
+        conn = db.get_connection()
+        cur = conn.cursor()
+
+        # WR last 20 + W/L streak (majority_vote)
+        cur.execute("""
+            SELECT pr.is_win_size
+            FROM predictions p
+            JOIN prediction_results pr ON pr.prediction_id = p.id
+            WHERE p.model_name = 'majority_vote'
+            ORDER BY p.draw_number DESC LIMIT 20
+        """)
+        wl_rows = [r[0] for r in cur.fetchall()]
+        wr20 = round(sum(1 for w in wl_rows if w) / len(wl_rows), 4) if wl_rows else None
+        streak_len = 0
+        if wl_rows:
+            last_w = wl_rows[0]
+            for w in wl_rows:
+                if w == last_w:
+                    streak_len += 1
+                else:
+                    break
+
+        # Hot SIZE last 10 draws
+        cur.execute("SELECT size_category FROM draw_history ORDER BY draw_number DESC LIMIT 10")
+        sizes = [r[0] for r in cur.fetchall() if r[0]]
+        size_ctr = Counter(sizes)
+        hot_size = size_ctr.most_common(1)[0][0] if size_ctr else None
+
+        # Coldest combo from last 2000 draws
+        cur.execute("SELECT draw_number, numbers FROM draw_history ORDER BY draw_number DESC LIMIT 2000")
+        rows = cur.fetchall()
+        conn.close()
+
+        last_seen = {}
+        latest_draw = rows[0][0] if rows else 0
+        for idx, (draw_n, nums_raw) in enumerate(rows):
+            try:
+                nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception:
+                nums = []
+            key = tuple(sorted(int(n) for n in nums))
+            if key not in last_seen:
+                last_seen[key] = (draw_n, idx)
+
+        all_combos = list(combinations_with_replacement(range(1, 7), 3))
+        coldest = max(all_combos, key=lambda c: last_seen.get(c, (0, 9999))[1])
+        coldest_gap = last_seen.get(coldest, (None, None))[1]
+        coldest_draw = last_seen.get(coldest, (None, None))[0]
+
+        status = 'hot' if (wr20 or 0) >= 0.50 else ('cold' if (wr20 or 0.375) < 0.30 else 'warm')
+
+        return jsonify({
+            'wr20': wr20,
+            'streak': {'type': 'WIN' if wl_rows[0] else 'LOSS', 'length': streak_len} if wl_rows else None,
+            'hot_size': hot_size,
+            'hot_size_count': size_ctr.get(hot_size, 0) if hot_size else 0,
+            'coldest_combo': {
+                'combo': list(coldest),
+                'gap': coldest_gap,
+                'last_draw': coldest_draw,
+            } if coldest_gap is not None else None,
+            'status': status,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/combo-detail')
+@limiter.limit("30 per minute")
+def combo_detail():
+    """Chi tiết thống kê combo cụ thể: tần suất, gap, hot/cold — dựa toàn bộ lịch sử."""
+    import re as _re
+    nums_str = request.args.get('nums', '').strip()
+    raw = [int(c) for c in _re.sub(r'[^\d]', '', nums_str) if c.isdigit()]
+    if len(raw) != 3 or any(n < 1 or n > 6 for n in raw):
+        return jsonify({'error': 'Cần đúng 3 số từ 1 đến 6'}), 400
+
+    combo_key = tuple(sorted(raw))
+    s = sum(combo_key)
+    size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+
+    try:
+        conn = db.get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT draw_number, numbers FROM draw_history ORDER BY draw_number")
+        rows = cur.fetchall()
+        conn.close()
+
+        total_draws = len(rows)
+        occurrences = []
+        for draw_n, nums_raw in rows:
+            try:
+                nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception:
+                nums = []
+            if tuple(sorted(int(n) for n in nums)) == combo_key:
+                occurrences.append(draw_n)
+
+        n_occ = len(occurrences)
+        latest_draw = rows[-1][0] if rows else 0
+
+        gaps = []
+        for i in range(1, len(occurrences)):
+            gaps.append(occurrences[i] - occurrences[i - 1] - 1)
+
+        last_seen_draw = occurrences[-1] if occurrences else None
+        gap_since_last = (latest_draw - last_seen_draw) if last_seen_draw is not None else None
+        avg_gap = round(sum(gaps) / len(gaps), 2) if gaps else None
+        expected_gap = round(total_draws / n_occ, 1) if n_occ > 0 else None
+
+        is_hot = (gap_since_last is not None and expected_gap is not None
+                  and gap_since_last < expected_gap * 0.5)
+        is_cold = (last_seen_draw is None
+                   or (expected_gap is not None and gap_since_last is not None
+                       and gap_since_last > expected_gap * 1.5))
+
+        return jsonify({
+            'sorted_combo': list(combo_key),
+            'size': size,
+            'sum': s,
+            'total_draws': total_draws,
+            'occurrences': n_occ,
+            'frequency_pct': round(n_occ / total_draws * 100, 3) if total_draws else 0,
+            'last_seen': last_seen_draw,
+            'gap_since_last': gap_since_last,
+            'avg_gap': avg_gap,
+            'min_gap': min(gaps) if gaps else None,
+            'max_gap': max(gaps) if gaps else None,
+            'expected_gap': expected_gap,
+            'is_hot': is_hot,
+            'is_cold': is_cold,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 def create_app():
     import logging
     import threading
