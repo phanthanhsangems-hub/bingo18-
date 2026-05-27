@@ -1010,6 +1010,70 @@ def _apply_filter(numbers: List[int], confidence: float, df) -> Optional[Tuple]:
         return (numbers, min(1.0, confidence * 1.1))
     return None
 
+# ── Hot-Adjust: chuyển SIZE khi loss streak >= 3 ─────────────────
+_HOT_ADJUST_STREAK_THRESHOLD = 3  # kích hoạt khi thua liên tiếp >= N kỳ
+_HOT_WINDOW = 20                  # cửa sổ để tính hot numbers
+
+def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
+                     banned: set, telegram=None) -> List[int]:
+    """Nếu loss_streak >= ngưỡng, điều chỉnh SIZE dựa vào hot numbers trong df."""
+    if loss_streak < _HOT_ADJUST_STREAK_THRESHOLD:
+        return numbers
+    try:
+        # Đếm tần suất số 1-6 trong _HOT_WINDOW kỳ gần nhất
+        recent = df.head(_HOT_WINDOW)
+        freq = {i: 0 for i in range(1, 7)}
+        for _, row in recent.iterrows():
+            from models import _parse_numbers as _pn
+            for x in _pn(row['numbers']):
+                if 1 <= x <= 6:
+                    freq[x] += 1
+        # Tìm hot numbers (xuất hiện >= 3 lần / 20 kỳ)
+        hot = [n for n, cnt in freq.items() if cnt >= 3]
+        if not hot:
+            return numbers
+        avg_hot = sum(hot) / len(hot)
+        # Quyết định hot SIZE (không dùng HOA vì đã block toàn hệ thống)
+        if avg_hot >= 4.0:
+            hot_size = 'LON'
+        elif avg_hot <= 2.8:
+            hot_size = 'NHO'
+        else:
+            return numbers  # tín hiệu không rõ
+        current_size = 'HOA' if 10 <= sum(numbers) <= 11 else ('NHO' if sum(numbers) <= 9 else 'LON')
+        if hot_size == current_size:
+            return numbers  # đã đúng rồi
+        # Tìm combo lạnh nhất trong hot_size (không bị ban)
+        combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
+        target = [
+            c for c in ComboColdModel.ALL_COMBOS
+            if SizePredictor._cat(sum(c)) == hot_size and c not in banned
+        ]
+        if not target:
+            return numbers
+        best = min(target, key=lambda c: combo_freq.get(c, 0))
+        new_numbers = list(best)
+        logger.info(
+            "HotAdjust: loss_streak=%d hot=%s avg=%.1f → %s→%s numbers %s→%s",
+            loss_streak, hot, avg_hot, current_size, hot_size, numbers, new_numbers
+        )
+        if telegram:
+            try:
+                telegram.send_message(
+                    f"🔥 <b>HOT ADJUST · Streak thua {loss_streak} kỳ</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"Hot numbers: {sorted(hot)} (avg={avg_hot:.1f})\n"
+                    f"Chuyển dự đoán: <b>{current_size} → {hot_size}</b>\n"
+                    f"Bộ số mới: <b>[{', '.join(map(str, new_numbers))}]</b>"
+                )
+            except Exception:
+                pass
+        return new_numbers
+    except Exception as e:
+        logger.debug("HotAdjust error: %s", e)
+        return numbers
+
+
 # ── Majority Vote: tất cả ML models bầu SIZE, chọn số đồng thuận ──
 def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                        banned: set, prev_sum: Optional[int] = None,
@@ -1573,6 +1637,25 @@ def run_prediction_cycle() -> dict:
         logger.warning("Not enough history for prediction")
         return {"error": "not_enough_data"}
 
+    # ── Hot-adjust: get current loss streak for adaptive correction ────────
+    _current_loss_streak = 0
+    try:
+        conn_ls = db.get_connection()
+        cur_ls  = conn_ls.cursor()
+        cur_ls.execute(
+            "SELECT COALESCE(is_win_size, FALSE) FROM prediction_results "
+            "ORDER BY draw_number DESC LIMIT 20"
+        )
+        _ls_rows = [r[0] for r in cur_ls.fetchall()]
+        conn_ls.close()
+        for _w in _ls_rows:
+            if not _w:
+                _current_loss_streak += 1
+            else:
+                break
+    except Exception:
+        pass
+
     hybrid, selector, fwbr, ensemble, size_pred = _get_models(db)
 
     mode, active_name = _get_active_model_from_config(db)
@@ -1656,6 +1739,9 @@ def run_prediction_cycle() -> dict:
     # Size predictor chạy cho tất cả modes khi skip_size_adjust=False
     if not skip_size_adjust:
         numbers = _apply_size_prediction(numbers, df, size_pred, banned, prev_sum)
+
+    # Hot-Adjust: khi loss streak >= 3, điều chỉnh SIZE theo hot numbers
+    numbers = _hot_adjust_size(numbers, df, _current_loss_streak, banned, telegram)
 
     # P148: log final SIZE after SizePredictor for post-checkpoint flip analysis
     if _vote_info is not None:
