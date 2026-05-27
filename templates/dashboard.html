@@ -5256,6 +5256,94 @@ setInterval(tickCountdown, 1000);
 setInterval(refreshAll, REFRESH_INTERVAL);
 updateCheckpoint();
 setInterval(updateCheckpoint, 60000);
+// ── Keyboard shortcuts ───────────────────────────────────────
+const _SECTIONS = ['sec-signal','sec-dist','sec-wr','sec-streak','sec-analysis','sec-tools','sec-search'];
+const _KBD_HELP = [
+  ['R','Refresh toàn bộ dữ liệu'],
+  ['T','Cuộn lên đầu trang'],
+  ['1 – 7','Nhảy đến section (Tín hiệu → Tra cứu)'],
+  ['/','Mở ô tìm kiếm lịch sử'],
+  ['C','Mở combo calculator'],
+  ['?','Hiện / ẩn bảng phím tắt'],
+];
+
+function _kbdScrollTo(id) {
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+function _showKbdToast(msg) {
+  const t = document.createElement('div');
+  t.style.cssText = 'position:fixed;bottom:66px;left:50%;transform:translateX(-50%);'
+    + 'background:rgba(0,229,255,.15);border:1px solid rgba(0,229,255,.35);'
+    + 'color:var(--cyan);padding:5px 14px;border-radius:20px;font-size:12px;'
+    + 'font-weight:600;z-index:9998;pointer-events:none;'
+    + 'animation:toast-in .25s ease;';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 1200);
+}
+
+// Help overlay
+(function(){
+  const ov = document.createElement('div');
+  ov.id = 'kbd-help';
+  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:10001;'
+    + 'background:rgba(0,0,0,.65);backdrop-filter:blur(6px);'
+    + 'align-items:center;justify-content:center;';
+  const box = document.createElement('div');
+  box.style.cssText = 'background:rgba(15,20,42,.98);border:1px solid rgba(0,229,255,.25);'
+    + 'border-radius:12px;padding:22px 28px;min-width:280px;max-width:360px;';
+  box.innerHTML = '<div style="font-size:13px;font-weight:700;color:var(--cyan);'
+    + 'margin-bottom:14px;letter-spacing:.08em">PHÍM TẮT</div>'
+    + _KBD_HELP.map(([k,d])=>
+        `<div style="display:flex;justify-content:space-between;gap:16px;`
+        + `padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px;">`
+        + `<kbd style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);`
+        + `border-radius:4px;padding:1px 7px;font-family:monospace;color:var(--text);`
+        + `white-space:nowrap;">${k}</kbd>`
+        + `<span style="color:var(--muted);text-align:right">${d}</span></div>`
+      ).join('')
+    + '<div style="margin-top:12px;font-size:10px;color:var(--dim);text-align:center">'
+    + 'Nhấn <b>?</b> hoặc <b>Esc</b> để đóng</div>';
+  ov.appendChild(box);
+  document.body.appendChild(ov);
+  window._kbdHelpEl = ov;
+  ov.addEventListener('click', e => { if (e.target === ov) ov.style.display = 'none'; });
+})();
+
+document.addEventListener('keydown', e => {
+  const tag = document.activeElement?.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    || document.activeElement?.isContentEditable;
+
+  if (e.key === 'Escape') {
+    if (window._kbdHelpEl) window._kbdHelpEl.style.display = 'none';
+    if (inInput) document.activeElement.blur();
+    return;
+  }
+  if (e.key === '?' && !inInput) {
+    const ov = window._kbdHelpEl;
+    if (!ov) return;
+    const showing = ov.style.display === 'flex';
+    ov.style.display = showing ? 'none' : 'flex';
+    return;
+  }
+  if (inInput) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  const k = e.key.toLowerCase();
+  if (k === 'r') { e.preventDefault(); refreshAll(); _showKbdToast('↻ Refreshing…'); }
+  else if (k === 't') { e.preventDefault(); window.scrollTo({top:0,behavior:'smooth'}); }
+  else if (k === '/') { e.preventDefault(); const el=document.getElementById('srch-input'); if(el){_kbdScrollTo('sec-search');setTimeout(()=>el.focus(),350);} }
+  else if (k === 'c') { e.preventDefault(); const el=document.getElementById('cn1'); if(el){_kbdScrollTo('sec-search');setTimeout(()=>el.focus(),350);} }
+  else if (e.key >= '1' && e.key <= '7') {
+    e.preventDefault();
+    const id = _SECTIONS[parseInt(e.key)-1];
+    if (id) { _kbdScrollTo(id); _showKbdToast('→ ' + document.querySelector('#'+id+' .sec-title')?.textContent); }
+  }
+});
+
 // ── Tooltip engine ────────────────────────────────────────────
 (function(){
   const tip = document.createElement('div');
