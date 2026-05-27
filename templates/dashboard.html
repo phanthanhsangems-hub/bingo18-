@@ -4582,6 +4582,8 @@ async function loadNumberFreqN(n, btn) {
 }
 
 // ── refreshAll — chia 3 nhóm tránh quá tải worker ────────────
+let _g3done = false;
+
 async function refreshAll() {
   countdownValue = 30;
   // Nhóm 1: critical — hiển thị ngay
@@ -4618,50 +4620,31 @@ async function refreshAll() {
     loadNumberHotToday(),
     loadSumToday(),
   ]);
-  // Nhóm 3: phân tích nặng — load sau
+  // Nhóm 3: phân tích nặng — chỉ chạy lần đầu, sau đó mỗi 10 phút
+  if (!_g3done) {
+    _g3done = true;
+    loadGroup3(); // fire-and-forget — không block nhóm 1&2
+  }
+}
+
+async function loadGroup3() {
+  // Batch A — analytics gần fold trước
   await Promise.allSettled([
-    loadModelWr(),
-    loadConfTrend(),
-    loadPairHeatmap(),
-    loadWrByHour(),
-    loadColdStreaks(),
-    loadMultiPreview(),
-    loadNumberByHour(),
-    loadDrawdown(),
-    loadWrDow(),
-    loadSizeConfusion(),
-    loadVoterHealth(),
-    loadAlertLog(),
-    loadHoaStatus(),
-    loadVoterTuner(),
-    loadCalChart(),
-    loadModelVsRandom(),
-    loadMonthlyWr(),
-    loadWeeklyLb(),
-    loadDrawSpeed(),
-    loadComboRank(),
-    loadNumberTrend(),
-    loadPlSim(),
-    loadComboComeback(),
-    loadAlertConfig(),
-    loadComboGap(),
-    loadWrBySize(),
-    loadHourlyToday(),
-    loadComboHotToday(),
-    loadConfBuckets(),
-    loadStreakHistory(),
-    loadPairToday(),
-    loadVoterCurrent(),
-    loadPlRunning(),
-    loadDrawHeatmap(),
-    loadSizeSequence(),
-    loadSumRolling(),
-    loadMomentum(),
-    loadNumberDeviation(),
-    loadWlCalendar(),
-    loadPredWindowWr(),
-    loadNumberPairMatrix(),
-    loadSizeByHour(),
+    loadModelWr(), loadConfTrend(), loadPairHeatmap(), loadWrByHour(),
+    loadColdStreaks(), loadMultiPreview(), loadNumberByHour(), loadDrawdown(),
+    loadWrDow(), loadSizeConfusion(), loadVoterHealth(), loadAlertLog(),
+    loadHoaStatus(), loadVoterTuner(), loadCalChart(), loadModelVsRandom(),
+    loadMonthlyWr(), loadWeeklyLb(),
+  ]);
+  // Batch B — deep analytics, stagger 1.5s để không tranh nhau DB
+  await new Promise(r => setTimeout(r, 1500));
+  await Promise.allSettled([
+    loadDrawSpeed(), loadComboRank(), loadNumberTrend(), loadPlSim(),
+    loadComboComeback(), loadAlertConfig(), loadComboGap(), loadWrBySize(),
+    loadHourlyToday(), loadComboHotToday(), loadConfBuckets(), loadStreakHistory(),
+    loadPairToday(), loadVoterCurrent(), loadPlRunning(), loadDrawHeatmap(),
+    loadSizeSequence(), loadSumRolling(), loadMomentum(), loadNumberDeviation(),
+    loadWlCalendar(), loadPredWindowWr(), loadNumberPairMatrix(), loadSizeByHour(),
   ]);
 }
 
@@ -5140,6 +5123,7 @@ setInterval(updateCheckpoint, 60000);
 initSSE();
 initCardCollapse();
 initBottomNav();
+setInterval(() => { _g3done = false; }, 10 * 60 * 1000); // heavy refresh every 10 min
 
 // ── Galaxy star field ──────────────────────────────────────────
 (function(){

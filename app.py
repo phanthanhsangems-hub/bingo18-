@@ -4,6 +4,7 @@ import time as _time
 import requests
 from collections import Counter
 from datetime import datetime, timezone
+from functools import wraps
 from flask import Flask, jsonify, request, send_from_directory, make_response, render_template, Response
 from flask_cors import CORS
 from flask_limiter import Limiter
@@ -19,6 +20,36 @@ app = Flask(__name__)
 _CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
 CORS(app, origins=_CORS_ORIGINS)
 db  = DatabaseManager()
+
+# ── In-memory response cache (GET only, TTL-based) ───────────
+_resp_cache: dict = {}  # full_path -> (payload_bytes, expiry_ts)
+
+def cache_resp(ttl: int = 120):
+    """Cache a GET endpoint's JSON response for `ttl` seconds per unique URL."""
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if request.method != 'GET':
+                return fn(*args, **kwargs)
+            key = request.full_path  # includes query string
+            now = _time.time()
+            hit = _resp_cache.get(key)
+            if hit and now < hit[1]:
+                resp = make_response(hit[0])
+                resp.headers['Content-Type'] = 'application/json'
+                resp.headers['X-Cache'] = 'HIT'
+                return resp
+            result = fn(*args, **kwargs)
+            # Only cache 200 responses; result may be (Response, status) tuple
+            resp_obj = result[0] if isinstance(result, tuple) else result
+            if not isinstance(result, tuple) or result[1] == 200:
+                try:
+                    _resp_cache[key] = (resp_obj.get_data(), now + ttl)
+                except Exception:
+                    pass
+            return result
+        return wrapper
+    return decorator
 
 # ── Telegram dedup ────────────────────────────────────────────
 _PROCESSED_UPDATES: set = set()
@@ -691,6 +722,7 @@ def sum_distribution():
 # ── Drawdown monitor (#45) ───────────────────────────────────
 @app.route('/api/drawdown')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=120)
 def drawdown():
     """#45 Current drawdown, max drawdown, longest losing streak."""
     n = min(int(request.args.get('n', 500)), 5000)
@@ -842,6 +874,7 @@ def model_vs_random():
 # ── Monthly WR trend (#48) ────────────────────────────────────
 @app.route('/api/monthly-wr')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=300)
 def monthly_wr():
     """#48 WR by calendar month (VN timezone)."""
     try:
@@ -4199,6 +4232,7 @@ def _check_size_bias():
 
 @app.route('/api/model-performance')
 @limiter.limit("30 per minute")
+@cache_resp(ttl=120)
 def model_performance():
     """Win rate theo từng model."""
     try:
@@ -5683,6 +5717,7 @@ def draw_speed():
 # ── Combo frequency rank ───────────────────────────────────────
 @app.route('/api/combo-rank')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=120)
 def combo_rank():
     """#28 Top 10 + Bottom 10 combos by frequency in last N draws."""
     n = min(int(request.args.get('n', 5000)), 20000)
@@ -5714,6 +5749,7 @@ def combo_rank():
 # ── Pair frequency heatmap ────────────────────────────────────
 @app.route('/api/pair-heatmap')
 @limiter.limit("30 per minute")
+@cache_resp(ttl=120)
 def pair_heatmap():
     """Return 6×6 matrix: how often numbers i and j appear in same draw (last N draws)."""
     n = min(int(request.args.get('n', 500)), 5000)
@@ -9972,6 +10008,7 @@ def pair_today():
 
 @app.route('/api/streak-history')
 @limiter.limit("30 per minute")
+@cache_resp(ttl=60)
 def streak_history():
     """Phân bố độ dài streak W/L từ lịch sử majority_vote predictions."""
     try:
@@ -10124,6 +10161,7 @@ def sum_rolling():
 
 @app.route('/api/number-deviation')
 @limiter.limit("30 per minute")
+@cache_resp(ttl=120)
 def number_deviation():
     """Tần suất thực tế vs lý thuyết của mỗi số 1-6 trong N kỳ gần nhất."""
     n = min(int(request.args.get('n', 300)), 1000)
@@ -10172,6 +10210,7 @@ def number_deviation():
 
 @app.route('/api/wl-calendar')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=300)
 def wl_calendar():
     """WR per ngày (VN time) trong 30 ngày gần nhất."""
     try:
@@ -10305,6 +10344,7 @@ def pred_window_wr():
 
 @app.route('/api/number-pair-matrix')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=120)
 def number_pair_matrix():
     """6×6 co-occurrence matrix: số lần số i và số j cùng xuất hiện trong 1 kỳ (N kỳ gần nhất)."""
     n = min(int(request.args.get('n', 500)), 2000)
@@ -10348,6 +10388,7 @@ def number_pair_matrix():
 
 @app.route('/api/size-by-hour')
 @limiter.limit("20 per minute")
+@cache_resp(ttl=300)
 def size_by_hour():
     """Phân bố SIZE (NHO/HOA/LON) theo từng giờ trong ngày — lịch sử toàn bộ."""
     try:
