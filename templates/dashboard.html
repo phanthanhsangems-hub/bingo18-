@@ -738,6 +738,18 @@ footer a:hover { opacity: 1; }
 }
 .card-hi.draw-flash{animation:hero-flash 1.4s ease;}
 
+/* ── Tooltip ── */
+#global-tip {
+  position:fixed;z-index:10000;
+  background:rgba(12,16,34,.97);color:#c8d8f8;
+  border:1px solid rgba(100,140,200,.25);border-radius:7px;
+  font-size:11.5px;line-height:1.55;padding:6px 10px;
+  max-width:230px;pointer-events:none;
+  opacity:0;transition:opacity .12s;display:none;
+  box-shadow:0 4px 18px rgba(0,0,0,.5);
+}
+[data-tip]{cursor:help;border-bottom:1px dotted rgba(150,180,220,.4);}
+
 /* ── Scroll-to-top button ── */
 #scroll-top-btn {
   position:fixed;right:14px;bottom:66px;z-index:98;
@@ -888,7 +900,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
 
   <!-- CHECKPOINT BANNER -->
   <div id="checkpoint-banner">
-    <span id="cp-label">🔬 Checkpoint</span>
+    <span id="cp-label" data-tip="200 kỳ kiểm tra sau mỗi lần retrain. z > 1.96 = kết quả có ý nghĩa thống kê (95% confidence)">🔬 Checkpoint</span>
     <div id="cp-bar-wrap"><div id="cp-bar" style="width:0%"></div></div>
     <span id="cp-pct">0 / 200</span>
     <span id="cp-wr" style="color:var(--muted);font-size:12px"></span>
@@ -899,13 +911,13 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
 
   <!-- SMART SUMMARY BANNER -->
   <div id="smart-summary-banner">
-    <div class="smry-item"><span class="smry-lbl">WR 20 kỳ</span><span class="smry-val" id="smry-wr20">--</span></div>
+    <div class="smry-item"><span class="smry-lbl" data-tip="Win rate trên 20 kỳ gần nhất. HOT ≥ 50%, COLD < 30%">WR 20 kỳ</span><span class="smry-val" id="smry-wr20">--</span></div>
     <div class="smry-sep"></div>
-    <div class="smry-item"><span class="smry-lbl">Streak</span><span class="smry-val" id="smry-streak">--</span></div>
+    <div class="smry-item"><span class="smry-lbl" data-tip="Chuỗi thắng (🟢) hoặc thua (🔴) liên tiếp hiện tại">Streak</span><span class="smry-val" id="smry-streak">--</span></div>
     <div class="smry-sep"></div>
-    <div class="smry-item"><span class="smry-lbl">Size hot 10 kỳ</span><span class="smry-val" id="smry-hot-size">--</span></div>
+    <div class="smry-item"><span class="smry-lbl" data-tip="SIZE xuất hiện nhiều nhất trong 10 kỳ gần nhất. NHO = tổng 3–9, HOA = 10–11, LON = 12–18">Size hot 10 kỳ</span><span class="smry-val" id="smry-hot-size">--</span></div>
     <div class="smry-sep"></div>
-    <div class="smry-item"><span class="smry-lbl">Combo chờ lâu nhất</span><span class="smry-val" id="smry-coldest">--</span></div>
+    <div class="smry-item"><span class="smry-lbl" data-tip="Trong 56 bộ số (tổ hợp lặp 1–6), bộ nào chưa xuất hiện lâu nhất (kỳ) trong 2000 kỳ gần nhất">Combo chờ lâu nhất</span><span class="smry-val" id="smry-coldest">--</span></div>
     <div style="flex:1"></div>
     <span class="smry-badge" id="smry-status" style="opacity:.4">---</span>
   </div>
@@ -977,7 +989,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
 
     <div class="card">
-      <div class="conf-lbl">Xác suất thắng · baseline 37.5%</div>
+      <div class="conf-lbl" data-tip="Model tự đánh giá xác suất dự đoán đúng SIZE. Baseline 37.5% = chọn ngẫu nhiên. Giá trị cao hơn = model tự tin hơn, chưa chắc đúng hơn.">Xác suất thắng · baseline 37.5%</div>
       <div class="gauge-wrap">
         <svg viewBox="0 0 150 150">
           <defs>
@@ -1015,7 +1027,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
   <div class="stats-row">
     <div class="card stat-card">
       <div class="num"><span id="win-rate">--</span><span class="unit">%</span></div>
-      <div class="lbl">Win Rate</div>
+      <div class="lbl" data-tip="Tỷ lệ dự đoán đúng SIZE (NHO/HOA/LON). Baseline ngẫu nhiên ≈ 37.5%">Win Rate</div>
       <div class="note" id="vs-baseline">vs 37.5%</div>
     </div>
     <div class="card stat-card">
@@ -1025,17 +1037,17 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
     <div class="card stat-card">
       <div class="num" id="wins-last50-stat" style="font-size:17px;line-height:1.5">--</div>
-      <div class="lbl">Win 50 kỳ</div>
+      <div class="lbl" data-tip="Win rate trên 50 kỳ gần nhất (majority_vote model)">Win 50 kỳ</div>
       <div class="note" id="wr50-note"></div>
     </div>
     <div class="card stat-card" id="today-wr-card">
       <div class="num" id="today-wr-pct" style="font-size:17px;line-height:1.5">--</div>
-      <div class="lbl">WR hôm nay</div>
+      <div class="lbl" data-tip="Win rate trong ngày hôm nay (giờ VN)">WR hôm nay</div>
       <div class="note" id="today-wr-note"></div>
     </div>
     <div class="card stat-card">
       <div class="num" id="pred-count-display" style="font-size:17px;line-height:1.5">--</div>
-      <div class="lbl">Tổng kỳ DB</div>
+      <div class="lbl" data-tip="Tổng số kỳ xổ số đã lưu trong database">Tổng kỳ DB</div>
     </div>
   </div>
 
@@ -2258,7 +2270,7 @@ async function loadVoterStats() {
   const freshMap={};
   if (fresh?.voters) for (const v of fresh.voters) if (v.total>=5) freshMap[v.voter]={wr:v.win_rate,n:v.total};
   let html=`<table class="vs-table">
-    <thead><tr><th>Model</th><th class="r">W/N</th><th class="r">WR%</th><th class="r">Edge</th><th class="r" title="Fresh WR post-checkpoint (z-score)">Fresh (z)</th></tr></thead><tbody>`;
+    <thead><tr><th>Model</th><th class="r" title="Wins / Total predictions">W/N</th><th class="r" title="Win Rate % — tỷ lệ dự đoán đúng SIZE">WR%</th><th class="r" title="Edge = WR% − 37.5% (baseline). Dương = tốt hơn ngẫu nhiên">Edge</th><th class="r" title="Fresh WR post-checkpoint (z-score). |z| > 1.96 = có ý nghĩa thống kê">Fresh (z)</th></tr></thead><tbody>`;
   for (const v of data.voters) {
     const wr=Math.round((v.win_rate||0)*100);
     const edge=v.edge>=0?'+'+Math.round(v.edge*100)+'%':Math.round(v.edge*100)+'%';
@@ -2446,7 +2458,7 @@ async function loadModelWr() {
     </tr>`;
   }).join('');
   body.innerHTML = `<table class="mwr-table">
-    <thead><tr><th>Model</th><th>Bar</th><th>WR</th><th>W/T</th><th>Conf</th></tr></thead>
+    <thead><tr><th>Model</th><th>Bar</th><th title="Win Rate — tỷ lệ dự đoán đúng SIZE">WR</th><th title="Wins / Total predictions">W/T</th><th title="Confidence — xác suất model tự đánh giá (cao hơn ≠ đúng hơn)">Conf</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <div style="font-size:10px;color:var(--muted);margin-top:6px">Baseline: ${Math.round(baseline*10)/10}% · ${d.n} kỳ gần nhất</div>`;
@@ -5244,6 +5256,34 @@ setInterval(tickCountdown, 1000);
 setInterval(refreshAll, REFRESH_INTERVAL);
 updateCheckpoint();
 setInterval(updateCheckpoint, 60000);
+// ── Tooltip engine ────────────────────────────────────────────
+(function(){
+  const tip = document.createElement('div');
+  tip.id = 'global-tip';
+  document.body.appendChild(tip);
+  let _hovered = false;
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('[data-tip]');
+    if (!el) { if (_hovered) { tip.style.opacity='0'; _hovered=false; setTimeout(()=>{ if(!_hovered) tip.style.display='none'; },130); } return; }
+    _hovered = true;
+    tip.textContent = el.dataset.tip;
+    tip.style.display = 'block';
+    requestAnimationFrame(() => tip.style.opacity = '1');
+  });
+  document.addEventListener('mousemove', e => {
+    if (!_hovered) return;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = e.clientX + 14, top = e.clientY - th - 10;
+    if (left + tw > window.innerWidth - 8) left = e.clientX - tw - 14;
+    if (top < 6) top = e.clientY + 18;
+    tip.style.left = left + 'px';
+    tip.style.top  = top + 'px';
+  });
+  document.addEventListener('mouseout', e => {
+    if (!e.target.closest('[data-tip]')) { tip.style.opacity='0'; _hovered=false; setTimeout(()=>{ if(!_hovered) tip.style.display='none'; },130); }
+  });
+})();
+
 initSSE();
 initCardCollapse();
 initBottomNav();
