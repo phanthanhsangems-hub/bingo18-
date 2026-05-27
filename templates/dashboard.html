@@ -689,6 +689,61 @@ footer a:hover { opacity: 1; }
 .digit-box.rolling{animation:dice-tumble .78s cubic-bezier(.3,0,.35,1.25) forwards;}
 .icon-btn.snd-off{opacity:.4;}
 
+/* ── Mobile responsive grids ── */
+@media (max-width: 599px) {
+  /* Tất cả 2-col và 3-col inline grids → 1-col trên mobile */
+  [style*="grid-template-columns:1fr 1fr"],
+  [style*="grid-template-columns:1fr 1fr 1fr"] {
+    grid-template-columns: 1fr !important;
+  }
+  /* Smart summary → wrap nhỏ hơn */
+  #smart-summary-banner { padding: 7px 10px; gap: 7px; }
+  .smry-sep { display: none; }
+  .smry-val { font-size: 12px; }
+  /* Stat row 2-col trên màn hình < 380px */
+  .stats-row { grid-template-columns: repeat(2,1fr); }
+  /* Draw ticker chips nhỏ hơn */
+  .dt-chip { font-size: 10px; padding: 2px 6px; }
+  .dc-draw { display: none; }
+  /* Bottom nav font nhỏ hơn */
+  .bottom-nav a { font-size: 7.5px; max-width: 56px; }
+  .bottom-nav a .nav-ico { font-size: 13px; }
+  /* Panels không dùng min-width */
+  .panels { grid-template-columns: 1fr !important; }
+}
+@media (min-width: 600px) and (max-width: 849px) {
+  /* 3-col → 2-col trên tablet nhỏ */
+  [style*="grid-template-columns:1fr 1fr 1fr"] {
+    grid-template-columns: 1fr 1fr !important;
+  }
+}
+
+/* ── Card timestamp ── */
+.card-ts {
+  font-size: 9px; color: var(--dim); text-align: right;
+  margin-top: 8px; padding-top: 5px;
+  border-top: 1px solid rgba(255,255,255,.04);
+  letter-spacing: .02em;
+}
+
+/* ── PWA banner (top, compact) ── */
+#pwa-banner-top {
+  display: none; align-items: center; gap: 10px;
+  padding: 8px 12px; margin-bottom: 8px; border-radius: 8px;
+  background: rgba(0,229,255,.07); border: 1px solid rgba(0,229,255,.25);
+  font-size: 12px;
+}
+#pwa-banner-top.show { display: flex; }
+.pwa-install-btn {
+  background: var(--cyan); color: #000; border: none;
+  border-radius: 5px; padding: 4px 12px; font-weight: 700;
+  font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.pwa-dismiss-btn {
+  background: none; border: none; color: var(--muted);
+  cursor: pointer; font-size: 15px; padding: 0 2px; line-height: 1;
+}
+
 /* ── Size Transition Matrix ── */
 .st-wrap { overflow-x: auto; }
 .st-table { border-collapse: collapse; font-size: 13px; min-width: 320px; }
@@ -915,6 +970,13 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
   <div class="draw-ticker">
     <span class="dt-label">Recent</span>
     <div id="dt-chips" class="dt-chips"><span style="color:var(--muted);font-size:11px">Đang tải...</span></div>
+  </div>
+
+  <!-- PWA INSTALL BANNER (top) -->
+  <div id="pwa-banner-top">
+    <span style="flex:1" id="pwa-text">📲 Cài Bingo18 như app — dùng được offline</span>
+    <button class="pwa-install-btn" id="pwa-install-btn2">Cài</button>
+    <button class="pwa-dismiss-btn" onclick="dismissPwa()">✕</button>
   </div>
 
   <!-- CHECKPOINT BANNER -->
@@ -4309,24 +4371,64 @@ async function loadDbMonitor() {
 
 // ── PWA install prompt (#51) ──────────────────────────────────
 let _pwaInstallEvent = null;
+const _PWA_DISMISS_KEY = 'pwa_dismissed';
+
+function dismissPwa() {
+  localStorage.setItem(_PWA_DISMISS_KEY, '1');
+  const t = document.getElementById('pwa-banner-top');
+  if (t) t.classList.remove('show');
+  const b = document.getElementById('pwa-banner');
+  if (b) b.style.display = 'none';
+}
+
+function _showPwaBanner() {
+  if (localStorage.getItem(_PWA_DISMISS_KEY)) return;
+  if (window.matchMedia('(display-mode: standalone)').matches) return;
+  const t = document.getElementById('pwa-banner-top');
+  if (t) t.classList.add('show');
+}
+
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   _pwaInstallEvent = e;
-  const banner = document.getElementById('pwa-banner');
-  if (banner) banner.style.display = 'flex';
+  _showPwaBanner();
+  // iOS doesn't fire beforeinstallprompt — handled below
 });
+
 window.addEventListener('appinstalled', () => {
-  const banner = document.getElementById('pwa-banner');
-  if (banner) banner.style.display = 'none';
+  dismissPwa();
   _pwaInstallEvent = null;
 });
+
+// iOS Safari: show banner with manual instructions
+(function() {
+  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.navigator.standalone;
+  if (!isIos) return;
+  if (localStorage.getItem(_PWA_DISMISS_KEY)) return;
+  const txt = document.getElementById('pwa-text');
+  if (txt) txt.textContent = '📲 iOS: nhấn   ↑ Share → Add to Home Screen';
+  const btn = document.getElementById('pwa-install-btn2');
+  if (btn) btn.style.display = 'none'; // no prompt API on iOS
+  _showPwaBanner();
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
+  // Old in-page banner button
   const btn = document.getElementById('pwa-install-btn');
   if (btn) btn.addEventListener('click', async () => {
     if (!_pwaInstallEvent) return;
     _pwaInstallEvent.prompt();
     const { outcome } = await _pwaInstallEvent.userChoice;
-    if (outcome === 'accepted') document.getElementById('pwa-banner').style.display = 'none';
+    if (outcome === 'accepted') dismissPwa();
+    _pwaInstallEvent = null;
+  });
+  // New top banner install button
+  const btn2 = document.getElementById('pwa-install-btn2');
+  if (btn2) btn2.addEventListener('click', async () => {
+    if (!_pwaInstallEvent) return;
+    _pwaInstallEvent.prompt();
+    const { outcome } = await _pwaInstallEvent.userChoice;
+    if (outcome === 'accepted') dismissPwa();
     _pwaInstallEvent = null;
   });
 });
@@ -5483,11 +5585,53 @@ document.addEventListener('keydown', e => {
   });
 })();
 
+// ── Card timestamps (MutationObserver) ────────────────────────
+function initCardTimestamps() {
+  function fmtRelTime(ms) {
+    const s = Math.floor(ms / 1000);
+    if (s < 5) return 'vừa xong';
+    if (s < 60) return s + 'giây trước';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + ' phút trước';
+    const h = Math.floor(m / 60);
+    return h + ' giờ trước';
+  }
+  function getOrCreateTs(card) {
+    let ts = card.querySelector('.card-ts');
+    if (!ts) {
+      ts = document.createElement('div');
+      ts.className = 'card-ts';
+      card.appendChild(ts);
+    }
+    return ts;
+  }
+  const bodies = document.querySelectorAll('[id$="-body"]');
+  bodies.forEach(body => {
+    const card = body.closest('.card');
+    if (!card) return;
+    let lastUpdated = null;
+    const obs = new MutationObserver(() => {
+      if (body.children.length === 0) return; // still loading
+      lastUpdated = Date.now();
+      const ts = getOrCreateTs(card);
+      ts.textContent = 'Cập nhật: vừa xong';
+    });
+    obs.observe(body, { childList: true, subtree: false });
+    // Refresh relative labels every 30s
+    setInterval(() => {
+      if (!lastUpdated) return;
+      const ts = getOrCreateTs(card);
+      ts.textContent = 'Cập nhật: ' + fmtRelTime(Date.now() - lastUpdated);
+    }, 30000);
+  });
+}
+
 initSSE();
 initCardCollapse();
 initBottomNav();
 initScrollToTop();
 initDrawTicker();
+initCardTimestamps();
 setInterval(() => { _g3done = false; }, 10 * 60 * 1000); // heavy refresh every 10 min
 
 // ── Galaxy star field ──────────────────────────────────────────
