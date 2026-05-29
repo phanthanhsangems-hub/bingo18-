@@ -4,111 +4,232 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Analytics — Bingo18</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
   :root {
-    --bg:       #05070f;
-    --card:     #0d1117;
-    --border:   #1e2633;
-    --cyan:     #00f5ff;
-    --magenta:  #ff00aa;
-    --green:    #00ff88;
-    --amber:    #ffaa00;
-    --text:     #e0e8f0;
-    --muted:    #6b7a8d;
+    --bg:      #05070f;
+    --card:    rgba(8,16,36,0.85);
+    --border:  rgba(0,245,255,0.18);
+    --border-hi: rgba(0,245,255,0.5);
+    --cyan:    #00f5ff;
+    --magenta: #ff00aa;
+    --green:   #00ff88;
+    --amber:   #ffb800;
+    --red:     #ff1744;
+    --text:    #d0e8f0;
+    --muted:   #3d6080;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+  body {
+    background: var(--bg);
+    background-image:
+      repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,245,255,.012) 3px, rgba(0,245,255,.012) 4px),
+      radial-gradient(ellipse at 15% 15%, rgba(0,245,255,.07) 0%, transparent 50%),
+      radial-gradient(ellipse at 85% 85%, rgba(255,0,170,.05) 0%, transparent 50%);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 14px;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── SCROLLBAR ── */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: #05070f; }
+  ::-webkit-scrollbar-thumb { background: rgba(0,245,255,.3); border-radius: 2px; }
+
+  /* ── HEADER ── */
   header {
-    background: var(--card);
+    background: rgba(0,245,255,.04);
     border-bottom: 1px solid var(--border);
-    padding: 14px 20px;
+    box-shadow: 0 1px 0 rgba(0,245,255,.08);
+    padding: 13px 22px;
     display: flex; align-items: center; gap: 16px;
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(8px);
   }
-  header a { color: var(--muted); text-decoration: none; font-size: 13px; }
-  header a:hover { color: var(--cyan); }
-  header h1 { font-size: 18px; font-weight: 700; color: var(--cyan); flex: 1; }
+  .header-brand {
+    display: flex; align-items: center; gap: 10px; text-decoration: none;
+  }
+  .header-icon {
+    width: 30px; height: 30px; border: 2px solid var(--cyan);
+    border-radius: 4px; display: grid; place-items: center;
+    font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 11px;
+    color: var(--cyan); text-shadow: 0 0 8px var(--cyan);
+    box-shadow: 0 0 10px rgba(0,245,255,.3), inset 0 0 6px rgba(0,245,255,.1);
+  }
+  header h1 {
+    font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 13px;
+    letter-spacing: .18em; color: var(--cyan);
+    text-shadow: 0 0 10px rgba(0,245,255,.5);
+    flex: 1;
+  }
+  header a.back {
+    color: var(--muted); text-decoration: none; font-size: 12px;
+    font-family: 'JetBrains Mono', monospace; letter-spacing: .05em;
+    padding: 4px 10px; border: 1px solid rgba(0,245,255,.15);
+    border-radius: 3px; transition: .15s;
+  }
+  header a.back:hover { color: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 8px rgba(0,245,255,.2); }
 
+  /* ── TABS ── */
   .tabs {
-    display: flex; gap: 2px;
-    background: var(--card);
+    display: flex; gap: 0;
+    background: rgba(0,245,255,.03);
     border-bottom: 1px solid var(--border);
-    padding: 0 20px;
+    padding: 0 22px;
     overflow-x: auto;
   }
+  .tabs::-webkit-scrollbar { height: 2px; }
   .tab {
-    padding: 12px 20px; cursor: pointer; border: none; background: none;
-    color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap;
+    padding: 11px 20px; cursor: pointer; border: none; background: none;
+    color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap;
     border-bottom: 2px solid transparent; transition: .2s;
+    font-family: 'JetBrains Mono', monospace; letter-spacing: .1em; text-transform: uppercase;
   }
-  .tab.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+  .tab.active {
+    color: var(--cyan); border-bottom-color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0,245,255,.5);
+  }
   .tab:hover:not(.active) { color: var(--text); }
 
-  .panel { display: none; padding: 24px 20px; max-width: 1100px; margin: 0 auto; }
+  /* ── PANELS ── */
+  .panel { display: none; padding: 24px 22px; max-width: 1100px; margin: 0 auto; }
   .panel.active { display: block; }
 
+  /* ── CONTROLS ── */
   .controls {
-    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
     margin-bottom: 20px;
   }
-  .controls label { font-size: 13px; color: var(--muted); }
+  .controls label {
+    font-size: 10px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .1em; font-family: 'JetBrains Mono', monospace;
+  }
   .controls select, .controls input {
-    background: var(--card); border: 1px solid var(--border); color: var(--text);
-    padding: 6px 10px; border-radius: 6px; font-size: 13px;
+    background: rgba(0,245,255,.04); border: 1px solid rgba(0,245,255,.2);
+    color: var(--text); padding: 5px 10px; border-radius: 3px; font-size: 12px;
+    font-family: 'JetBrains Mono', monospace; outline: none; transition: .15s;
   }
-  .btn {
-    padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--card); color: var(--text); font-size: 13px; cursor: pointer;
-    transition: .15s;
+  .controls select:focus, .controls input:focus {
+    border-color: var(--cyan); box-shadow: 0 0 8px rgba(0,245,255,.25);
   }
-  .btn:hover { border-color: var(--cyan); color: var(--cyan); }
-  .btn-primary { background: var(--cyan); color: #000; border-color: var(--cyan); font-weight: 600; }
-  .btn-primary:hover { opacity: .85; color: #000; }
 
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  /* ── BUTTONS ── */
+  .btn {
+    padding: 6px 14px; border-radius: 3px; border: 1px solid rgba(0,245,255,.25);
+    background: rgba(0,245,255,.04); color: var(--text); font-size: 12px;
+    cursor: pointer; transition: .15s; font-family: 'JetBrains Mono', monospace;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 8px rgba(0,245,255,.2); }
+  .btn-primary {
+    background: rgba(0,245,255,.12); color: var(--cyan);
+    border-color: rgba(0,245,255,.4); font-weight: 700;
+    box-shadow: 0 0 10px rgba(0,245,255,.15);
+  }
+  .btn-primary:hover { background: rgba(0,245,255,.2); box-shadow: 0 0 16px rgba(0,245,255,.3); color: var(--cyan); }
+
+  /* ── GRID ── */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
 
+  /* ── CARD ── */
   .card {
     background: var(--card); border: 1px solid var(--border);
-    border-radius: 12px; padding: 20px;
+    border-radius: 4px; padding: 18px;
+    box-shadow: 0 0 18px rgba(0,245,255,.07), inset 0 0 20px rgba(0,245,255,.03);
+    backdrop-filter: blur(6px);
+    transition: border-color .2s, box-shadow .2s;
   }
-  .card h3 { font-size: 14px; color: var(--muted); margin-bottom: 16px; text-transform: uppercase; letter-spacing: .05em; }
+  .card:hover { border-color: rgba(0,245,255,.35); box-shadow: 0 0 26px rgba(0,245,255,.12), inset 0 0 16px rgba(0,245,255,.05); }
+  .card h3 {
+    font-size: 9px; font-weight: 700; color: var(--cyan); margin-bottom: 16px;
+    text-transform: uppercase; letter-spacing: .2em;
+    font-family: 'JetBrains Mono', monospace;
+    text-shadow: 0 0 6px rgba(0,245,255,.4);
+  }
 
-  .chart-wrap { position: relative; height: 260px; }
+  /* ── CHART ── */
+  .chart-wrap { position: relative; height: 250px; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { color: var(--muted); font-weight: 500; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-  td { padding: 8px 10px; border-bottom: 1px solid #111827; }
-  tr:hover td { background: rgba(255,255,255,.03); }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-  .badge-nho { background: rgba(0,245,255,.15); color: var(--cyan); }
-  .badge-hoa { background: rgba(255,170,0,.15); color: var(--amber); }
-  .badge-lon { background: rgba(255,0,170,.15); color: var(--magenta); }
+  /* ── TABLE ── */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    color: var(--muted); font-weight: 600; text-align: left;
+    padding: 7px 10px; border-bottom: 1px solid rgba(0,245,255,.15);
+    font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    text-transform: uppercase; letter-spacing: .08em;
+  }
+  td { padding: 7px 10px; border-bottom: 1px solid rgba(0,245,255,.06); }
+  tr:hover td { background: rgba(0,245,255,.04); }
 
-  .stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; flex: 1; min-width: 140px; }
-  .stat .val { font-size: 22px; font-weight: 700; color: var(--cyan); }
-  .stat .lbl { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  /* ── BADGES ── */
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 2px; font-size: 10px; font-weight: 700; font-family: 'JetBrains Mono', monospace; letter-spacing: .06em; }
+  .badge-nho { background: rgba(0,245,255,.12); color: var(--cyan);    border: 1px solid rgba(0,245,255,.25); box-shadow: 0 0 5px rgba(0,245,255,.15); }
+  .badge-hoa { background: rgba(255,184,0,.12);  color: var(--amber);  border: 1px solid rgba(255,184,0,.25);  box-shadow: 0 0 5px rgba(255,184,0,.15); }
+  .badge-lon { background: rgba(255,0,170,.12);  color: var(--magenta);border: 1px solid rgba(255,0,170,.25);  box-shadow: 0 0 5px rgba(255,0,170,.15); }
 
-  .export-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+  /* ── STATS ── */
+  .stat-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+  .stat {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 4px; padding: 14px 16px; flex: 1; min-width: 130px;
+    box-shadow: 0 0 14px rgba(0,245,255,.06);
+    transition: border-color .2s;
+  }
+  .stat:hover { border-color: rgba(0,245,255,.35); }
+  .stat .val {
+    font-size: 22px; font-weight: 700; color: var(--cyan);
+    font-family: 'Orbitron', sans-serif;
+    text-shadow: 0 0 10px rgba(0,245,255,.5);
+  }
+  .stat .lbl {
+    font-size: 9px; color: var(--muted); margin-top: 5px;
+    font-family: 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: .1em;
+  }
+
+  /* ── EXPORT ── */
+  .export-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
   .export-card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 18px; display: flex; flex-direction: column; gap: 10px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 4px;
+    padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    box-shadow: 0 0 14px rgba(0,245,255,.06);
+    transition: border-color .2s, box-shadow .2s;
   }
-  .export-card h4 { font-size: 14px; font-weight: 600; }
-  .export-card p { font-size: 12px; color: var(--muted); }
+  .export-card:hover { border-color: rgba(0,245,255,.35); box-shadow: 0 0 20px rgba(0,245,255,.1); }
+  .export-card h4 {
+    font-size: 11px; font-weight: 700; color: var(--cyan);
+    font-family: 'JetBrains Mono', monospace; letter-spacing: .06em; text-transform: uppercase;
+    text-shadow: 0 0 6px rgba(0,245,255,.3);
+  }
+  .export-card p { font-size: 11px; color: var(--muted); line-height: 1.5; }
 
-  .loader { text-align: center; color: var(--muted); padding: 40px; font-size: 14px; }
-  .err { color: #ff6b6b; font-size: 13px; padding: 10px; background: rgba(255,107,107,.1); border-radius: 6px; }
+  /* ── MISC ── */
+  .loader { text-align: center; color: var(--muted); padding: 40px; font-size: 12px; font-family: 'JetBrains Mono', monospace; }
+  .loader::after { content: '...'; animation: ldots 1.2s step-end infinite; }
+  @keyframes ldots { 0%{content:'.'} 33%{content:'..'} 66%{content:'...'} }
+  .err {
+    color: var(--red); font-size: 12px; padding: 10px 14px;
+    background: rgba(255,23,68,.08); border: 1px solid rgba(255,23,68,.25);
+    border-radius: 3px; font-family: 'JetBrains Mono', monospace;
+  }
 </style>
 </head>
 <body>
 
 <header>
-  <a href="/">← Dashboard</a>
-  <h1>Analytics — Bingo18</h1>
-  <a href="/analytics" style="color:var(--cyan)">Refresh</a>
+  <a class="header-brand" href="/">
+    <div class="header-icon">B18</div>
+  </a>
+  <h1>ANALYTICS</h1>
+  <div style="display:flex;gap:8px;align-items:center">
+    <a class="back" href="/">← DASHBOARD</a>
+    <a class="back" href="/art" style="border-color:rgba(191,128,255,.25);color:#bf80ff" onmouseover="this.style.borderColor='#bf80ff';this.style.boxShadow='0 0 8px rgba(191,128,255,.3)'" onmouseout="this.style.borderColor='rgba(191,128,255,.25)';this.style.boxShadow=''">✦ ART</a>
+  </div>
 </header>
 
 <div class="tabs">
@@ -237,12 +358,16 @@
 </div>
 
 <script>
-const CYAN    = 'rgba(0,245,255,0.8)';
-const MAGENTA = 'rgba(255,0,170,0.8)';
-const GREEN   = 'rgba(0,255,136,0.8)';
-const AMBER   = 'rgba(255,170,0,0.8)';
+const CYAN    = 'rgba(0,245,255,0.85)';
+const MAGENTA = 'rgba(255,0,170,0.85)';
+const GREEN   = 'rgba(0,255,136,0.85)';
+const AMBER   = 'rgba(255,184,0,0.85)';
+const RED     = 'rgba(255,23,68,0.85)';
 const NUMS    = [1,2,3,4,5,6];
 const POS_COLORS = [CYAN, MAGENTA, GREEN];
+const GRID_COLOR  = 'rgba(0,245,255,0.07)';
+const TICK_COLOR  = '#3d6080';
+const LEGEND_COLOR = '#3d6080';
 
 const charts = {};
 function mkChart(id, type, data, opts={}) {
@@ -251,10 +376,10 @@ function mkChart(id, type, data, opts={}) {
     type, data,
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: '#6b7a8d', font: { size: 11 } } } },
+      plugins: { legend: { labels: { color: LEGEND_COLOR, font: { size: 10, family: "'JetBrains Mono'" } } } },
       scales: type !== 'pie' && type !== 'doughnut' ? {
-        x: { ticks: { color: '#6b7a8d' }, grid: { color: '#1e2633' } },
-        y: { ticks: { color: '#6b7a8d' }, grid: { color: '#1e2633' } }
+        x: { ticks: { color: TICK_COLOR, font: { size: 10 } }, grid: { color: GRID_COLOR } },
+        y: { ticks: { color: TICK_COLOR, font: { size: 10 } }, grid: { color: GRID_COLOR } }
       } : {},
       ...opts
     }

@@ -13,59 +13,66 @@
 <meta name="apple-mobile-web-app-title" content="Bingo18">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;700;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {
-  --bg:      #0d1117;
-  --bg-card: rgba(255,255,255,0.03);
-  --border:  rgba(168,85,247,0.13);
-  --border-accent: rgba(0,229,255,0.30);
-  --cyan:    #00e5ff;
-  --gold:    #f5c842;
-  --green:   #00e07a;
-  --red:     #ff4757;
-  --magenta: #e040fb;
-  --purple:  #a855f7;
-  --text:    #e8eeff;
-  --muted:   #7b8db0;
-  --dim:     #3d4a66;
-  --r:  12px;
-  --rs:  8px;
-  --rx:  6px;
+  --bg:      #05070f;
+  --bg-card: rgba(8,16,36,0.75);
+  --bg-card2:rgba(12,22,48,0.85);
+  --border:  rgba(0,245,255,0.18);
+  --border-accent: rgba(0,245,255,0.5);
+  --cyan:    #00f5ff;
+  --gold:    #ffb800;
+  --green:   #00ff88;
+  --red:     #ff1744;
+  --magenta: #ff00aa;
+  --purple:  #c026d3;
+  --accent:  #00f5ff;
+  --text:    #d0e8f0;
+  --muted:   #3d6080;
+  --dim:     #0f1c2e;
+  --r:  4px;
+  --rs:  3px;
+  --rx:  2px;
 }
 [data-theme="light"] {
-  --bg:      #f1f3f9;
-  --bg-card: rgba(255,255,255,0.92);
-  --border:  rgba(0,0,0,0.09);
-  --border-accent: rgba(0,130,160,0.3);
-  --text:    #0b0f1c;
-  --muted:   #4a5678;
-  --dim:     #9aa5c0;
+  --bg:      #f0f4f8;
+  --bg-card: rgba(255,255,255,0.9);
+  --bg-card2:rgba(240,248,255,0.95);
+  --border:  rgba(0,180,200,0.25);
+  --border-accent: rgba(0,180,200,0.5);
+  --text:    #0a1628;
+  --muted:   #4a6888;
+  --dim:     #c0d8e8;
 }
 
 html { scroll-behavior: smooth; }
 body {
   background: var(--bg);
-  background-image: radial-gradient(ellipse at 18% 48%, #1a0533 0%, #0d1117 58%, #091428 100%);
+  background-image:
+    repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,245,255,.012) 3px, rgba(0,245,255,.012) 4px),
+    radial-gradient(ellipse at 20% 20%, rgba(0,245,255,.07) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 80%, rgba(255,0,170,.05) 0%, transparent 50%);
   background-attachment: fixed;
   color: var(--text);
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* ── GALAXY STARS ── */
+/* stars — subtle in cyberpunk */
 .star {
-  position: fixed; border-radius: 50%; background: #fff;
+  position: fixed; border-radius: 50%; background: var(--cyan);
   pointer-events: none; z-index: 0;
-  animation: twinkle 3s ease-in-out infinite alternate;
+  animation: twinkle 4s ease-in-out infinite alternate;
 }
 @keyframes twinkle {
-  0%   { opacity: .06; }
-  100% { opacity: .62; }
+  0%   { opacity: .04; }
+  100% { opacity: .35; }
 }
 
 .shell { max-width: 1400px; margin: 0 auto; padding: 14px; }
@@ -76,13 +83,19 @@ body {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--r);
-  padding: 18px 20px;
-  box-shadow: 0 0 28px rgba(168,85,247,.06), 0 2px 14px rgba(0,0,0,.55);
+  padding: 16px 18px;
+  box-shadow: 0 0 18px rgba(0,245,255,.07), inset 0 0 24px rgba(0,245,255,.03);
+  backdrop-filter: blur(6px);
   position: relative; z-index: 1;
+  transition: border-color .2s, box-shadow .2s;
+}
+.card:hover {
+  border-color: rgba(0,245,255,.38);
+  box-shadow: 0 0 28px rgba(0,245,255,.14), inset 0 0 20px rgba(0,245,255,.05);
 }
 .card-hi {
   border-color: var(--border-accent);
-  box-shadow: 0 0 32px rgba(0,229,255,.09), 0 2px 14px rgba(0,0,0,.55);
+  box-shadow: 0 0 32px rgba(0,245,255,.18), inset 0 0 20px rgba(0,245,255,.06);
 }
 
 /* ── CARD COLLAPSE ── */
@@ -111,17 +124,28 @@ body {
 .header {
   display: flex; align-items: center; justify-content: space-between;
   gap: 14px; flex-wrap: wrap;
-  margin-bottom: 14px; padding: 13px 20px;
+  margin-bottom: 16px; padding: 12px 20px;
+  background: rgba(0,245,255,.04);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(0,245,255,.08);
 }
-.brand { display: flex; align-items: center; gap: 11px; }
+.brand { display: flex; align-items: center; gap: 12px; }
 .brand-icon {
-  width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
-  background: linear-gradient(135deg, #a855f7, #00e5ff);
+  width: 34px; height: 34px; border-radius: 4px; flex-shrink: 0;
+  background: transparent;
+  border: 2px solid var(--cyan);
+  box-shadow: 0 0 12px rgba(0,245,255,.4), inset 0 0 8px rgba(0,245,255,.1);
   display: grid; place-items: center;
-  font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 18px; color: #fff;
+  font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 13px;
+  color: var(--cyan);
+  text-shadow: 0 0 8px var(--cyan);
 }
-.brand-name { font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 17px; letter-spacing: .08em; }
-.brand-sub  { font-size: 10px; color: var(--muted); letter-spacing: .15em; text-transform: uppercase; margin-top: 1px; }
+.brand-name {
+  font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 15px;
+  letter-spacing: .18em; color: var(--cyan);
+  text-shadow: 0 0 10px rgba(0,245,255,.6);
+}
+.brand-sub  { font-size: 9px; color: var(--muted); letter-spacing: .22em; text-transform: uppercase; margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
 
 .hstatus { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .spill { display: flex; flex-direction: column; gap: 2px; }
@@ -171,23 +195,28 @@ body {
 
 .digits { display: flex; gap: 10px; justify-content: center; margin-bottom: 18px; }
 .digit-box {
-  width: 76px; height: 76px; border-radius: var(--r);
-  border: 2px solid rgba(168,85,247,.45);
-  background: rgba(168,85,247,.06);
+  width: 74px; height: 74px; border-radius: var(--r);
+  border: 2px solid rgba(0,245,255,.4);
+  background: rgba(0,245,255,.05);
   display: grid; place-items: center;
-  font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 34px;
+  font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 32px;
   color: var(--cyan);
-  box-shadow: 0 0 18px rgba(168,85,247,.18), inset 0 0 12px rgba(168,85,247,.07);
-  text-shadow: 0 0 12px rgba(0,229,255,.6);
+  box-shadow: 0 0 16px rgba(0,245,255,.2), inset 0 0 12px rgba(0,245,255,.07);
+  text-shadow: 0 0 12px var(--cyan);
+  transition: transform .15s, box-shadow .15s;
 }
-.digit-box.pop { animation: dbox-pop .28s ease; }
-@keyframes dbox-pop { 0%,100%{transform:scale(1)} 50%{transform:scale(1.11)} }
-.digit-box.digit-n1 { color:#ff4757; border-color:rgba(255,71,87,.5);  background:rgba(255,71,87,.06);  text-shadow:0 0 12px rgba(255,71,87,.7);  box-shadow:0 0 18px rgba(255,71,87,.22),  inset 0 0 12px rgba(255,71,87,.08); }
-.digit-box.digit-n2 { color:#f5c842; border-color:rgba(245,200,66,.5); background:rgba(245,200,66,.06); text-shadow:0 0 12px rgba(245,200,66,.7); box-shadow:0 0 18px rgba(245,200,66,.22), inset 0 0 12px rgba(245,200,66,.08); }
-.digit-box.digit-n3 { color:#00e07a; border-color:rgba(0,224,122,.5);  background:rgba(0,224,122,.06);  text-shadow:0 0 12px rgba(0,224,122,.7);  box-shadow:0 0 18px rgba(0,224,122,.22),  inset 0 0 12px rgba(0,224,122,.08); }
-.digit-box.digit-n4 { color:#00e5ff; border-color:rgba(0,229,255,.5);  background:rgba(0,229,255,.06);  text-shadow:0 0 12px rgba(0,229,255,.7);  box-shadow:0 0 18px rgba(0,229,255,.22),  inset 0 0 12px rgba(0,229,255,.08); }
-.digit-box.digit-n5 { color:#a855f7; border-color:rgba(168,85,247,.5); background:rgba(168,85,247,.06); text-shadow:0 0 12px rgba(168,85,247,.7); box-shadow:0 0 18px rgba(168,85,247,.22), inset 0 0 12px rgba(168,85,247,.08); }
-.digit-box.digit-n6 { color:#e040fb; border-color:rgba(224,64,251,.5); background:rgba(224,64,251,.06); text-shadow:0 0 12px rgba(224,64,251,.7); box-shadow:0 0 18px rgba(224,64,251,.22), inset 0 0 12px rgba(224,64,251,.08); }
+.digit-box:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 26px rgba(0,245,255,.35), inset 0 0 16px rgba(0,245,255,.1);
+}
+.digit-box.pop { animation: dbox-pop .25s ease; }
+@keyframes dbox-pop { 0%,100%{transform:scale(1)} 50%{transform:scale(1.1)} }
+.digit-box.digit-n1 { color:#ff4466; border-color:rgba(255,68,102,.55);  background:rgba(255,68,102,.07);  text-shadow:0 0 12px #ff4466;  box-shadow:0 0 16px rgba(255,68,102,.25),  inset 0 0 10px rgba(255,68,102,.08); }
+.digit-box.digit-n2 { color:#ffb800; border-color:rgba(255,184,0,.55);   background:rgba(255,184,0,.07);   text-shadow:0 0 12px #ffb800;  box-shadow:0 0 16px rgba(255,184,0,.25),   inset 0 0 10px rgba(255,184,0,.08); }
+.digit-box.digit-n3 { color:#00ff88; border-color:rgba(0,255,136,.55);   background:rgba(0,255,136,.07);   text-shadow:0 0 12px #00ff88;  box-shadow:0 0 16px rgba(0,255,136,.25),   inset 0 0 10px rgba(0,255,136,.08); }
+.digit-box.digit-n4 { color:#00f5ff; border-color:rgba(0,245,255,.55);   background:rgba(0,245,255,.07);   text-shadow:0 0 12px #00f5ff;  box-shadow:0 0 16px rgba(0,245,255,.25),   inset 0 0 10px rgba(0,245,255,.08); }
+.digit-box.digit-n5 { color:#bf80ff; border-color:rgba(191,128,255,.55); background:rgba(191,128,255,.07); text-shadow:0 0 12px #bf80ff; box-shadow:0 0 16px rgba(191,128,255,.25), inset 0 0 10px rgba(191,128,255,.08); }
+.digit-box.digit-n6 { color:#ff00aa; border-color:rgba(255,0,170,.55);   background:rgba(255,0,170,.07);   text-shadow:0 0 12px #ff00aa;  box-shadow:0 0 16px rgba(255,0,170,.25),   inset 0 0 10px rgba(255,0,170,.08); }
 
 .meta-row {
   display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 0;
@@ -271,8 +300,10 @@ circle.fill {
 @media (min-width: 1100px) { .panels { grid-template-columns: 1fr 1fr 1fr; } }
 
 .panel-ttl {
-  font-size: 12px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .14em; color: rgba(180,196,228,.85); margin-bottom: 14px;
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .18em; color: var(--cyan); margin-bottom: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  text-shadow: 0 0 6px rgba(0,245,255,.4);
 }
 
 /* ── SECTION DIVIDER ── */
@@ -285,10 +316,13 @@ circle.fill {
   background: linear-gradient(90deg, transparent, var(--border), transparent);
 }
 .sec-title {
-  font-size: 11px; font-weight: 700; letter-spacing: .22em;
+  font-size: 9px; font-weight: 700; letter-spacing: .25em;
   text-transform: uppercase; color: var(--cyan); white-space: nowrap;
-  padding: 5px 16px; border: 1px solid rgba(0,229,255,.22); border-radius: 20px;
-  background: rgba(0,229,255,.06);
+  padding: 4px 14px; border: 1px solid rgba(0,245,255,.3); border-radius: 2px;
+  background: rgba(0,245,255,.06);
+  font-family: 'Orbitron', sans-serif;
+  text-shadow: 0 0 6px rgba(0,245,255,.5);
+  box-shadow: 0 0 10px rgba(0,245,255,.08);
 }
 
 /* SIZE DIST */
@@ -341,22 +375,22 @@ circle.fill {
   display: flex; align-items: flex-start; justify-content: center;
   transition: height .5s ease;
 }
-.freq-bar.n1 .fbar { background:rgba(255,71,87,.22);  border-top-color:rgba(255,71,87,.6); }
-.freq-bar.n2 .fbar { background:rgba(245,200,66,.22); border-top-color:rgba(245,200,66,.6); }
-.freq-bar.n3 .fbar { background:rgba(0,224,122,.22);  border-top-color:rgba(0,224,122,.6); }
-.freq-bar.n4 .fbar { background:rgba(0,229,255,.22);  border-top-color:rgba(0,229,255,.6); }
-.freq-bar.n5 .fbar { background:rgba(168,85,247,.22); border-top-color:rgba(168,85,247,.6); }
-.freq-bar.n6 .fbar { background:rgba(224,64,251,.22); border-top-color:rgba(224,64,251,.6); }
+.freq-bar.n1 .fbar { background:rgba(255,68,102,.2);   border-top-color:#ff4466; }
+.freq-bar.n2 .fbar { background:rgba(255,184,0,.2);    border-top-color:#ffb800; }
+.freq-bar.n3 .fbar { background:rgba(0,255,136,.2);    border-top-color:#00ff88; }
+.freq-bar.n4 .fbar { background:rgba(0,245,255,.2);    border-top-color:#00f5ff; }
+.freq-bar.n5 .fbar { background:rgba(191,128,255,.2);  border-top-color:#bf80ff; }
+.freq-bar.n6 .fbar { background:rgba(255,0,170,.2);    border-top-color:#ff00aa; }
 .freq-bar.hot  .fbar { background: rgba(245,166,35,.3);  border-top-color: var(--gold); }
 .freq-bar.cold .fbar { background: rgba(148,163,184,.12); border-top-color: rgba(148,163,184,.35); }
 .fbar-val { font-size: 10px; font-weight: 600; color: var(--text); margin-top: 2px; }
 .fbar-lbl { font-size: 13px; font-weight: 700; color: var(--muted); }
-.freq-bar.n1 .fbar-lbl { color:#ff4757; }
-.freq-bar.n2 .fbar-lbl { color:#c99b00; }
-.freq-bar.n3 .fbar-lbl { color:#00e07a; }
-.freq-bar.n4 .fbar-lbl { color:#00b8d4; }
-.freq-bar.n5 .fbar-lbl { color:#a855f7; }
-.freq-bar.n6 .fbar-lbl { color:#e040fb; }
+.freq-bar.n1 .fbar-lbl { color:#ff4466; text-shadow:0 0 6px #ff4466; }
+.freq-bar.n2 .fbar-lbl { color:#ffb800; text-shadow:0 0 6px #ffb800; }
+.freq-bar.n3 .fbar-lbl { color:#00ff88; text-shadow:0 0 6px #00ff88; }
+.freq-bar.n4 .fbar-lbl { color:#00f5ff; text-shadow:0 0 6px #00f5ff; }
+.freq-bar.n5 .fbar-lbl { color:#bf80ff; text-shadow:0 0 6px #bf80ff; }
+.freq-bar.n6 .fbar-lbl { color:#ff00aa; text-shadow:0 0 6px #ff00aa; }
 .freq-legend { display: flex; gap: 12px; margin-top: 10px; font-size: 10px; color: var(--dim); flex-wrap: wrap; }
 .freq-legend span { display: flex; align-items: center; gap: 4px; }
 .freq-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
@@ -508,6 +542,14 @@ circle.fill {
 .ph-label { width:38px; height:38px; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; color:var(--cyan); }
 .ph-corner { width:38px; height:38px; }
 .ph-tabs { display:flex; gap:5px; margin-bottom:10px; flex-wrap:wrap; }
+/* ── COMBO HEATMAP ── */
+.ch-band { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; margin:10px 0 5px; }
+.ch-grid { display:flex; flex-wrap:wrap; gap:4px; }
+.ch-cell { width:46px; height:46px; border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:11px; font-weight:700; cursor:default; transition:.2s; border:2px solid transparent; }
+.ch-cell:hover { transform:scale(1.18); z-index:2; }
+.ch-num  { font-size:12px; font-weight:800; line-height:1.1; }
+.ch-sub  { font-size:9px; font-weight:400; opacity:.75; }
+.ch-tabs { display:flex; gap:5px; margin-bottom:10px; flex-wrap:wrap; }
 /* ── TODAY WR ── */
 .twr-ring { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
 .twr-circle { width:80px; height:80px; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; border:3px solid var(--cyan); }
@@ -565,12 +607,12 @@ circle.fill {
   font-weight: 700; font-size: 12px;
   background: rgba(255,255,255,.07); color: var(--text);
 }
-.nchip.n1 { background: rgba(255,71,87,.16);  color: #ff4757; }
-.nchip.n2 { background: rgba(245,200,66,.16); color: #c99b00; }
-.nchip.n3 { background: rgba(0,224,122,.16);  color: #00e07a; }
-.nchip.n4 { background: rgba(0,229,255,.16);  color: #00b8d4; }
-.nchip.n5 { background: rgba(168,85,247,.16); color: #a855f7; }
-.nchip.n6 { background: rgba(224,64,251,.16); color: #e040fb; }
+.nchip.n1 { background: rgba(255,68,102,.16);  color: #ff4466; border-color: rgba(255,68,102,.3); }
+.nchip.n2 { background: rgba(255,184,0,.16);   color: #ffb800; border-color: rgba(255,184,0,.3); }
+.nchip.n3 { background: rgba(0,255,136,.16);   color: #00ff88; border-color: rgba(0,255,136,.3); }
+.nchip.n4 { background: rgba(0,245,255,.16);   color: #00f5ff; border-color: rgba(0,245,255,.3); }
+.nchip.n5 { background: rgba(191,128,255,.16); color: #bf80ff; border-color: rgba(191,128,255,.3); }
+.nchip.n6 { background: rgba(255,0,170,.16);   color: #ff00aa; border-color: rgba(255,0,170,.3); }
 [data-theme="light"] .nchip.n2 { color: #a07800; }
 [data-theme="light"] .nchip.n4 { color: #0077a0; }
 [data-theme="light"] .digit-box.digit-n2 { color: #a07800; border-color: rgba(160,120,0,.4); }
@@ -893,6 +935,64 @@ footer a:hover { opacity: 1; }
 .bottom-nav a.active{color:var(--cyan);border-top-color:var(--cyan);}
 .bottom-nav a:hover{color:var(--cyan);}
 body{padding-bottom:58px;}
+
+/* ── NEON CYBERPUNK overrides ── */
+/* scrollbar */
+::-webkit-scrollbar { width:4px; height:4px; }
+::-webkit-scrollbar-track { background: #05070f; }
+::-webkit-scrollbar-thumb { background: rgba(0,245,255,.25); border-radius:2px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(0,245,255,.5); }
+/* inputs / selects */
+input, select, .bt-sel, .mwr-n-btn, .icon-btn {
+  background: rgba(0,245,255,.04) !important;
+  border-color: rgba(0,245,255,.2) !important;
+  color: var(--text) !important;
+  border-radius: 3px !important;
+}
+input:focus, select:focus {
+  border-color: var(--cyan) !important;
+  box-shadow: 0 0 8px rgba(0,245,255,.25) !important;
+  outline: none;
+}
+/* tabs */
+.sd-tab.active, .tab-btn.active {
+  background: rgba(0,245,255,.1) !important;
+  border-color: var(--cyan) !important;
+  color: var(--cyan) !important;
+  box-shadow: 0 0 8px rgba(0,245,255,.2);
+}
+/* frequency bars */
+.freq-bar.n1 .fbar { background:rgba(255,68,102,.2);   border-top-color:#ff4466; }
+.freq-bar.n2 .fbar { background:rgba(255,184,0,.2);    border-top-color:#ffb800; }
+.freq-bar.n3 .fbar { background:rgba(0,255,136,.2);    border-top-color:#00ff88; }
+.freq-bar.n4 .fbar { background:rgba(0,245,255,.2);    border-top-color:#00f5ff; }
+.freq-bar.n5 .fbar { background:rgba(191,128,255,.2);  border-top-color:#bf80ff; }
+.freq-bar.n6 .fbar { background:rgba(255,0,170,.2);    border-top-color:#ff00aa; }
+.freq-bar.n1 .fbar-lbl { color:#ff4466; text-shadow:0 0 6px #ff4466; }
+.freq-bar.n2 .fbar-lbl { color:#ffb800; text-shadow:0 0 6px #ffb800; }
+.freq-bar.n3 .fbar-lbl { color:#00ff88; text-shadow:0 0 6px #00ff88; }
+.freq-bar.n4 .fbar-lbl { color:#00f5ff; text-shadow:0 0 6px #00f5ff; }
+.freq-bar.n5 .fbar-lbl { color:#bf80ff; text-shadow:0 0 6px #bf80ff; }
+.freq-bar.n6 .fbar-lbl { color:#ff00aa; text-shadow:0 0 6px #ff00aa; }
+/* live toast */
+.live-toast-item {
+  background: rgba(5,7,15,.96);
+  border: 1px solid var(--cyan);
+  box-shadow: 0 0 18px rgba(0,245,255,.2);
+  border-radius: var(--rs);
+}
+.lt-title { color: var(--cyan); text-shadow: 0 0 6px var(--cyan); }
+/* bottom nav */
+.bottom-nav { background: rgba(5,7,15,.95); border-top: 1px solid rgba(0,245,255,.15); }
+.bottom-nav a.active { color: var(--cyan); border-top-color: var(--cyan); text-shadow: 0 0 6px var(--cyan); }
+/* size badges neon */
+.vb-badge.nho { background: rgba(0,245,255,.12); color: var(--cyan); box-shadow: 0 0 6px rgba(0,245,255,.2); }
+.vb-badge.hoa { background: rgba(255,184,0,.12); color: var(--gold); box-shadow: 0 0 6px rgba(255,184,0,.2); }
+.vb-badge.lon { background: rgba(255,0,170,.12); color: var(--magenta); box-shadow: 0 0 6px rgba(255,0,170,.2); }
+/* cc-btn */
+.cc-btn:hover { color: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 6px rgba(0,245,255,.3); }
+/* loading text */
+.loading { color: var(--cyan); font-family: 'JetBrains Mono', monospace; font-size: 12px; opacity: .7; }
 </style>
 <link rel="manifest" href="/static/manifest.json">
 <meta name="theme-color" content="#1a0533">
@@ -1100,11 +1200,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <!-- MULTI PREVIEW -->
-  <div class="card" id="multi-preview-card" style="display:none;margin-bottom:12px">
-    <div class="panel-ttl">Dự đoán đa kỳ <span style="color:var(--dim);font-size:11px;font-weight:400;text-transform:none;letter-spacing:0">· N+1 ML / N+2,3 Markov</span></div>
-    <div class="mp-row" id="mp-row"></div>
-  </div>
+
 
   <!-- QUICK STATS -->
   <div class="stats-row">
@@ -1153,28 +1249,10 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
 
   <div class="sec-hdr" id="sec-dist"><span class="sec-title">PHÂN BỐ & MÔ HÌNH</span></div>
   <!-- 3 PANELS -->
-  <div class="panels">
-
-    <div class="card">
-      <div class="panel-ttl">Phân bố Size</div>
-      <div class="sd-tabs">
-        <button class="sd-tab active" onclick="loadSizeDist(100)">100</button>
-        <button class="sd-tab" onclick="loadSizeDist(200)">200</button>
-        <button class="sd-tab" onclick="loadSizeDist(500)">500</button>
-      </div>
-      <div id="sd-nho" class="sd-row"></div>
-      <div id="sd-hoa" class="sd-row"></div>
-      <div id="sd-lon" class="sd-row"></div>
-      <div id="sd-bias-note" class="sd-note"></div>
-      <div id="sd-acc-row" class="sd-note" style="display:none"></div>
-    </div>
-
-    <div class="card">
-      <div class="panel-ttl">Voter Win Rate</div>
-      <div id="voter-stats-body"><span class="loading">Đang tải</span></div>
-      <div id="voter-fresh-note" style="display:none;font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--border);padding-top:6px"></div>
-    </div>
-
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Voter Win Rate</div>
+    <div id="voter-stats-body"><span class="loading">Đang tải</span></div>
+    <div id="voter-fresh-note" style="display:none;font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--border);padding-top:6px"></div>
   </div>
 
   <div class="sec-hdr" id="sec-wr"><span class="sec-title">WIN RATE & HIỆU SUẤT</span></div>
@@ -1227,30 +1305,8 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="number-trend-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- P/L SIMULATION #19 -->
-  <div class="card" style="margin-bottom:14px">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
-      <div class="panel-ttl" style="margin-bottom:0">P/L Simulation <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· cược 10k/kỳ theo SIZE</span></div>
-      <div style="display:flex;gap:5px">
-        <button class="mwr-n-btn active" onclick="setPlN(200,this)">200</button>
-        <button class="mwr-n-btn" onclick="setPlN(500,this)">500</button>
-        <button class="mwr-n-btn" onclick="setPlN(1000,this)">1000</button>
-      </div>
-    </div>
-    <div id="pl-sim-body"><span class="loading">Đang tải</span></div>
-  </div>
 
-  <!-- COMBO COMEBACK #23 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Combo Comeback <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· từng ra ≥2 lần, đang vắng lâu nhất</span></div>
-    <div id="combo-comeback-body"><span class="loading">Đang tải</span></div>
-  </div>
 
-  <!-- WEEKLY LEADERBOARD #25 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Leaderboard tuần <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 ngày qua · is_win_size</span></div>
-    <div id="weekly-lb-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- DRAW SPEED #26 -->
   <div class="card" style="margin-bottom:14px">
@@ -1258,24 +1314,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="draw-speed-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- COMBO RANK #28 -->
-  <div class="card" style="margin-bottom:14px">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
-      <div class="panel-ttl" style="margin-bottom:0">Combo Frequency Rank <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· top/bottom all-time</span></div>
-      <div style="display:flex;gap:5px">
-        <button class="mwr-n-btn active" onclick="setCrN(2000,this)">2k</button>
-        <button class="mwr-n-btn" onclick="setCrN(5000,this)">5k</button>
-        <button class="mwr-n-btn" onclick="setCrN(10000,this)">10k</button>
-      </div>
-    </div>
-    <div id="combo-rank-body"><span class="loading">Đang tải</span></div>
-  </div>
 
-  <!-- ALERT CONFIG #22 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Alert Config <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ngưỡng cảnh báo hiện tại</span></div>
-    <div id="alert-config-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- DB MONITOR #53 -->
   <div class="card" style="margin-bottom:14px">
@@ -1290,11 +1329,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <button onclick="document.getElementById('pwa-banner').style.display='none'" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">✕</button>
   </div>
 
-  <!-- SUM DISTRIBUTION #43 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Phân phối Tổng <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thực tế vs lý thuyết</span></div>
-    <div id="sum-dist-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- NUMBER BY HOUR #38 -->
   <div class="card" style="margin-bottom:14px">
@@ -1302,17 +1336,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="nbh-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- DRAWDOWN #45 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Drawdown Monitor <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· chuỗi thua / thắng</span></div>
-    <div id="drawdown-body"><span class="loading">Đang tải</span></div>
-  </div>
-
-  <!-- CALIBRATION CHART #35 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Calibration Chart <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· confidence dự đoán vs WR thực tế</span></div>
-    <div id="cal-chart-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- MODEL VS RANDOM #39 -->
   <div class="card" style="margin-bottom:14px">
@@ -1327,42 +1350,9 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="mvr-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- MONTHLY WR #48 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">WR theo tháng <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· monthly win rate trend</span></div>
-    <div id="monthly-wr-body"><span class="loading">Đang tải</span></div>
-  </div>
-
-  <!-- HOA STATUS #49 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">HOA Re-evaluation <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· P142 block status</span></div>
-    <div id="hoa-status-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <div class="sec-hdr" id="sec-streak"><span class="sec-title">CHUỖI & STREAK</span></div>
-  <!-- SIZE STREAK #51 + WL STREAK #53 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">SIZE Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· liên tiếp cùng nhóm</span></div>
-      <div id="size-streak-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">W/L Streak <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thắng/thua liên tiếp</span></div>
-      <div id="wl-streak-body"><span class="loading">Đang tải</span></div>
-    </div>
-  </div>
 
-  <!-- CONFIDENCE BUCKETS #64 + STREAK HISTORY #65 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">WR theo Confidence <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· LOW / MED / HIGH · 1000 kỳ</span></div>
-      <div id="conf-buckets-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Streak lịch sử <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· phân bố độ dài W/L streak</span></div>
-      <div id="streak-history-body"><span class="loading">Đang tải</span></div>
-    </div>
-  </div>
 
   <!-- PAIR TODAY #66 -->
   <div class="card" style="margin-bottom:14px">
@@ -1386,22 +1376,22 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="size-trans-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- VOTER CURRENT #67 + P/L RUNNING #68 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Vote hiện tại <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· các model đang vote gì</span></div>
-      <div id="voter-current-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">P/L tích lũy <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· ±1 theo majority_vote · 200 kỳ</span></div>
-      <div id="pl-running-body"><span class="loading">Đang tải</span></div>
-    </div>
-  </div>
 
   <!-- DRAW HEATMAP #69 -->
   <div class="card" style="margin-bottom:14px">
     <div class="panel-ttl">Heatmap kỳ quay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ × 6 số · ô sáng = số xuất hiện</span></div>
     <div id="draw-heatmap-body"><span class="loading">Đang tải</span></div>
+  </div>
+
+  <!-- COMBO HEATMAP #75 -->
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Heatmap 56 bộ số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· nền = tần suất · viền đỏ = lạnh &gt;50k · viền xanh = nóng &lt;5k</span></div>
+    <div class="ch-tabs" id="ch-tabs">
+      <button class="tab-btn active" data-n="200" onclick="switchCH(200,this)">200 kỳ</button>
+      <button class="tab-btn" data-n="500" onclick="switchCH(500,this)">500 kỳ</button>
+      <button class="tab-btn" data-n="1000" onclick="switchCH(1000,this)">1000 kỳ</button>
+    </div>
+    <div id="combo-heatmap-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- SIZE SEQUENCE #70 + SUM ROLLING #71 -->
@@ -1416,16 +1406,9 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     </div>
   </div>
 
-  <!-- MOMENTUM #74 + NUMBER DEVIATION #72 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Momentum <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tín hiệu xu hướng · 20 kỳ gần nhất</span></div>
-      <div id="momentum-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Độ lệch số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thực tế vs lý thuyết · 300 kỳ</span></div>
-      <div id="number-deviation-body"><span class="loading">Đang tải</span></div>
-    </div>
+  <div class="card" style="margin-bottom:14px">
+    <div class="panel-ttl">Độ lệch số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· thực tế vs lý thuyết · 300 kỳ</span></div>
+    <div id="number-deviation-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- WL CALENDAR #73 -->
@@ -1434,34 +1417,10 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="wl-calendar-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- PRED WINDOW WR #75 -->
+
   <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">WR theo cửa sổ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 20/50/100/200/500/1k kỳ gần nhất</span></div>
-    <div id="pred-window-wr-body"><span class="loading">Đang tải</span></div>
-  </div>
-
-  <!-- NUMBER PAIR MATRIX #76 + SIZE BY HOUR #77 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">Ma trận cặp số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất đồng xuất hiện · 500 kỳ</span></div>
-      <div id="number-pair-matrix-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">SIZE theo giờ <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· NHỎ/HÒA/LỚN per giờ · toàn bộ lịch sử</span></div>
-      <div id="size-by-hour-body"><span class="loading">Đang tải</span></div>
-    </div>
-  </div>
-
-  <!-- WR BY SIZE #61 + HOURLY TODAY #62 -->
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">WR theo SIZE dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 500 kỳ gần nhất</span></div>
-      <div id="wr-by-size-body"><span class="loading">Đang tải</span></div>
-    </div>
-    <div class="card" style="margin-bottom:0">
-      <div class="panel-ttl">WR theo giờ hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· win rate mỗi giờ</span></div>
-      <div id="hourly-today-body"><span class="loading">Đang tải</span></div>
-    </div>
+    <div class="panel-ttl">Ma trận cặp số <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· tần suất đồng xuất hiện · 500 kỳ</span></div>
+    <div id="number-pair-matrix-body"><span class="loading">Đang tải</span></div>
   </div>
 
   <!-- COMBO HOT TODAY #63 -->
@@ -1470,11 +1429,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="combo-hot-today-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- SUM TODAY #58 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Phân bố tổng hôm nay <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· sum 3-18 vs 100 kỳ gần nhất</span></div>
-    <div id="sum-today-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- REPEAT STATS #54 + TODAY DRAWS #55 -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
@@ -1501,11 +1455,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
   </div>
 
   <div class="sec-hdr" id="sec-tools"><span class="sec-title">HỆ THỐNG & CÔNG CỤ</span></div>
-  <!-- VOTER WEIGHT TUNER #50 -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Voter Weight Tuner <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· override thủ công multiplier</span></div>
-    <div id="voter-tuner-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- SYSTEM HEALTH BADGE -->
   <div class="card" style="margin-bottom:14px">
@@ -1513,27 +1462,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="sys-health-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- PREDICTION TIMELINE -->
-  <div class="card" style="margin-bottom:14px">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
-      <div class="panel-ttl" style="margin-bottom:0">Timeline dự đoán <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 40 kỳ gần nhất</span></div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">
-        <button class="mwr-n-btn active" data-tl-filter="all"  onclick="setTlFilter('all',this)">Tất cả</button>
-        <button class="mwr-n-btn"        data-tl-filter="win"  onclick="setTlFilter('win',this)">WIN</button>
-        <button class="mwr-n-btn"        data-tl-filter="loss" onclick="setTlFilter('loss',this)">LOSS</button>
-        <button class="mwr-n-btn"        data-tl-filter="NHO"  onclick="setTlFilter('NHO',this)">NHỎ</button>
-        <button class="mwr-n-btn"        data-tl-filter="HOA"  onclick="setTlFilter('HOA',this)">HÒA</button>
-        <button class="mwr-n-btn"        data-tl-filter="LON"  onclick="setTlFilter('LON',this)">LỚN</button>
-      </div>
-    </div>
-    <div id="pred-timeline-body"><span class="loading">Đang tải</span></div>
-  </div>
-
-  <!-- VOTER HEALTH -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">Voter Health <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· WR & decay per model</span></div>
-    <div id="voter-health-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- WEIGHT OPTIMIZER -->
   <div class="card" style="margin-bottom:14px">
@@ -1550,11 +1478,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="alert-log-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- DAILY TREND -->
-  <div class="card" style="margin-bottom:14px">
-    <div class="panel-ttl">WR theo ngày <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· 7 ngày gần nhất</span></div>
-    <div id="daily-trend-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- WR BY DAY OF WEEK -->
   <div class="card" style="margin-bottom:14px">
@@ -1562,18 +1485,6 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
     <div id="wr-dow-body"><span class="loading">Đang tải</span></div>
   </div>
 
-  <!-- SIZE CONFUSION MATRIX -->
-  <div class="card" style="margin-bottom:14px">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
-      <div class="panel-ttl" style="margin-bottom:0">Size Confusion Matrix <span style="font-size:11px;color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0">· dự đoán vs thực tế</span></div>
-      <div style="display:flex;gap:5px">
-        <button class="mwr-n-btn active" data-n="300" onclick="loadSizeConfusion(300,this)">300</button>
-        <button class="mwr-n-btn" data-n="500" onclick="loadSizeConfusion(500,this)">500</button>
-        <button class="mwr-n-btn" data-n="1000" onclick="loadSizeConfusion(1000,this)">1000</button>
-      </div>
-    </div>
-    <div id="confusion-body"><span class="loading">Đang tải</span></div>
-  </div>
 
   <!-- NUMBER FREQ LAST N DRAWS #40 -->
   <div class="card" style="margin-bottom:14px">
@@ -1697,7 +1608,7 @@ window.addEventListener('load', () => setTimeout(requestNotifPermission, 3000));
       <table>
         <thead><tr>
           <th>Kỳ</th><th>Giờ</th><th>Kết quả thật</th>
-          <th>Size · Tổng</th><th>Dự đoán</th><th>Khớp</th><th>W/L</th>
+          <th>Size</th><th>Tổng</th><th>Dự đoán</th><th>W/L</th>
         </tr></thead>
         <tbody id="log-tbody">
           <tr><td colspan="7" style="text-align:center;padding:36px"><span class="loading">Đang tải</span></td></tr>
@@ -2095,9 +2006,9 @@ function renderLog() {
       <td class="draw-n">#${formatDraw(item.draw_number)}</td>
       <td>${time}</td>
       <td><div class="num-row">${res}</div></td>
-      <td class="sz-cell">${hasR?`<strong>${sz}</strong> <span class="sz-sum">· ${sum}</span>`:'<span style="color:var(--dim)">---</span>'}</td>
+      <td class="sz-cell">${hasR?`<strong>${sz}</strong>`:'<span style="color:var(--dim)">---</span>'}</td>
+      <td style="text-align:center;color:var(--muted)">${hasR?sum:'—'}</td>
       <td><div class="num-row">${pr}</div></td>
-      <td>${hasR?`<strong>${mc}/3</strong>`:'-'}</td>
       <td><span class="verdict ${vCls}">${vTxt}</span> <span class="verdict ${sCls}" style="font-size:10px;padding:2px 7px">${sTxt}</span></td>`;
     tbody.appendChild(tr);
     const card=document.createElement('div');
@@ -2108,7 +2019,7 @@ function renderLog() {
         <div><div class="lc-lbl">Kết quả</div><div class="num-row">${res}</div></div>
         <div><div class="lc-lbl">Dự đoán</div><div class="num-row">${pr}</div></div>
       </div>
-      <div class="lc-bot"><span>${hasR?`Khớp ${mc}/3`:'Chưa có kết quả'}</span>
+      <div class="lc-bot"><span>${hasR?`Tổng ${sum}`:'Chưa có kết quả'}</span>
         <span class="verdict ${vCls}">${vTxt}</span>
         <span class="verdict ${sCls}" style="font-size:10px;padding:2px 7px">${sTxt}</span></div>`;
     cards.appendChild(card);
@@ -2147,7 +2058,7 @@ async function loadFrequency() {
 }
 
 // ── loadColdStreaks ───────────────────────────────────────────
-const _CC_NC = {1:'#ff4757',2:'#c99b00',3:'#00e07a',4:'#00b8d4',5:'#a855f7',6:'#e040fb'};
+const _CC_NC = {1:'#ff4466',2:'#ffb800',3:'#00ff88',4:'#00f5ff',5:'#bf80ff',6:'#ff00aa'};
 const _CC_SZPAL = {
   NHO: {c:'#00e07a', bg:'rgba(0,224,122,.08)',  bd:'rgba(0,224,122,.25)' },
   HOA: {c:'#f5c842', bg:'rgba(245,200,66,.08)', bd:'rgba(245,200,66,.25)'},
@@ -2538,19 +2449,14 @@ function initSSE() {
         loadStatistics();
         loadHotCombosToday();
         loadStreakBadge();
-        loadWlStreak();
         loadBetSignal();
         loadRecentOutcomes();
         loadTodayDraws();
         loadNumberHotToday();
-        loadSumToday();
         loadRepeatStats();
-        loadSizeStreak();
         loadNumberGap();
-        loadVoterCurrent();
         loadDrawHeatmap();
         loadSizeSequence();
-        loadMomentum();
       }, 3000);
     } catch(_) {}
   };
@@ -3145,7 +3051,7 @@ async function loadNumberByHour() {
   // Find max count for color intensity
   let maxCnt = 1;
   for (const h of hours) for (let n=1;n<=6;n++) maxCnt = Math.max(maxCnt, matrix[h]?.[n]||0);
-  const numColors = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  const numColors = ['#ff4466','#ffb800','#00ff88','#00f5ff','#bf80ff','#ff00aa'];
   let html = `<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;min-width:280px">
     <thead><tr><th style="padding:3px 6px;color:var(--muted);text-align:left">Giờ VN</th>`;
   for (let n=1;n<=6;n++) html+=`<th style="padding:3px 8px;color:${numColors[n-1]};text-align:center">${n}</th>`;
@@ -3890,7 +3796,7 @@ async function loadNumberPairMatrix() {
   if (!body) return;
   const d = await fetchJSON('/api/number-pair-matrix');
   if (!d || d.error || !d.matrix?.length) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
-  const NCOL = ['#00e5ff','#00e07a','#f5c842','#e040fb','#a855f7','#ff4757'];
+  const NCOL = ['#ff4466','#ffb800','#00ff88','#00f5ff','#bf80ff','#ff00aa'];
   // Find max off-diagonal for scaling
   let maxVal = 1;
   for (let i=0;i<6;i++) for (let j=0;j<6;j++) if (i!==j && d.matrix[i][j].count > maxVal) maxVal = d.matrix[i][j].count;
@@ -4054,6 +3960,64 @@ async function loadComboGap() {
     </div>`;
   }).join('');
   body.innerHTML = `<div style="font-size:10px;color:var(--muted);margin-bottom:6px">kỳ mới nhất: #${d.latest_draw} · cửa sổ 2000 kỳ</div>${rows}`;
+}
+
+// ── loadComboHeatmap (#75) ───────────────────────────────────
+let _chN = 200;
+async function loadComboHeatmap(n) {
+  if (n) _chN = n;
+  const body = document.getElementById('combo-heatmap-body');
+  if (!body) return;
+  body.innerHTML = '<span class="loading">Đang tải</span>';
+  const d = await fetchJSON(`/api/combo-heatmap?n=${_chN}`);
+  if (!d || d.error) { body.innerHTML='<span style="color:var(--muted)">Không có dữ liệu</span>'; return; }
+  const combos = d.combos || [];
+  const BANDS = [
+    { key: 'NHO', label: 'NHỎ (tổng 3-9)',  col: 'var(--cyan)' },
+    { key: 'HOA', label: 'HÒA (tổng 10-11)', col: 'var(--gold)' },
+    { key: 'LON', label: 'LỚN (tổng 12-18)', col: 'var(--magenta)' },
+  ];
+  const maxFreq = d.max_freq || 1;
+  function heatColor(heat, bandCol) {
+    // heat 0→1: dark grey → band color
+    const r0=30, g0=34, b0=42; // dark base
+    const isGold = bandCol.includes('gold');
+    const isCyan = bandCol.includes('cyan');
+    const r1 = isGold ? 212 : isCyan ? 34 : 192;
+    const g1 = isGold ? 160 : isCyan ? 211 : 38;
+    const b1 = isGold ?  24 : isCyan ? 200 : 211;
+    const r = Math.round(r0 + heat * (r1 - r0));
+    const g = Math.round(g0 + heat * (g1 - g0));
+    const b = Math.round(b0 + heat * (b1 - b0));
+    return `rgb(${r},${g},${b})`;
+  }
+  let html = `<div style="font-size:10px;color:var(--muted);margin-bottom:8px">kỳ mới nhất: #${d.latest_draw} · cửa sổ ${_chN} kỳ · max tần suất: ${maxFreq}</div>`;
+  for (const band of BANDS) {
+    const bc = combos.filter(c => c.size === band.key).sort((a,b) => a.sum - b.sum || a.combo[0]-b.combo[0]);
+    if (!bc.length) continue;
+    html += `<div class="ch-band" style="color:${band.col}">${band.label}</div><div class="ch-grid">`;
+    for (const c of bc) {
+      const heat = c.heat ?? 0;
+      const gap  = c.gap ?? 9999;
+      const bg   = heatColor(heat, band.col);
+      const borderCol = gap < 5 ? 'var(--cyan)' : gap > 50 ? 'var(--red)' : 'transparent';
+      const borderW   = gap < 5 || gap > 50 ? '2px' : '1px';
+      const textCol   = heat > 0.55 ? '#0a0c10' : 'var(--text)';
+      const gapTxt    = gap < 9999 ? gap + 'k' : '—';
+      const tooltip   = `[${c.combo.join(',')}] freq:${c.freq} gap:${gapTxt} sum:${c.sum}`;
+      html += `<div class="ch-cell" style="background:${bg};border-color:${borderCol};border-width:${borderW};color:${textCol}" title="${tooltip}">
+        <div class="ch-num">${c.combo.join('-')}</div>
+        <div class="ch-sub">${c.freq}×/${gapTxt}</div>
+      </div>`;
+    }
+    html += '</div>';
+  }
+  body.innerHTML = html;
+}
+function switchCH(n, btn) {
+  document.querySelectorAll('#ch-tabs .tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  loadComboHeatmap(n);
 }
 
 // ── loadNumberGap (#59) ──────────────────────────────────────
@@ -4286,19 +4250,20 @@ async function loadRecentOutcomes() {
     const pszSpan = psz ? `<span class="${SC[psz]||''}">${SL[psz]||psz}</span>` : '—';
     const nums = (r.numbers||[]).join('-');
     const pnums = (r.pred_numbers||[]).join('-');
-    const mc = r.match_count != null ? `<span style="color:var(--muted);font-size:10px">${r.match_count}✓</span>` : '';
+    const total = r.numbers && r.numbers.length ? r.numbers.reduce((a,b)=>a+b,0) : '—';
     return `<tr>
       <td style="color:var(--muted);font-size:10px">${r.draw_number}</td>
       <td style="font-weight:600;font-size:11px">${nums}</td>
       <td>${szSpan}</td>
       <td style="color:var(--dim);font-size:10px">${pnums||'—'}</td>
       <td>${pszSpan}</td>
-      <td style="text-align:center">${winChip} ${mc}</td>
+      <td style="text-align:center;color:var(--muted);font-size:11px">${total}</td>
+      <td style="text-align:center">${winChip}</td>
     </tr>`;
   }).join('');
   body.innerHTML = `<table class="vb-table" style="width:100%;font-size:11px">
     <thead><tr>
-      <th>Kỳ</th><th>Số ra</th><th>Size</th><th style="color:var(--dim)">Pred</th><th>Sz</th><th>KQ</th>
+      <th>Kỳ</th><th>Số ra</th><th>Size</th><th style="color:var(--dim)">Pred</th><th>Sz</th><th>Tổng</th><th>KQ</th>
     </tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
@@ -4822,7 +4787,7 @@ async function loadNumberFreqN(n, btn) {
   if (!d || d.error) { el.innerHTML = '<span style="color:var(--muted)">Lỗi</span>'; return; }
   const maxPct = Math.max(...d.freq.map(x => x.pct), 1);
   const expected = 100 / 6;
-  const colors   = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  const colors   = ['#ff4466','#ffb800','#00ff88','#00f5ff','#bf80ff','#ff00aa'];
   const bars = d.freq.map((x, i) => {
     const hot = x.pct > expected * 1.2;
     const cold = x.pct < expected * 0.8;
@@ -4851,7 +4816,6 @@ async function refreshAll() {
     loadStatistics(),
     loadTodayWr(),
     loadStreakBadge(),
-    loadWlStreak(),
     loadBetSignal(),
     loadNumberGap(),
     loadSysHealth(),
@@ -4862,21 +4826,15 @@ async function refreshAll() {
   await Promise.allSettled([
     loadLearningStatus(),
     loadHotCombosToday(),
-    loadSizeDist(),
     loadVoterStats(),
     load3DrawForecast(),
-    loadPredTimeline(),
     loadNumberFreqN(),
-    loadDailyTrend(),
-    loadSumDist(),
     loadDbMonitor(),
     loadDailyCard(),
-    loadSizeStreak(),
     loadRecentOutcomes(),
     loadRepeatStats(),
     loadTodayDraws(),
     loadNumberHotToday(),
-    loadSumToday(),
   ]);
   // Nhóm 3: phân tích nặng — chỉ chạy lần đầu, sau đó mỗi 10 phút
   if (!_g3done) {
@@ -4889,20 +4847,19 @@ async function loadGroup3() {
   // Batch A — analytics gần fold trước
   await Promise.allSettled([
     loadSizeTrans(), loadModelWr(), loadConfTrend(), loadPairHeatmap(), loadWrByHour(),
-    loadColdStreaks(), loadMultiPreview(), loadNumberByHour(), loadDrawdown(),
-    loadWrDow(), loadSizeConfusion(), loadVoterHealth(), loadAlertLog(),
-    loadHoaStatus(), loadVoterTuner(), loadCalChart(), loadModelVsRandom(),
-    loadMonthlyWr(), loadWeeklyLb(),
+    loadColdStreaks(), loadNumberByHour(),
+    loadWrDow(), loadAlertLog(),
+    loadModelVsRandom(),
   ]);
   // Batch B — deep analytics, stagger 1.5s để không tranh nhau DB
   await new Promise(r => setTimeout(r, 1500));
   await Promise.allSettled([
-    loadDrawSpeed(), loadComboRank(), loadNumberTrend(), loadPlSim(),
-    loadComboComeback(), loadAlertConfig(), loadComboGap(), loadWrBySize(),
-    loadHourlyToday(), loadComboHotToday(), loadConfBuckets(), loadStreakHistory(),
-    loadPairToday(), loadVoterCurrent(), loadPlRunning(), loadDrawHeatmap(),
-    loadSizeSequence(), loadSumRolling(), loadMomentum(), loadNumberDeviation(),
-    loadWlCalendar(), loadPredWindowWr(), loadNumberPairMatrix(), loadSizeByHour(),
+    loadDrawSpeed(), loadNumberTrend(),
+    loadComboGap(), loadComboHeatmap(),
+    loadComboHotToday(),
+    loadPairToday(), loadDrawHeatmap(),
+    loadSizeSequence(), loadSumRolling(), loadNumberDeviation(),
+    loadWlCalendar(), loadNumberPairMatrix(),
   ]);
 }
 
@@ -5065,7 +5022,7 @@ function renderSrch(d) {
 
   // Number frequency bars
   const maxPct = Math.max(...(d.next_number_freq||[]).map(x=>x.pct), 1);
-  const barColors = ['#a78bfa','#60a5fa','#34d399','#f59e0b','#f472b6','#38bdf8'];
+  const barColors = ['#ff4466','#ffb800','#00ff88','#00f5ff','#bf80ff','#ff00aa'];
   const numBars = (d.next_number_freq||[]).map((x,i) => `
     <div class="srch-num-bar-wrap">
       <div class="srch-num-bar-bg">
@@ -5763,6 +5720,7 @@ setInterval(() => { _g3done = false; }, 10 * 60 * 1000); // heavy refresh every 
   <a href="#sec-analysis" id="nav-analysis"><span class="nav-ico">🔍</span>Phân tích</a>
   <a href="#sec-tools" id="nav-tools"><span class="nav-ico">⚙️</span>Hệ thống</a>
   <a href="#sec-search" id="nav-search"><span class="nav-ico">🔎</span>Tra cứu</a>
+  <a href="/art" id="nav-art"><span class="nav-ico">✦</span>Art</a>
 </nav>
 </body>
 </html>

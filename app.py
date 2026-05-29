@@ -1,6 +1,14 @@
 import os
 import json
 import time as _time
+
+# Auto-load .env khi chạy local (không có DATABASE_URL trong env)
+if not os.environ.get('DATABASE_URL'):
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
 import requests
 from collections import Counter
 from datetime import datetime, timezone
@@ -1156,6 +1164,13 @@ def number_freq_n():
 @app.route('/')
 def home():
     resp = make_response(_load_dashboard())
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
+    return resp
+
+
+@app.route('/art')
+def art_page():
+    resp = make_response(render_template('art.html'))
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
     return resp
 
@@ -4598,6 +4613,8 @@ def daily_summary():
     Tính tổng kết ngày (hôm nay theo giờ VN) và gửi qua Telegram.
     Cloud Scheduler có thể gọi lúc 23:55 hàng ngày.
     """
+    import logging as _logging
+    logger = _logging.getLogger('daily_summary')
     from datetime import datetime, timedelta, timezone
     from telegram_bot import TelegramBot
 
@@ -4858,6 +4875,40 @@ def daily_summary():
                 key=lambda x: (-x[1], x[0])
             )
 
+        # ── Query draws hôm nay để xuất Excel ────────────────────
+        _draws_today = []
+        if _USE_PG:
+            cur.execute("""
+                SELECT draw_number,
+                       draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                       numbers
+                FROM draw_history
+                WHERE (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                      = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                ORDER BY draw_number ASC
+            """)
+            _draws_today = cur.fetchall()
+            # Fallback: lấy từ prediction_results nếu draw_history trống
+            if not _draws_today:
+                cur.execute("""
+                    SELECT pr.draw_number,
+                           pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                           pr.actual_numbers
+                    FROM prediction_results pr
+                    WHERE (pr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                          = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                    ORDER BY pr.draw_number ASC
+                """)
+                _draws_today = cur.fetchall()
+        else:
+            cur.execute("""
+                SELECT draw_number, datetime(draw_time, '+7 hours'), numbers
+                FROM draw_history
+                WHERE date(draw_time, '+7 hours') = date('now', '+7 hours')
+                ORDER BY draw_number ASC
+            """)
+            _draws_today = cur.fetchall()
+
         conn.close()
 
         max_win = cur_win = max_loss = cur_loss = 0
@@ -4925,8 +4976,9 @@ def daily_summary():
         if best_voter and worst_voter:
             bn, bwr, bt = best_voter
             wn, wwr, wt = worst_voter
-            voter_line = (f"🏆 Best voter: <b>{bn}</b> {bwr*100:.0f}% ({bt} kỳ)\n"
-                          f"📉 Worst voter: <b>{wn}</b> {wwr*100:.0f}% ({wt} kỳ)\n")
+            import html as _html2
+            voter_line = (f"🏆 Best voter: <b>{_html2.escape(str(bn))}</b> {bwr*100:.0f}% ({bt} kỳ)\n"
+                          f"📉 Worst voter: <b>{_html2.escape(str(wn))}</b> {wwr*100:.0f}% ({wt} kỳ)\n")
 
         excess_line = ""
         consec = _at.get('consecutive_excess', 0)
@@ -5013,6 +5065,10 @@ def daily_summary():
             except Exception:
                 pass
 
+        # Escape các field động tránh lỗi HTML parse
+        import html as _html
+        def _esc(s): return _html.escape(str(s)) if s else ''
+
         msg = (
             f"{status_icon} <b>TỔNG KẾT {now_vn.strftime('%d/%m/%Y')}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
@@ -5042,6 +5098,114 @@ def daily_summary():
         tg = TelegramBot()
         sent = tg.send_message(msg)
 
+        # ── Build & gửi Excel file ────────────────────────────────
+        excel_sent = False
+        if _draws_today:
+            try:
+                import openpyxl
+                from openpyxl.styles import Font, PatternFill, Alignment
+                from io import BytesIO
+
+                wb = openpyxl.Workbook()
+                ws = wb.active
+                ws.title = f"Bingo18_{date_str}"
+
+                # Header
+                headers = ["Kỳ", "Giờ VN", "Số 1", "Số 2", "Số 3", "Tổng", "Size"]
+                header_fill = PatternFill("solid", fgColor="1F4E79")
+                header_font = Font(bold=True, color="FFFFFF")
+                for col, h in enumerate(headers, 1):
+                    cell = ws.cell(row=1, column=col, value=h)
+                    cell.fill = header_fill
+                    cell.font = header_font
+                    cell.alignment = Alignment(horizontal="center")
+
+                from openpyxl.styles import Border, Side
+
+                # Size fill colors (nền hàng)
+                size_fills = {
+                    "NHO": PatternFill("solid", fgColor="DAEEF3"),
+                    "HOA": PatternFill("solid", fgColor="FFFACD"),
+                    "LON": PatternFill("solid", fgColor="FFE4E1"),
+                }
+                size_labels = {"NHO": "NHỎ", "HOA": "HÒA", "LON": "LỚN"}
+
+                # Màu ô số trùng — hoàn toàn khác nhau
+                fill_2dup = PatternFill("solid", fgColor="FF6F00")   # cam cháy   — 2 trùng
+                fill_3dup = PatternFill("solid", fgColor="AD1457")   # hồng đậm   — 3 trùng
+                font_dup  = Font(bold=True, color="FFFFFF")
+
+                # Màu cột Tổng — mỗi giá trị 1 màu riêng biệt hoàn toàn
+                sum_colors = {
+                    3:  "4A148C",   # tím đậm
+                    4:  "1565C0",   # xanh dương đậm
+                    5:  "00838F",   # xanh ngọc
+                    15: "1B5E20",   # xanh lá đậm
+                    16: "E65100",   # cam đỏ đậm
+                    17: "B71C1C",   # đỏ đậm
+                    18: "212121",   # đen — cực hiếm
+                }
+
+                for row_idx, (draw_num, draw_time_vn, nums_raw) in enumerate(_draws_today, 2):
+                    try:
+                        nums = json.loads(nums_raw) if isinstance(nums_raw, str) else list(nums_raw)
+                        nums = [int(n) for n in nums]
+                    except Exception:
+                        nums = []
+                    n1 = nums[0] if len(nums) > 0 else ""
+                    n2 = nums[1] if len(nums) > 1 else ""
+                    n3 = nums[2] if len(nums) > 2 else ""
+                    total_sum = sum(nums) if nums else ""
+                    if isinstance(total_sum, int):
+                        sz = "NHO" if total_sum <= 9 else ("HOA" if total_sum <= 11 else "LON")
+                    else:
+                        sz = ""
+
+                    # Phát hiện số trùng
+                    from collections import Counter as _Counter
+                    cnt = _Counter(nums) if nums else {}
+                    max_dup = max(cnt.values()) if cnt else 0
+                    dup_nums = {n for n, c in cnt.items() if c >= 2}
+
+                    time_str = str(draw_time_vn)[:16] if draw_time_vn else ""
+                    row_data = [draw_num, time_str, n1, n2, n3, total_sum, size_labels.get(sz, sz)]
+                    base_fill = size_fills.get(sz)
+
+                    for col, val in enumerate(row_data, 1):
+                        cell = ws.cell(row=row_idx, column=col, value=val)
+                        cell.alignment = Alignment(horizontal="center")
+
+                        # Cột số (3,4,5) — tô nếu số đó nằm trong tập trùng
+                        if col in (3, 4, 5) and val != "" and max_dup >= 2:
+                            if max_dup == 3:
+                                cell.fill = fill_3dup
+                                cell.font = font_dup
+                            elif int(val) in dup_nums:
+                                cell.fill = fill_2dup
+                                cell.font = font_dup
+                            elif base_fill:
+                                cell.fill = base_fill
+                        # Cột Tổng (6) — màu đặc biệt nếu hiếm
+                        elif col == 6 and isinstance(val, int) and val in sum_colors:
+                            cell.fill = PatternFill("solid", fgColor=sum_colors[val])
+                            cell.font = Font(bold=True, color="FFFFFF", size=12)
+                        elif base_fill:
+                            cell.fill = base_fill
+
+                # Column widths
+                for col, width in zip("ABCDEFG", [8, 16, 7, 7, 7, 8, 8]):
+                    ws.column_dimensions[col].width = width
+
+                buf = BytesIO()
+                wb.save(buf)
+                excel_bytes = buf.getvalue()
+
+                filename = f"Bingo18_{date_str}.xlsx"
+                caption = f"📊 Dữ liệu kỳ quay ngày <b>{now_vn.strftime('%d/%m/%Y')}</b> · {len(_draws_today)} kỳ"
+                excel_sent = tg.send_document(excel_bytes, filename, caption)
+            except Exception as _ex:
+                import traceback as _tb; _tb.print_exc()
+
         return jsonify({
             "status":            "ok" if sent else "partial",
             "date":              date_str,
@@ -5056,6 +5220,7 @@ def daily_summary():
             "wr_last_100":       round(wr100, 4) if wr100 else None,
             "yesterday_wr":      round(ywr, 4) if ywr else None,
             "telegram_sent":     sent,
+            "excel_sent":        excel_sent,
             "message":           msg if not sent else "Đã gửi Telegram",
         })
     except Exception as e:
@@ -9691,6 +9856,55 @@ def combo_gap():
             })
         result.sort(key=lambda x: (-(x['gap'] if x['gap'] is not None else 9999)))
         return jsonify({'combos': result, 'latest_draw': latest_draw, 'window': 2000})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/combo-heatmap')
+@limiter.limit("30 per minute")
+@cache_resp(ttl=120)
+def combo_heatmap():
+    """56 bộ số với tần suất + khoảng cách, cửa sổ N kỳ gần nhất."""
+    from itertools import combinations_with_replacement
+    try:
+        n = min(int(request.args.get('n', 500)), 2000)
+        conn = db.get_connection()
+        cur  = conn.cursor()
+        ph = '%s' if USE_POSTGRES else '?'
+        cur.execute(
+            f"SELECT draw_number, numbers FROM draw_history "
+            f"ORDER BY draw_number DESC LIMIT {ph}", (n,)
+        )
+        rows = cur.fetchall()
+        conn.close()
+        freq_map = {}
+        last_gap = {}
+        latest_draw = rows[0][0] if rows else 0
+        for idx, (draw_n, nums_raw) in enumerate(rows):
+            try: nums = json.loads(nums_raw) if isinstance(nums_raw, str) else (nums_raw or [])
+            except Exception: nums = []
+            key = tuple(sorted(nums))
+            freq_map[key] = freq_map.get(key, 0) + 1
+            if key not in last_gap:
+                last_gap[key] = idx
+        all_combos = list(combinations_with_replacement(range(1, 7), 3))
+        result = []
+        for c in all_combos:
+            freq = freq_map.get(c, 0)
+            gap  = last_gap.get(c)
+            s    = sum(c)
+            size = 'HOA' if 10 <= s <= 11 else ('NHO' if s <= 9 else 'LON')
+            result.append({
+                'combo': list(c),
+                'freq': freq,
+                'gap': gap,
+                'size': size,
+                'sum': s,
+            })
+        max_freq = max((r['freq'] for r in result), default=1) or 1
+        for r in result:
+            r['heat'] = round(r['freq'] / max_freq, 3)
+        return jsonify({'combos': result, 'latest_draw': latest_draw, 'n': n, 'max_freq': max_freq})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

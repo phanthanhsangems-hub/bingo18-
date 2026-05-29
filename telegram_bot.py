@@ -27,10 +27,21 @@ class TelegramBot:
                 json={"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"},
                 timeout=10
             )
-            if not r.ok:
-                logger.error("Telegram error %d: %s", r.status_code, r.text[:200])
-                return False
-            return True
+            if r.ok:
+                return True
+            # Fallback: gửi lại không HTML nếu lỗi parse entity
+            if r.status_code == 400 and "parse" in r.text:
+                import re
+                plain = re.sub(r'<[^>]+>', '', text)
+                r2 = requests.post(
+                    f"{self.base}/sendMessage",
+                    json={"chat_id": self.chat_id, "text": plain},
+                    timeout=10
+                )
+                if r2.ok:
+                    return True
+            logger.error("Telegram error %d: %s", r.status_code, r.text[:200])
+            return False
         except Exception as e:
             logger.error("Telegram send error: %s", e)
             return False
@@ -167,3 +178,21 @@ class TelegramBot:
 
     def send_message(self, text: str) -> bool:
         return self._send(text)
+
+    def send_document(self, file_bytes: bytes, filename: str, caption: str = "") -> bool:
+        if not self.token or not self.chat_id:
+            return False
+        try:
+            r = requests.post(
+                f"{self.base}/sendDocument",
+                data={"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"},
+                files={"document": (filename, file_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                timeout=30,
+            )
+            if not r.ok:
+                logger.error("Telegram sendDocument error %d: %s", r.status_code, r.text[:200])
+                return False
+            return True
+        except Exception as e:
+            logger.error("Telegram send_document error: %s", e)
+            return False
