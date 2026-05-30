@@ -490,15 +490,20 @@ def sync_from_github():
 @app.route('/api/predict', methods=['GET'])
 @limiter.limit("20 per minute")
 def auto_predict_cron():
-    """Dành cho Cloud Scheduler gọi mỗi 6 phút — chạy 1 chu kỳ dự đoán đầy đủ."""
+    """Dành cho Cloud Scheduler gọi mỗi 6 phút — catch-up tối đa 10 kỳ nếu bị lag."""
     try:
         from prediction_service import run_prediction_cycle
-        result = run_prediction_cycle()
+        results = []
+        for _ in range(10):  # catch-up tối đa 10 kỳ mỗi lần gọi
+            result = run_prediction_cycle()
+            results.append(result)
+            if result.get("skipped") or result.get("error"):
+                break
         _check_sync_lag()
-        _check_lon_excess_alert(result)
+        _check_lon_excess_alert(results[-1] if results else {})
         _check_checkpoint_alert()
         _check_triple_drought_alert()
-        return jsonify({"status": "success", "data": result})
+        return jsonify({"status": "success", "cycles": len(results), "data": results})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
