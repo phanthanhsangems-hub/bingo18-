@@ -494,7 +494,7 @@ def auto_predict_cron():
     try:
         from prediction_service import run_prediction_cycle
         results = []
-        for _ in range(10):  # catch-up tối đa 10 kỳ mỗi lần gọi
+        for _ in range(3):  # tối đa 3 cycle: bắt kịp nếu lag, không predict quá xa
             result = run_prediction_cycle()
             results.append(result)
             if result.get("skipped") or result.get("error"):

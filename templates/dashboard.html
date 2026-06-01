@@ -439,6 +439,9 @@ circle.fill {
 .cc-col.cc-col-empty { display:none; }
 .cc-col-more { font-size:11px; color:var(--cyan); cursor:pointer; text-align:center; padding:5px 0 2px; margin-top:4px; border-top:1px solid var(--border); }
 .cc-col-more:hover { opacity:.75; }
+/* dup digit mark */
+.cc-dup { display:inline-block; position:relative; }
+.cc-dup::after { content:'•'; position:absolute; top:-7px; left:50%; transform:translateX(-50%); font-size:6px; color:#ff9f43; line-height:1; pointer-events:none; }
 
 /* ── SSE LIVE TOAST ── */
 #live-toast { position:fixed; bottom:62px; right:14px; z-index:9999; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
@@ -2065,7 +2068,7 @@ const _CC_SZPAL = {
   LON: {c:'#ff6b7a', bg:'rgba(255,71,87,.09)',  bd:'rgba(255,71,87,.25)' },
 };
 function _ccComboSize(c) { const s=c.split('').reduce((a,d)=>a+parseInt(d),0); return s<=9?'NHO':s<=11?'HOA':'LON'; }
-let _ccMinStreak=0, _ccNumFilter=0, _ccSzFilter='';
+let _ccMinStreak=0, _ccNumFilter=0, _ccSzFilter='', _ccTypeFilter='';
 
 async function loadColdStreaks() {
   const data = await fetchJSON('/api/cold-streaks');
@@ -2088,7 +2091,11 @@ async function loadColdStreaks() {
   if (!gEl || !data.combos) return;
   if (sub) sub.textContent = `· ${data.combos.length} bộ`;
 
-  const fmtCombo = c => c.split('').join('·');
+  function fmtCombo(c) {
+    const cnt = {};
+    c.split('').forEach(d => cnt[d] = (cnt[d]||0)+1);
+    return c.split('').map(d => cnt[d]>1 ? `<span class="cc-dup">${d}</span>` : d).join('·');
+  }
   const comboSum = c => c.split('').reduce((a,d)=>a+parseInt(d),0);
   // Tạo tất cả hoán vị duy nhất của combo (đã sorted canonical)
   function comboPerms(c) {
@@ -2125,6 +2132,8 @@ async function loadColdStreaks() {
     ${[1,2,3,4,5,6].map(n=>`<button class="cc-flt-btn" style="--flt-c:${_CC_NC[n]}" onclick="ccFilter(${n})">${n}</button>`).join('')}
     <span style="font-size:10px;color:var(--muted);margin-left:6px">SIZE:</span>
     ${['NHO','HOA','LON'].map(sz=>`<button class="cc-flt-btn" style="--flt-c:${_CC_SZPAL[sz].c}" onclick="ccFilterSize('${sz}')">${sz}</button>`).join('')}
+    <span style="font-size:10px;color:var(--muted);margin-left:6px">Loại:</span>
+    ${[['','Tất cả'],['unique','Độc lập'],['dup','Có trùng']].map(([v,l])=>`<button class="cc-flt-btn${v===''?' active':''}" onclick="ccFilterType('${v}')">${l}</button>`).join('')}
     <button class="cc-flt-btn" style="margin-left:6px;font-size:10px" onclick="ccResetFilters()">↺</button>
   </div>`;
 
@@ -2160,8 +2169,9 @@ async function loadColdStreaks() {
     const chips = items.map(({combo,streak,freq},i) => {
       const sz=_ccComboSize(combo), sp=_CC_SZPAL[sz], sm=comboSum(combo);
       const cold=streak>=200, ov=i>=MAX_V;
+      const comboType = new Set(combo.split('')).size===3?'unique':'dup';
       return `<div class="cc-chip${cold?' cc-chip-freeze':''}"
-                   data-nums="${combo}" data-size="${sz}" data-streak="${streak}"${ov?' data-overflow="1"':''}
+                   data-nums="${combo}" data-size="${sz}" data-streak="${streak}" data-type="${comboType}"${ov?' data-overflow="1"':''}
                    style="background:${sp.bg};border-color:${sp.bd}"
                    title="Cụm: ${comboPerms(combo)}\n${streak}kỳ · ${freq}x · =${sm} (${sz})">
          <span class="cc-name" style="color:${sp.c}">${fmtCombo(combo)}</span>${cold?'<span class="cc-freeze-badge">❄</span>':''}
@@ -2182,7 +2192,7 @@ async function loadColdStreaks() {
   }).join('');
 
   gEl.innerHTML = top10Html + filterHtml + hotHtml + `<div class="cc-columns">${colsHtml}</div>`;
-  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter='';
+  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter=''; _ccTypeFilter='';
   _ccApplyFilters();
 }
 
@@ -2192,7 +2202,8 @@ function _ccApplyFilters() {
     const numOk    = _ccNumFilter===0 || (chip.dataset.nums||'').includes(String(_ccNumFilter));
     const szOk     = !_ccSzFilter     || chip.dataset.size===_ccSzFilter;
     const stOk     = (parseInt(chip.dataset.streak)||0) >= _ccMinStreak;
-    chip.classList.toggle('cc-hidden', overflow || !(numOk && szOk && stOk));
+    const typeOk   = !_ccTypeFilter   || chip.dataset.type===_ccTypeFilter;
+    chip.classList.toggle('cc-hidden', overflow || !(numOk && szOk && stOk && typeOk));
   });
   document.querySelectorAll('#combo-cold-grid .cc-col').forEach(col => {
     const vis = col.querySelectorAll('.cc-chip:not(.cc-hidden)').length;
@@ -2227,10 +2238,20 @@ function ccFilterSize(sz) {
   _ccApplyFilters();
 }
 function ccResetFilters() {
-  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter='';
+  _ccMinStreak=0; _ccNumFilter=0; _ccSzFilter=''; _ccTypeFilter='';
   document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>b.classList.remove('active'));
-  const allBtn=document.querySelector('#cc-filter-bar .cc-flt-btn');
-  if(allBtn) allBtn.classList.add('active');
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>{
+    const oc = b.getAttribute('onclick')||'';
+    if(oc==='ccMinStreak(0)' || oc==="ccFilterType('')") b.classList.add('active');
+  });
+  _ccApplyFilters();
+}
+function ccFilterType(v) {
+  _ccTypeFilter = v;
+  document.querySelectorAll('#cc-filter-bar .cc-flt-btn').forEach(b=>{
+    const oc = b.getAttribute('onclick')||'';
+    if(oc.startsWith('ccFilterType(')) b.classList.toggle('active', oc===`ccFilterType('${v}')`);
+  });
   _ccApplyFilters();
 }
 

@@ -1624,10 +1624,12 @@ def run_prediction_cycle() -> dict:
     finally:
         conn.close()
 
-    next_draw = last + 1
+    # Predict cho last+2: buffer 1 kỳ bù sync lag ~6 phút
+    # Nếu đã predict >= last+2 → đủ rồi, skip
+    next_draw = last + 2
 
     if last_pred >= next_draw:
-        logger.info("Draw #%d already predicted – skip", next_draw)
+        logger.info("Draw #%d already predicted ahead – skip", next_draw)
         return {"skipped": True, "draw_number": next_draw, "processed": processed_results}
 
     _ensure_transition_cache(db, last)
