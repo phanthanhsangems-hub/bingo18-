@@ -516,10 +516,10 @@ def fetch_and_save_results(con: sqlite3.Connection):
         print(f"  [result] Không lấy được từ Supabase: {e}")
         return 0
 
-    # Các capture chưa có kết quả
+    # Captures chưa có kết quả hoặc có result nhưng chưa có rank
     pending = con.execute("""
-        SELECT id, captured_at FROM captures
-        WHERE result_n1 IS NULL AND pool_k > 500
+        SELECT id, captured_at, bets_json FROM captures
+        WHERE (result_n1 IS NULL OR result_rank IS NULL) AND pool_k > 500
         ORDER BY id DESC LIMIT 20
     """).fetchall()
 
@@ -527,7 +527,7 @@ def fetch_and_save_results(con: sqlite3.Connection):
         return 0
 
     updated = 0
-    for cap_id, cap_at_str in pending:
+    for cap_id, cap_at_str, bets_json in pending:
         try:
             cap_at = datetime.fromisoformat(cap_at_str.replace('Z','+00:00'))
             if cap_at.tzinfo is None:
@@ -555,19 +555,57 @@ def fetch_and_save_results(con: sqlite3.Connection):
                     tong = n1+n2+n3
                     size = row.get('size_category', 'NHO' if tong<=9 else ('HOA' if tong<=11 else 'LON'))
 
+                    # Tính rank: vị trí combo thực tế trong danh sách lợi nhuận nhà cái
+                    rank = None
+                    if bets_json:
+                        try:
+                            bets = json.loads(bets_json)
+                            ranking = rank_all(bets)
+                            combo = tuple(sorted([n1, n2, n3]))
+                            rank = next((i+1 for i, r in enumerate(ranking)
+                                         if r['combo'] == combo), 56)
+                        except Exception:
+                            pass
+
                     con.execute("""
                         UPDATE captures SET
                             result_n1=?, result_n2=?, result_n3=?,
-                            result_tong=?, result_size=?
+                            result_tong=?, result_size=?, result_rank=?
                         WHERE id=?
-                    """, (n1, n2, n3, tong, size, cap_id))
+                    """, (n1, n2, n3, tong, size, rank, cap_id))
                     con.commit()
                     updated += 1
-                    print(f"  [result] cap#{cap_id} → {n1}-{n2}-{n3} ({size}) draw#{row['draw_number']}")
+                    print(f"  [result] cap#{cap_id} → {n1}-{n2}-{n3} ({size}) rank#{rank} draw#{row['draw_number']}")
                     break
             except Exception:
                 continue
 
+    return updated
+
+
+def backfill_ranks(con: sqlite3.Connection) -> int:
+    """Tính result_rank cho captures đã có result_n1/n2/n3 nhưng chưa có rank."""
+    rows = con.execute("""
+        SELECT id, bets_json, result_n1, result_n2, result_n3
+        FROM captures
+        WHERE result_n1 IS NOT NULL AND result_rank IS NULL AND bets_json IS NOT NULL
+    """).fetchall()
+
+    updated = 0
+    for cap_id, bets_json, n1, n2, n3 in rows:
+        try:
+            bets = json.loads(bets_json)
+            ranking = rank_all(bets)
+            combo = tuple(sorted([n1, n2, n3]))
+            rank = next((i+1 for i, r in enumerate(ranking)
+                         if r['combo'] == combo), 56)
+            con.execute("UPDATE captures SET result_rank=? WHERE id=?", (rank, cap_id))
+            updated += 1
+        except Exception:
+            continue
+    con.commit()
+    if updated:
+        print(f"  [backfill] Đã tính rank cho {updated} capture cũ")
     return updated
 
 # ── Báo cáo gian lận ──────────────────────────────────────────────────────────
@@ -708,6 +746,9 @@ def main():
                         left_text, right_text, bets, ranking, size_text)
 
             capture_count += 1
+
+            # Backfill rank cho captures đã có result nhưng chưa có rank
+            backfill_ranks(con)
 
             # Lấy kết quả từ Supabase cho các capture cũ chưa có result
             n_updated = fetch_and_save_results(con)
