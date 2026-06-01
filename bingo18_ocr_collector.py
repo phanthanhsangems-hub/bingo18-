@@ -698,12 +698,58 @@ def capture_telegram_result() -> tuple[str|None, list[int]|None]:
         pass
     return None, None
 
+CAPTURE_BEFORE_DRAW = 90   # chụp trước kỳ quay X giây
+MIN_WAIT = 60              # chờ tối thiểu sau mỗi capture (giây)
+MAX_WAIT = 360             # chờ tối đa nếu không lấy được draw time
+
+def smart_sleep():
+    """
+    Tính thời gian chờ để chụp đúng lúc — CAPTURE_BEFORE_DRAW giây trước
+    kỳ tiếp theo dự kiến, dựa trên interval trung bình của các draw gần đây.
+    """
+    try:
+        from database import DatabaseManager
+        db = DatabaseManager()
+        recent = db.get_recent_draws(5)
+        if len(recent) < 2:
+            raise ValueError("Không đủ draws")
+
+        times = []
+        for _, r in recent.iterrows():
+            t = datetime.fromisoformat(str(r['draw_time']).replace('Z', '+00:00'))
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=timezone.utc)
+            times.append(t)
+        times.sort(reverse=True)
+
+        intervals = [(times[i] - times[i+1]).total_seconds()
+                     for i in range(min(4, len(times)-1))
+                     if 60 < (times[i] - times[i+1]).total_seconds() < 600]
+        avg_interval = sum(intervals) / len(intervals) if intervals else 360
+
+        import datetime as _dt
+        last_draw = times[0]
+        next_draw_est = last_draw + _dt.timedelta(seconds=avg_interval)
+        capture_target = next_draw_est - _dt.timedelta(seconds=CAPTURE_BEFORE_DRAW)
+
+        now = datetime.now(timezone.utc)
+        wait = (capture_target - now).total_seconds()
+        wait = max(MIN_WAIT, min(wait, MAX_WAIT))
+
+        print(f"  avg interval={avg_interval:.0f}s | next draw ~{next_draw_est.strftime('%H:%M:%S')} UTC")
+        print(f"  Chờ {wait:.0f}s (chụp {CAPTURE_BEFORE_DRAW}s trước kỳ)...")
+        time.sleep(wait)
+    except Exception as e:
+        print(f"  [smart_sleep] fallback {INTERVAL}s ({e})")
+        time.sleep(INTERVAL)
+
+
 # ── Main loop ─────────────────────────────────────────────────────────────────
 def main():
     con = init_db()
     print("Bingo18 OCR Fraud Detector khởi động")
     print(f"Board region: {BOARD_RECT}")
-    print(f"Interval: {INTERVAL}s | DB: {DB_FILE}")
+    print(f"Chụp {CAPTURE_BEFORE_DRAW}s trước kỳ quay | DB: {DB_FILE}")
     print("Ctrl+C để dừng và xuất báo cáo\n")
 
     capture_count = 0
@@ -741,11 +787,14 @@ def main():
             print(f"  Nhà cái MUỐN: {best['combo']} (lời {best['loi']:,.0f}k)")
             print(f"  Nhà cái SỢ:   {worst['combo']} (lỗ {-worst['loi']:,.0f}k)")
 
-            # Lưu DB
-            save_capture(con, now.isoformat(), img_path,
-                        left_text, right_text, bets, ranking, size_text)
-
-            capture_count += 1
+            # Lưu DB (chỉ lưu nếu pool đủ lớn — tránh capture quá sớm)
+            if pool >= 500:
+                save_capture(con, now.isoformat(), img_path,
+                            left_text, right_text, bets, ranking, size_text)
+                capture_count += 1
+                print(f"  → Lưu capture #{capture_count}")
+            else:
+                print(f"  → Bỏ qua (pool {pool:.0f}k < 500k — chụp quá sớm)")
 
             # Backfill rank cho captures đã có result nhưng chưa có rank
             backfill_ranks(con)
@@ -756,11 +805,11 @@ def main():
                 print(f"  → Cập nhật {n_updated} kết quả từ Supabase")
 
             # Báo cáo định kỳ
-            if capture_count % 50 == 0:
+            if capture_count > 0 and capture_count % 50 == 0:
                 fraud_report(con)
 
-            print(f"\n  Chờ {INTERVAL}s đến phiên tiếp theo...")
-            time.sleep(INTERVAL)
+            # Chờ thông minh — chụp gần cuối window đặt cược
+            smart_sleep()
 
         except KeyboardInterrupt:
             print("\n\nDừng — xuất báo cáo cuối...")
