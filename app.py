@@ -4622,13 +4622,15 @@ def combo_stats():
     from telegram_bot import TelegramBot
     try:
         window = int(request.args.get('window', 100))
+        top_n  = int(request.args.get('top', 6))
         window = max(20, min(window, 500))
+        top_n  = max(3, min(top_n, 20))
         draws = db.get_recent_draws(window)
         if draws.empty:
             return jsonify({"status": "error", "message": "Không có data"}), 500
         bot = TelegramBot()
-        ok = bot.send_combo_stats(draws)
-        return jsonify({"status": "ok" if ok else "telegram_error", "draws": len(draws)})
+        ok = bot.send_combo_stats(draws, top_n=top_n)
+        return jsonify({"status": "ok" if ok else "telegram_error", "draws": len(draws), "top_n": top_n})
     except Exception as e:
         import logging as _logging
         _logging.getLogger(__name__).error("combo_stats error: %s", e)

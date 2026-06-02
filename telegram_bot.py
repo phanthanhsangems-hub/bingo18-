@@ -176,12 +176,13 @@ class TelegramBot:
         )
         return self._send(text.rstrip())
 
-    def send_combo_stats(self, draws_df) -> bool:
+    def send_combo_stats(self, draws_df, top_n: int = 6) -> bool:
         """Gửi báo cáo thống kê combo/sum gần đây lên Telegram (mô tả, không dự đoán)."""
         from collections import Counter
+        from itertools import combinations_with_replacement
         import ast
 
-        window = min(100, len(draws_df))
+        window = min(len(draws_df), len(draws_df))
         recent = draws_df.head(window)
 
         combo_counts: Counter = Counter()
@@ -202,17 +203,16 @@ class TelegramBot:
         total = sum(combo_counts.values())
         vn_now = datetime.now(timezone(timedelta(hours=7))).strftime('%H:%M %d/%m')
 
-        # Top 8 combo nóng
-        hot = combo_counts.most_common(8)
+        # Top N combo nóng
+        hot = combo_counts.most_common(top_n)
         hot_lines = "\n".join(
             f"  {'·'.join(str(x) for x in c):<9}  {cnt}x  ({cnt/total*100:.1f}%)"
             for c, cnt in hot
         )
 
-        # Top 8 combo lạnh (chưa ra lâu nhất trong 56 combo)
-        from itertools import combinations_with_replacement
+        # Top N combo lạnh
         ALL_COMBOS = list(combinations_with_replacement(range(1, 7), 3))
-        cold = sorted(ALL_COMBOS, key=lambda c: combo_counts.get(c, 0))[:8]
+        cold = sorted(ALL_COMBOS, key=lambda c: combo_counts.get(c, 0))[:top_n]
         cold_lines = "\n".join(
             f"  {'·'.join(str(x) for x in c):<9}  {combo_counts.get(c, 0)}x"
             for c in cold
@@ -231,9 +231,9 @@ class TelegramBot:
             f"📊 <b>THỐNG KÊ COMBO — {window} kỳ gần nhất</b>\n"
             f"🕐 {vn_now}\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"🔥 <b>Combo ra nhiều nhất:</b>\n{hot_lines}\n"
+            f"🔥 <b>Top {top_n} combo nóng:</b>\n{hot_lines}\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"🧊 <b>Combo ra ít nhất ({window} kỳ):</b>\n{cold_lines}\n"
+            f"🧊 <b>Top {top_n} combo lạnh:</b>\n{cold_lines}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📈 <b>Tổng nóng:</b>\n{sum_lines}\n"
             f"━━━━━━━━━━━━━━━━\n"
