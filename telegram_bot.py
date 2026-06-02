@@ -176,6 +176,73 @@ class TelegramBot:
         )
         return self._send(text.rstrip())
 
+    def send_combo_stats(self, draws_df) -> bool:
+        """Gửi báo cáo thống kê combo/sum gần đây lên Telegram (mô tả, không dự đoán)."""
+        from collections import Counter
+        import ast
+
+        window = min(100, len(draws_df))
+        recent = draws_df.head(window)
+
+        combo_counts: Counter = Counter()
+        sum_counts:   Counter = Counter()
+        size_counts:  Counter = Counter()
+
+        for nums in recent['numbers']:
+            try:
+                if isinstance(nums, str):
+                    nums = ast.literal_eval(nums)
+                combo_counts[tuple(sorted(int(x) for x in nums))] += 1
+                s = sum(int(x) for x in nums)
+                sum_counts[s] += 1
+                size_counts['NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')] += 1
+            except Exception:
+                continue
+
+        total = sum(combo_counts.values())
+        vn_now = datetime.now(timezone(timedelta(hours=7))).strftime('%H:%M %d/%m')
+
+        # Top 8 combo nóng
+        hot = combo_counts.most_common(8)
+        hot_lines = "\n".join(
+            f"  {'·'.join(str(x) for x in c):<9}  {cnt}x  ({cnt/total*100:.1f}%)"
+            for c, cnt in hot
+        )
+
+        # Top 8 combo lạnh (chưa ra lâu nhất trong 56 combo)
+        from itertools import combinations_with_replacement
+        ALL_COMBOS = list(combinations_with_replacement(range(1, 7), 3))
+        cold = sorted(ALL_COMBOS, key=lambda c: combo_counts.get(c, 0))[:8]
+        cold_lines = "\n".join(
+            f"  {'·'.join(str(x) for x in c):<9}  {combo_counts.get(c, 0)}x"
+            for c in cold
+        )
+
+        # Sum hot (top 5)
+        sum_hot = sum_counts.most_common(5)
+        sum_lines = "  " + "  |  ".join(f"Σ{s}={cnt}x" for s, cnt in sum_hot)
+
+        # SIZE distribution
+        nho_pct = size_counts.get('NHO', 0) / total * 100
+        hoa_pct = size_counts.get('HOA', 0) / total * 100
+        lon_pct = size_counts.get('LON', 0) / total * 100
+
+        text = (
+            f"📊 <b>THỐNG KÊ COMBO — {window} kỳ gần nhất</b>\n"
+            f"🕐 {vn_now}\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"🔥 <b>Combo ra nhiều nhất:</b>\n{hot_lines}\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"🧊 <b>Combo ra ít nhất ({window} kỳ):</b>\n{cold_lines}\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"📈 <b>Tổng nóng:</b>\n{sum_lines}\n"
+            f"━━━━━━━━━━━━━━━━\n"
+            f"⚖️ <b>SIZE ({window} kỳ):</b>  "
+            f"NHỎ {nho_pct:.1f}%  |  HÒA {hoa_pct:.1f}%  |  LỚN {lon_pct:.1f}%\n"
+            f"<i>Thông tin tham khảo — không phải tín hiệu dự đoán</i>"
+        )
+        return self._send(text)
+
     def send_message(self, text: str) -> bool:
         return self._send(text)
 

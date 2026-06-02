@@ -4611,6 +4611,30 @@ def weekly_summary():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+@app.route('/api/combo-stats', methods=['GET', 'POST'])
+@limiter.limit("10 per minute")
+def combo_stats():
+    """
+    Thống kê combo/sum/size gần đây và gửi qua Telegram.
+    Có thể gọi thủ công hoặc schedule qua Cloud Scheduler.
+    Query param: window=100 (số kỳ, mặc định 100)
+    """
+    from telegram_bot import TelegramBot
+    try:
+        window = int(request.args.get('window', 100))
+        window = max(20, min(window, 500))
+        draws = db.get_recent_draws(window)
+        if draws.empty:
+            return jsonify({"status": "error", "message": "Không có data"}), 500
+        bot = TelegramBot()
+        ok = bot.send_combo_stats(draws)
+        return jsonify({"status": "ok" if ok else "telegram_error", "draws": len(draws)})
+    except Exception as e:
+        import logging as _logging
+        _logging.getLogger(__name__).error("combo_stats error: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @app.route('/api/daily-summary', methods=['GET', 'POST'])
 @limiter.limit("10 per minute")
 def daily_summary():
