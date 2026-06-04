@@ -113,7 +113,8 @@ class TelegramBot:
     def send_prediction(self, draw_number: int, model_name: str,
                         numbers: List[int], confidence: float,
                         signal: str = "", vote_tally: dict = None,
-                        vote_info: dict = None, reason_info: dict = None) -> bool:
+                        vote_info: dict = None, reason_info: dict = None,
+                        last_result: dict = None) -> bool:
         nums_str  = " · ".join(str(n) for n in numbers)
         vn_now    = datetime.now(timezone(timedelta(hours=7)))
         draw_time = vn_now.strftime("%H:%M %d/%m")
@@ -122,9 +123,32 @@ class TelegramBot:
         size_icon = self._SIZE_ICON.get(size, '')
         size_vi   = self._SIZE_VI.get(size, size)
 
-        lines = [
+        lines = []
+
+        # ── Kết quả kỳ trước (gộp vào đầu tin thay vì gửi tin riêng) ──────────
+        if last_result:
+            _lr      = last_result
+            _dn_r    = _lr.get('draw_number', '')
+            _act     = _lr.get('actual_numbers', [])
+            _pred_r  = _lr.get('predicted', [])
+            _win     = _lr.get('is_win', False)
+            _mc      = _lr.get('match_count', 0)
+            _wl      = _lr.get('recent_wl', [])
+            _act_str  = " · ".join(str(n) for n in _act)
+            _pred_str = " · ".join(str(n) for n in _pred_r)
+            _pred_sz  = self._size_cat(_pred_r) if _pred_r else ''
+            _act_sz   = self._size_cat(_act) if _act else ''
+            _sz_ok    = '✅' if _win else '❌'
+            _verdict  = 'THẮNG ✅' if _win else 'THUA ❌'
+            _trail    = "  ".join("✅" if w else "❌" for w in (_wl[-6:] + [_win]))
+            lines += [
+                f"{'✅' if _win else '❌'} <b>KẾT QUẢ #{_dn_r}</b>:  {_act_str} ({self._sum_cat(_act)})  →  {_verdict}",
+                f"   Dự đoán: {_pred_str} | Khớp: {_mc}/3 | {_trail}",
+                f"━━━━━━━━━━━━━━━━",
+            ]
+
+        lines += [
             f"🎯 <b>DỰ ĐOÁN KỲ #{draw_number}</b>",
-            f"━━━━━━━━━━━━━━━━",
             f"📍 Kỳ <b>#{draw_number}</b>  |  🕐 {draw_time} ICT",
             f"",
             f"🎲 Số: <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}",

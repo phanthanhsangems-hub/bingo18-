@@ -1674,6 +1674,7 @@ def run_prediction_cycle() -> dict:
         conn.close()
 
     processed_results = []
+    _last_result_info: dict = {}  # kết quả kỳ gần nhất — ghép vào tin dự đoán
     for pred_id, draw_number, pred_json, model_name in pending:
         try:
             conn2 = db.get_connection()
@@ -1714,8 +1715,22 @@ def run_prediction_cycle() -> dict:
             except Exception:
                 pass
 
-            telegram.send_result(draw_number, actual_numbers, predicted,
-                                 model_name, match_count, is_win, is_win_sum, recent_wl)
+            _is_last_pending = (pred_id == pending[-1][0])
+            if _is_last_pending:
+                # Gộp vào tin dự đoán — không gửi riêng để tránh 2 tin/cycle
+                _last_result_info = {
+                    'draw_number':    draw_number,
+                    'actual_numbers': actual_numbers,
+                    'predicted':      predicted,
+                    'match_count':    match_count,
+                    'is_win':         is_win,
+                    'is_win_sum':     is_win_sum,
+                    'recent_wl':      recent_wl,
+                    'model_name':     model_name,
+                }
+            else:
+                telegram.send_result(draw_number, actual_numbers, predicted,
+                                     model_name, match_count, is_win, is_win_sum, recent_wl)
 
             processed_results.append({
                 "draw_number": draw_number,
@@ -2067,7 +2082,8 @@ def run_prediction_cycle() -> dict:
 
     telegram.send_prediction(next_draw, best_name, numbers, win_prob,
                              signal=_tg_signal, vote_tally=_tg_vote_tally,
-                             vote_info=_vote_info, reason_info=_reason_info)
+                             vote_info=_vote_info, reason_info=_reason_info,
+                             last_result=_last_result_info or None)
 
     logger.info("Predicted draw #%d: %s (model=%s raw_conf=%.1f%% calibrated=%.2f%%)",
                 next_draw, sorted(numbers), best_name, confidence * 100, win_prob * 100)
