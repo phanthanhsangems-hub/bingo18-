@@ -369,6 +369,22 @@ _tod_prior_ts: int = 0
 _TOD_PRIOR_REFRESH = 5000
 _TOD_MIN_SAMPLES = 500
 
+# ── Order-2 SIZE Markov table (6000 kỳ) ────────────────────────────────────────
+# P(NHO|prev2,prev1), P(HOA|...), P(LON|...) — only NHO/LON used (HOA blocked).
+# Strongest signal: LON→NHO → P(NHO)=40.7% (+3.2pp, 1.9σ).
+_SIZE_MARKOV2: dict = {
+    # (prev2, prev1): (P_NHO, P_HOA, P_LON)
+    ('HOA', 'HOA'): (0.340, 0.256, 0.404),
+    ('HOA', 'LON'): (0.336, 0.284, 0.380),
+    ('HOA', 'NHO'): (0.368, 0.257, 0.375),
+    ('LON', 'HOA'): (0.368, 0.250, 0.382),
+    ('LON', 'LON'): (0.371, 0.285, 0.345),  # NHO > LON
+    ('LON', 'NHO'): (0.407, 0.233, 0.360),  # strongest: NHO preferred
+    ('NHO', 'HOA'): (0.350, 0.289, 0.361),
+    ('NHO', 'LON'): (0.371, 0.260, 0.369),
+    ('NHO', 'NHO'): (0.362, 0.268, 0.370),
+}
+
 # ── ToD bias correction: nhân hệ số vào prior_lon/prior_nho theo giờ ─────────
 # Tính từ 3000 kỳ prediction_results: những giờ hệ thống lệch pred vs actual SIZE nhiều.
 # factor < 1.0 = dampen (giảm confidence); > 1.0 = boost.
@@ -1198,6 +1214,26 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                     votes.append({'name': name, 'nums': nums, 'size': size, 'conf': _conf})
         except Exception as e:
             logger.debug("MajorityVote skip %s: %s", name, e)
+
+    # ── Order-2 SIZE Markov voter ───────────────────────────────
+    try:
+        if len(df) >= 2:
+            from models import _parse_numbers as _pn_m2
+            _s_prev1 = SizePredictor._cat(sum(int(x) for x in _pn_m2(df.iloc[0]['numbers'])))
+            _s_prev2 = SizePredictor._cat(sum(int(x) for x in _pn_m2(df.iloc[1]['numbers'])))
+            _m2state = (_s_prev2, _s_prev1)
+            _m2row = _SIZE_MARKOV2.get(_m2state)
+            if _m2row:
+                _p_nho, _, _p_lon = _m2row
+                _m2_winner = 'NHO' if _p_nho >= _p_lon else 'LON'
+                _m2_edge   = abs(max(_p_nho, _p_lon) - 0.375)
+                _m2_conf   = round(min(0.38, max(0.25, 0.25 + _m2_edge * 10)), 3)
+                _m2_nums   = [1, 1, 1] if _m2_winner == 'NHO' else [4, 5, 6]
+                votes.append({'name': 'markov2_size', 'nums': _m2_nums,
+                              'size': _m2_winner, 'conf': _m2_conf})
+                logger.debug("markov2_size: state=%s→%s conf=%.3f", _m2state, _m2_winner, _m2_conf)
+    except Exception as _m2e:
+        logger.debug("markov2_size voter error: %s", _m2e)
 
     if not votes:
         return None, 0.0, {}
