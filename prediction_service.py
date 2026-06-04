@@ -346,6 +346,28 @@ _tod_prior_ts: int = 0
 _TOD_PRIOR_REFRESH = 5000        # refresh rarely (these are long-run stats, ~daily)
 _TOD_MIN_SAMPLES = 500           # only use hour if enough draws
 
+# ── Carry-over stats: xác suất số lặp lại từ kỳ trước theo giờ VN (3000-kỳ) ──
+_CARRYOVER_STATS: dict = {
+    6:  {1: 36.7, 2: 53.9, 3: 42.0, 4: 42.7, 5: 25.0, 6: 34.5},
+    7:  {1: 40.2, 2: 48.9, 3: 32.2, 4: 41.2, 5: 36.2, 6: 47.9},
+    8:  {1: 33.8, 2: 39.1, 3: 37.7, 4: 40.7, 5: 51.9, 6: 52.0},
+    9:  {1: 38.7, 2: 45.5, 3: 44.1, 4: 50.6, 5: 35.5, 6: 40.0},
+    10: {1: 40.6, 2: 60.2, 3: 40.2, 4: 42.1, 5: 43.9, 6: 37.6},
+    11: {1: 43.4, 2: 37.6, 3: 47.9, 4: 48.1, 5: 44.3, 6: 34.4},
+    12: {1: 46.8, 2: 34.5, 3: 53.5, 4: 47.8, 5: 45.7, 6: 39.3},
+    13: {1: 34.8, 2: 35.4, 3: 48.6, 4: 46.9, 5: 41.0, 6: 37.7},
+    14: {1: 46.8, 2: 50.9, 3: 39.8, 4: 44.4, 5: 40.0, 6: 40.0},
+    15: {1: 47.5, 2: 38.3, 3: 43.1, 4: 35.5, 5: 39.6, 6: 38.1},
+    16: {1: 34.9, 2: 46.2, 3: 49.5, 4: 50.0, 5: 46.6, 6: 43.4},
+    17: {1: 49.5, 2: 48.4, 3: 42.4, 4: 49.0, 5: 37.5, 6: 29.9},
+    18: {1: 44.0, 2: 35.5, 3: 43.0, 4: 38.4, 5: 44.5, 6: 32.6},
+    19: {1: 40.2, 2: 36.7, 3: 34.9, 4: 44.5, 5: 32.1, 6: 37.3},
+    20: {1: 41.0, 2: 47.2, 3: 42.9, 4: 45.7, 5: 27.5, 6: 43.6},
+    21: {1: 34.9, 2: 41.4, 3: 46.5, 4: 30.7, 5: 29.9, 6: 47.1},
+}
+_CARRYOVER_MIN_PCT  = 45.0   # ngưỡng để tính là "hot carry" (trên baseline ~41%)
+_CARRYOVER_MAX_CONF = 0.38   # confidence tối đa của carry-over voter
+
 
 def _get_tod_priors(db, current_draw: int) -> dict:
     """
@@ -1151,6 +1173,35 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     # only adds HOA weight that always falls to runner-up, contributing noise.
     votes.append({'name': 'prior_lon', 'nums': [1, 2, 6], 'size': 'LON', 'conf': _prior_lon_conf})
     votes.append({'name': 'prior_nho', 'nums': [1, 1, 1], 'size': 'NHO', 'conf': _prior_nho_conf})
+
+    # P-CARRYOVER: voter dựa trên xác suất lặp số theo giờ VN
+    try:
+        from models import _parse_numbers as _pn
+        _vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
+        _co_stats = _CARRYOVER_STATS.get(_vn_hour, {})
+        if _co_stats and len(df) > 0:
+            _prev_nums = [int(x) for x in _pn(df.iloc[0]['numbers']) if x]
+            if _prev_nums:
+                _hot_carry = [(n, _co_stats[n]) for n in _prev_nums if _co_stats.get(n, 0) >= _CARRYOVER_MIN_PCT]
+                if _hot_carry:
+                    _proposed = [n for n, _ in _hot_carry]
+                    _fill_order = sorted(range(1, 7), key=lambda x: _co_stats.get(x, 40.0), reverse=True)
+                    for _fc in _fill_order:
+                        if len(_proposed) >= 3:
+                            break
+                        _proposed.append(_fc)
+                    _proposed = _proposed[:3]
+                    _s = sum(_proposed)
+                    _co_size = 'NHO' if _s <= 9 else ('HOA' if _s <= 11 else 'LON')
+                    if _co_size == 'HOA':
+                        _co_size = 'NHO' if _s <= 10 else 'LON'
+                    _avg_carry = sum(p for _, p in _hot_carry) / len(_hot_carry)
+                    _co_conf = round(min(_CARRYOVER_MAX_CONF, max(0.15, (_avg_carry - 40.0) / 50.0)), 3)
+                    votes.append({'name': 'carryover', 'nums': _proposed, 'size': _co_size, 'conf': _co_conf})
+                    logger.debug("CarryoverVoter h%02d: prev=%s hot=%s → size=%s conf=%.3f",
+                                 _vn_hour, _prev_nums, _hot_carry, _co_size, _co_conf)
+    except Exception as _ce:
+        logger.debug("CarryoverVoter error: %s", _ce)
 
     # Bầu SIZE: confidence × accuracy-multiplier × streak-decay
     # P147: prior_lon stays fixed (eff=1.0) as LON anchor.
