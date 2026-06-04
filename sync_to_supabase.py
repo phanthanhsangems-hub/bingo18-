@@ -1159,14 +1159,9 @@ def mode_watch():
                 # Trigger prediction + announce sau khi có kỳ mới (non-blocking)
                 if inserted > 0:
                     threading.Thread(target=trigger_prediction, daemon=True).start()
-                    # #2: announce dự đoán kỳ tiếp theo sau khi Cloud Run compute xong
-                    if last_inserted_id:
-                        conn2 = get_conn()
-                        threading.Thread(
-                            target=announce_prediction,
-                            args=(conn2, last_inserted_id),
-                            daemon=True,
-                        ).start()
+                    # announce_prediction disabled: Cloud Run đã gửi tin dự đoán chi tiết
+                    # qua send_prediction (gộp kết quả + dự đoán vào 1 tin). Gửi thêm ở đây
+                    # sẽ tạo tin thứ 2 trùng lặp.
                     # #4: size streak alert
                     check_size_streak(conn, streak_alerted)
                     # #6: cold number alert
