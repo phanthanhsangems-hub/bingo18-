@@ -4867,6 +4867,35 @@ def daily_summary():
                 alert_today_count = ar[0] or 0
                 alert_recent_msg  = ar[1]
 
+        # ── WR theo giờ VN hôm nay ───────────────────────────────────
+        hourly_rows = []
+        if _USE_PG:
+            cur.execute(f"""
+                SELECT
+                    EXTRACT(HOUR FROM dh.draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS vn_hour,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN COALESCE(pr.is_win_size, pr.is_win, FALSE) THEN 1 ELSE 0 END) AS wins
+                FROM prediction_results pr
+                JOIN predictions p ON p.id = pr.prediction_id
+                JOIN draw_history dh ON dh.draw_number = p.draw_number
+                WHERE {_TODAY_FILTER}
+                GROUP BY vn_hour
+                ORDER BY vn_hour
+            """)
+            hourly_rows = [(r[0], r[1], r[2] or 0) for r in cur.fetchall()]
+
+        # ── Streak cuối ngày (hiện tại) ───────────────────────────
+        cur_streak_val = 0
+        cur_streak_type = None
+        if wl_seq:
+            last_val = wl_seq[-1]
+            cur_streak_type = 'win' if last_val else 'loss'
+            for w in reversed(wl_seq):
+                if w == last_val:
+                    cur_streak_val += 1
+                else:
+                    break
+
         # ── Combo bộ 3 số ra ≥2 lần hôm nay ─────────────────────────
         combo_freq_today: list = []
         if _USE_PG:
@@ -5035,6 +5064,28 @@ def daily_summary():
                 alert_section += f" · Gần nhất: {alert_recent_msg[:60]}"
             alert_section += "\n"
 
+        # WR theo giờ — top 3 tốt + top 3 tệ
+        hourly_section = ""
+        if hourly_rows and len(hourly_rows) >= 3:
+            rated = [(h, t, w, w/t) for h, t, w in hourly_rows if t >= 5]
+            if rated:
+                best3  = sorted(rated, key=lambda x: -x[3])[:3]
+                worst3 = sorted(rated, key=lambda x: x[3])[:3]
+                best_str  = "  ".join(f"{h}h {wr*100:.0f}%({'✅' if wr>=0.375 else '⚠️'})" for h, t, w, wr in best3)
+                worst_str = "  ".join(f"{h}h {wr*100:.0f}%({'❌'})" for h, t, w, wr in worst3)
+                hourly_section = (
+                    f"⏰ <b>WR theo giờ:</b>\n"
+                    f"  🏆 Tốt:  {best_str}\n"
+                    f"  💀 Tệ:   {worst_str}\n"
+                )
+
+        # Streak cuối ngày
+        streak_eod_line = ""
+        if cur_streak_type == 'loss' and cur_streak_val >= 2:
+            streak_eod_line = f"❄️ Đang thua <b>{cur_streak_val} kỳ cuối</b> — chú ý đầu ngày mai\n"
+        elif cur_streak_type == 'win' and cur_streak_val >= 3:
+            streak_eod_line = f"🔥 Đang thắng <b>{cur_streak_val} kỳ cuối</b> — momentum tốt\n"
+
         # Checkpoint progress (show until reached) — include fresh WR + ml_controls
         checkpoint_line = ""
         if _USE_PG:
@@ -5107,7 +5158,9 @@ def daily_summary():
             f"{hoa_line}"
             f"{wr100_line}"
             f"🔥 Win streak max: <b>{max_win}</b>  ❄️ Loss streak max: <b>{max_loss}</b>\n"
+            f"{streak_eod_line}"
             f"━━━━━━━━━━━━━━━━━━━\n"
+            f"{hourly_section}"
             f"{conf_line}"
             f"{voter_line}"
             f"{drift_section}"

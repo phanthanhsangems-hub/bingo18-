@@ -340,13 +340,52 @@ _EXCESS_THRESH = 0.05   # min excess to count as "persistently over"
 _EMA_ALPHA = 0.35          # 0=frozen, 1=no smoothing; 0.35 ≈ 3-draw half-life
 _sw_ema: dict = {}         # {NHO, HOA, LON} normalized EMA fractions (0..1)
 
-# ── Time-of-day SIZE prior cache ─────────────────────────────
-_tod_prior_cache: dict = {}      # {hour: {NHO, HOA, LON}} from full draw_history
-_tod_prior_ts: int = 0
-_TOD_PRIOR_REFRESH = 5000        # refresh rarely (these are long-run stats, ~daily)
-_TOD_MIN_SAMPLES = 500           # only use hour if enough draws
+# ── Time-of-day SIZE distribution (static, 6000 kỳ gần nhất) ────────────────
+# Dùng trực tiếp thay vì live DB query → nhanh hơn, ổn định hơn.
+# Cập nhật: 2026-06-04. Blend weight = 0.50 cho giờ lệch >2pp, 0.30 cho giờ bình thường.
+_TOD_SIZE_STATS: dict = {
+    #  h:  {NHO,  HOA,  LON}       (n ≈ 280-400 mỗi giờ)
+    6:  {'NHO': 0.375, 'HOA': 0.293, 'LON': 0.332},  # LON thấp hơn baseline
+    7:  {'NHO': 0.375, 'HOA': 0.257, 'LON': 0.367},
+    8:  {'NHO': 0.356, 'HOA': 0.282, 'LON': 0.362},
+    9:  {'NHO': 0.356, 'HOA': 0.257, 'LON': 0.388},  # LON cao
+    10: {'NHO': 0.367, 'HOA': 0.241, 'LON': 0.391},  # LON cao nhất
+    11: {'NHO': 0.376, 'HOA': 0.248, 'LON': 0.376},
+    12: {'NHO': 0.375, 'HOA': 0.266, 'LON': 0.359},
+    13: {'NHO': 0.355, 'HOA': 0.264, 'LON': 0.381},  # LON cao
+    14: {'NHO': 0.383, 'HOA': 0.259, 'LON': 0.359},  # NHO cao nhất
+    15: {'NHO': 0.356, 'HOA': 0.269, 'LON': 0.376},
+    16: {'NHO': 0.338, 'HOA': 0.290, 'LON': 0.372},  # NHO thấp nhất
+    17: {'NHO': 0.374, 'HOA': 0.268, 'LON': 0.359},
+    18: {'NHO': 0.366, 'HOA': 0.260, 'LON': 0.374},
+    19: {'NHO': 0.376, 'HOA': 0.256, 'LON': 0.368},
+    20: {'NHO': 0.365, 'HOA': 0.255, 'LON': 0.380},  # LON hơi cao
+    21: {'NHO': 0.379, 'HOA': 0.261, 'LON': 0.361},
+}
 
-# ── Carry-over stats: xác suất số lặp lại từ kỳ trước theo giờ VN (3000-kỳ) ──
+# ── Time-of-day SIZE prior cache (legacy — giữ cho backward compat) ──────────
+_tod_prior_cache: dict = {}
+_tod_prior_ts: int = 0
+_TOD_PRIOR_REFRESH = 5000
+_TOD_MIN_SAMPLES = 500
+
+# ── ToD bias correction: nhân hệ số vào prior_lon/prior_nho theo giờ ─────────
+# Tính từ 3000 kỳ prediction_results: những giờ hệ thống lệch pred vs actual SIZE nhiều.
+# factor < 1.0 = dampen (giảm confidence); > 1.0 = boost.
+# Chỉ áp dụng khi lệch >= 10pp (pred - actual SIZE).
+# Cập nhật: 2026-06-05.
+_TOD_BIAS_CORRECTION: dict = {
+    # h: {'lon': factor, 'nho': factor}
+    6:  {'lon': 0.75, 'nho': 1.00},  # pred_lon=54.5% vs actual=30.1% → dampen LON mạnh
+    7:  {'lon': 0.70, 'nho': 1.00},  # pred_lon=62% vs actual=33.7% → dampen LON mạnh nhất
+    9:  {'lon': 1.00, 'nho': 0.90},  # pred_nho=57.5% vs actual=37.9% → dampen NHO nhẹ
+    10: {'lon': 1.00, 'nho': 0.85},  # pred_nho=54.9% vs actual=39.1% → dampen NHO
+    13: {'lon': 0.85, 'nho': 1.00},  # pred_lon=61.3% vs actual=40.7% → dampen LON
+    20: {'lon': 1.00, 'nho': 0.85},  # pred_nho=59% vs actual=40% → dampen NHO
+    # Các giờ còn lại: không có lệch đáng kể → factor = 1.0 (không điều chỉnh)
+}
+
+# ── Carry-over stats: xác suất số lặp lại từ kỳ trước theo giờ VN (6000-kỳ) ──
 _CARRYOVER_STATS: dict = {
     # 6000 kỳ gần nhất, phân theo giờ VN (6h-21h)
     6:  {1: 40.1, 2: 44.4, 3: 39.3, 4: 35.7, 5: 31.5, 6: 45.1},
@@ -479,17 +518,22 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
             conn.close()
             return defaults
 
-        # P48: blend recent-50 freq with time-of-day freq (70/30)
-        tod = _get_tod_priors(db, current_draw)
+        # P48/P150: blend recent-50 freq with static ToD table (6000 kỳ)
+        # Blend weight = 0.50 khi giờ có tín hiệu rõ (lệch >2pp vs baseline),
+        # 0.30 khi giờ bình thường — ưu tiên tín hiệu dài hạn hơn ở giờ biết rõ.
         vn_hour = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).hour
-        tod_h = tod.get(vn_hour, {})
+        tod_h = _TOD_SIZE_STATS.get(vn_hour, {})
         if tod_h:
-            _w = 0.30
+            _deviation = max(
+                abs(tod_h['NHO'] - 0.375),
+                abs(tod_h['LON'] - 0.375),
+            )
+            _w = 0.50 if _deviation > 0.02 else 0.30   # giờ rõ tín hiệu → blend mạnh hơn
             nho_f = (1 - _w) * nho_f + _w * tod_h['NHO']
             hoa_f = (1 - _w) * hoa_f + _w * tod_h['HOA']
             lon_f = (1 - _w) * lon_f + _w * tod_h['LON']
-            logger.debug("ToD blend h%02d: NHO=%.1f%% HOA=%.1f%% LON=%.1f%%",
-                         vn_hour, nho_f * 100, hoa_f * 100, lon_f * 100)
+            logger.debug("ToD blend h%02d (w=%.0f%%): NHO=%.1f%% HOA=%.1f%% LON=%.1f%%",
+                         vn_hour, _w * 100, nho_f * 100, hoa_f * 100, lon_f * 100)
 
         # hoa_suppress kept for vote_breakdown logging only (P142 blocks HOA regardless)
         hoa_suppress = round(max(0.45, min(0.85, 0.70 - (hoa_f - 0.25) * 1.2)), 3)
@@ -498,6 +542,17 @@ def _get_adaptive_thresholds(db, current_draw: int) -> dict:
         prior_nho_conf = round(max(0.30, min(0.60, 0.44 * nho_f / 0.375)), 3)
         prior_lon_conf = round(max(0.25, min(0.50, 0.35 * lon_f / 0.375)), 3)
         # P65: prior_hoa removed in P144 — HOA permanently blocked
+
+        # #4 ToD bias correction: giờ nào hệ thống lịch sử over-predict LON/NHO → dampen
+        _bias = _TOD_BIAS_CORRECTION.get(vn_hour, {})
+        if _bias.get('lon', 1.0) != 1.0:
+            prior_lon_conf = round(max(0.20, prior_lon_conf * _bias['lon']), 3)
+        if _bias.get('nho', 1.0) != 1.0:
+            prior_nho_conf = round(max(0.25, prior_nho_conf * _bias['nho']), 3)
+        if _bias:
+            logger.info("ToD bias h%02d: lon×%.2f=%.3f nho×%.2f=%.3f",
+                        vn_hour, _bias.get('lon',1), prior_lon_conf,
+                        _bias.get('nho',1), prior_nho_conf)
 
         # P51 + P63: Query 2 — predicted SIZE distribution from same cursor (conn still open)
         pred_lon_excess = 0.0
