@@ -1016,34 +1016,40 @@ _HOT_WINDOW = 20                  # cửa sổ để tính hot numbers
 
 def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
                      banned: set, telegram=None) -> List[int]:
-    """Nếu loss_streak >= ngưỡng, điều chỉnh SIZE dựa vào hot numbers trong df."""
+    """Nếu loss_streak >= ngưỡng, điều chỉnh SIZE dựa vào actual SIZE trend gần nhất."""
     if loss_streak < _HOT_ADJUST_STREAK_THRESHOLD:
         return numbers
     try:
-        # Đếm tần suất số 1-6 trong _HOT_WINDOW kỳ gần nhất
+        from models import _parse_numbers as _pn
         recent = df.head(_HOT_WINDOW)
-        freq = {i: 0 for i in range(1, 7)}
+
+        # P-FIX1: dùng actual SIZE distribution thay vì avg hot-number
+        # (cách cũ: avg của hot numbers luôn ~3.5 khi tất cả 6 số đều hot → không kích hoạt)
+        size_count = {'NHO': 0, 'HOA': 0, 'LON': 0}
         for _, row in recent.iterrows():
-            from models import _parse_numbers as _pn
-            for x in _pn(row['numbers']):
-                if 1 <= x <= 6:
-                    freq[x] += 1
-        # Tìm hot numbers (xuất hiện >= 3 lần / 20 kỳ)
-        hot = [n for n, cnt in freq.items() if cnt >= 3]
-        if not hot:
+            nums = _pn(row['numbers'])
+            s = sum(int(x) for x in nums if x)
+            if s <= 9:
+                size_count['NHO'] += 1
+            elif s <= 11:
+                size_count['HOA'] += 1
+            else:
+                size_count['LON'] += 1
+
+        total = sum(size_count.values()) or 1
+        # Chỉ xét NHO/LON vì HOA đã block toàn hệ thống
+        dominant = max(('NHO', 'LON'), key=lambda sz: size_count[sz])
+        # Chỉ kích hoạt khi có tín hiệu rõ ràng (dominant > 40% draws)
+        if size_count[dominant] / total < 0.40:
+            logger.debug("HotAdjust: no clear signal NHO=%d HOA=%d LON=%d",
+                         size_count['NHO'], size_count['HOA'], size_count['LON'])
             return numbers
-        avg_hot = sum(hot) / len(hot)
-        # Quyết định hot SIZE (không dùng HOA vì đã block toàn hệ thống)
-        if avg_hot >= 4.0:
-            hot_size = 'LON'
-        elif avg_hot <= 2.8:
-            hot_size = 'NHO'
-        else:
-            return numbers  # tín hiệu không rõ
+
+        hot_size = dominant
         current_size = 'HOA' if 10 <= sum(numbers) <= 11 else ('NHO' if sum(numbers) <= 9 else 'LON')
         if hot_size == current_size:
-            return numbers  # đã đúng rồi
-        # Tìm combo lạnh nhất trong hot_size (không bị ban)
+            return numbers
+
         combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
         target = [
             c for c in ComboColdModel.ALL_COMBOS
@@ -1054,15 +1060,17 @@ def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
         best = min(target, key=lambda c: combo_freq.get(c, 0))
         new_numbers = list(best)
         logger.info(
-            "HotAdjust: loss_streak=%d hot=%s avg=%.1f → %s→%s numbers %s→%s",
-            loss_streak, hot, avg_hot, current_size, hot_size, numbers, new_numbers
+            "HotAdjust: loss_streak=%d SIZE_dist=%s dominant=%s(%.0f%%) → %s→%s %s→%s",
+            loss_streak, size_count, hot_size, size_count[dominant] / total * 100,
+            current_size, hot_size, numbers, new_numbers
         )
         if telegram:
             try:
                 telegram.send_message(
                     f"🔥 <b>HOT ADJUST · Streak thua {loss_streak} kỳ</b>\n"
                     f"━━━━━━━━━━━━━━━━\n"
-                    f"Hot numbers: {sorted(hot)} (avg={avg_hot:.1f})\n"
+                    f"SIZE 20 kỳ: NHO={size_count['NHO']} HOA={size_count['HOA']} LON={size_count['LON']}\n"
+                    f"Tín hiệu: <b>{hot_size}</b> ({size_count[dominant]/total*100:.0f}%)\n"
                     f"Chuyển dự đoán: <b>{current_size} → {hot_size}</b>\n"
                     f"Bộ số mới: <b>[{', '.join(map(str, new_numbers))}]</b>"
                 )
@@ -1723,6 +1731,16 @@ def run_prediction_cycle() -> dict:
     else:  # auto → majority vote
         voter_mults    = _get_voter_multipliers(db, next_draw)
         adaptive_thres = _get_adaptive_thresholds(db, next_draw)
+        # P-FIX2: loss streak boost — giảm LON anchor, tăng NHO khi thua >= 7 liên tiếp
+        if _current_loss_streak >= 7:
+            _boost = min(1.5, 1.0 + (_current_loss_streak - 6) * 0.08)
+            adaptive_thres = dict(adaptive_thres)  # copy, không mutate cache
+            adaptive_thres['prior_nho_conf'] = round(min(0.65, adaptive_thres.get('prior_nho_conf', 0.44) * _boost), 3)
+            adaptive_thres['prior_lon_conf'] = round(max(0.20, adaptive_thres.get('prior_lon_conf', 0.40) / _boost), 3)
+            adaptive_thres['streak_boost']   = _current_loss_streak
+            logger.info("StreakBoost: streak=%d factor=%.2f → prior_nho=%.3f prior_lon=%.3f",
+                        _current_loss_streak, _boost,
+                        adaptive_thres['prior_nho_conf'], adaptive_thres['prior_lon_conf'])
         numbers, confidence, _vote_info = _run_majority_vote(
             df, next_draw, hybrid, selector, fwbr, ensemble, banned, prev_sum,
             voter_multipliers=voter_mults,
