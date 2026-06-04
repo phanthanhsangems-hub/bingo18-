@@ -422,19 +422,33 @@ class DatabaseManager:
     # ── Predictions ───────────────────────────────────────────
     def insert_prediction(self, draw_number: int, model_name: str,
                           predicted_numbers: List[int], confidence: float,
-                          vote_breakdown: dict = None) -> int:
+                          vote_breakdown: dict = None) -> tuple:
+        """Returns (id, is_new) where is_new=False means prediction already existed.
+
+        Uses pg_advisory_xact_lock to serialize concurrent inserts for the same
+        draw_number across Cloud Run instances, preventing duplicate Telegram sends.
+        """
         ph   = self._ph()
         conn = self.get_connection()
         try:
             cur = conn.cursor()
-            # Guard against duplicate predictions for the same draw (race condition)
+
+            if USE_POSTGRES:
+                # Advisory lock per draw_number: blocks until no other transaction
+                # holds the lock, then proceeds. Released automatically on COMMIT.
+                # Offset by 1_000_000 to avoid collision with other pg_advisory uses.
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (1_000_000 + draw_number,))
+
+            # Re-check after acquiring lock (safe: serialized by advisory lock on Postgres,
+            # or sequential on SQLite since it's single-writer)
             cur.execute(f"SELECT id FROM predictions WHERE draw_number={ph} ORDER BY id DESC LIMIT 1",
                         (draw_number,))
             existing = cur.fetchone()
             if existing:
                 logger.info("Prediction for draw #%d already exists (id=%d), skipping insert",
                             draw_number, existing[0])
-                return existing[0]
+                conn.commit()   # release advisory lock
+                return existing[0], False
 
             vb_json = json.dumps(vote_breakdown) if vote_breakdown else None
             if USE_POSTGRES:
@@ -452,7 +466,7 @@ class DatabaseManager:
                       confidence, datetime.now()))
                 row_id = cur.lastrowid
             conn.commit()
-            return row_id
+            return row_id, True
         finally:
             conn.close()
 

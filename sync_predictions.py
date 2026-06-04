@@ -155,7 +155,7 @@ def run(limit: int = 500, dry_run: bool = False, batch_size: int = 50):
             numbers, confidence = preds[0]
 
             # Ghi prediction + result vào DB
-            pred_id = db.insert_prediction(draw_number, best_name, numbers, confidence)
+            pred_id, _ = db.insert_prediction(draw_number, best_name, numbers, confidence)
             if pred_id and pred_id > 0:
                 db.update_prediction_result(pred_id, draw_number, actual_numbers)
                 ok += 1

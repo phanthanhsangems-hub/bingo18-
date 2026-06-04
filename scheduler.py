@@ -202,7 +202,7 @@ class BingoScheduler:
                 logger.info("After filter: %s (%.1f%%)",
                             sorted(predicted_numbers), confidence * 100)
 
-            self.last_prediction_id = self.db.insert_prediction(
+            self.last_prediction_id, _ = self.db.insert_prediction(
                 self.current_draw, best_name, predicted_numbers, confidence
             )
             self.telegram.send_prediction(

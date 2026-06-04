@@ -98,43 +98,133 @@ class TelegramBot:
         else:
             return "⚠️ Thấp"
 
+    _SIZE_ICON = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
+    _SIZE_VI   = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}
+    _VOTER_NAME = {
+        'markov':     'Markov',
+        'ml':         'Random Forest',
+        'prior_nho':  'Anchor NHỎ',
+        'prior_lon':  'Anchor LỚN',
+        'carryover':  'Carry-over',
+        'lstm':       'LSTM',
+        'lstm_full':  'LSTM-56',
+    }
+
     def send_prediction(self, draw_number: int, model_name: str,
                         numbers: List[int], confidence: float,
-                        signal: str = "", vote_tally: dict = None) -> bool:
+                        signal: str = "", vote_tally: dict = None,
+                        vote_info: dict = None, reason_info: dict = None) -> bool:
         nums_str  = " · ".join(str(n) for n in numbers)
         vn_now    = datetime.now(timezone(timedelta(hours=7)))
         draw_time = vn_now.strftime("%H:%M %d/%m")
-        tips      = self._betting_tips(numbers)
         size      = self._size_cat(numbers)
         tier      = self._conf_tier(confidence)
-        signal_line = f"📡 {signal}\n" if signal else ""
-        hoa_warn    = ""  # P142: HOA permanently blocked, never predicted
-        tally_line  = ""
-        if vote_tally:
-            parts = []
-            # Values are weight-percentages (0-100) when passed from majority_vote
-            for s in ['NHO', 'HOA', 'LON']:
-                v = vote_tally.get(s, 0)
-                if v:
-                    parts.append(f"{self._SIZE_LABEL[s]} {v}%")
-            if parts:
-                tally_line = f"🗳️ {' · '.join(parts)}\n"
-        text = (
-            f"🎯 <b>DỰ ĐOÁN KỲ TIẾP THEO</b>\n"
-            f"━━━━━━━━━━━━━━━━\n"
-            f"📍 <b>Đang dự đoán cho: KỲ #{draw_number}</b>\n"
-            f"🕐 Quay lúc: {draw_time} ICT\n"
-            f"━━━━━━━━━━━━━━━━\n"
-            f"🎲 Số dự đoán: <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}\n"
-            f"📊 Tin cậy: <b>{confidence:.1%}</b>  ({tier})  |  🤖 {model_name}\n"
-            f"{tally_line}"
-            f"{signal_line}"
-            f"{hoa_warn}"
-            f"━━━━━━━━━━━━━━━━\n"
-            f"💰 <b>Gợi ý cược:</b>\n{tips}\n"
-            f"⏱ Bingo18 quay mỗi 6 phút"
-        )
-        return self._send(text)
+        size_icon = self._SIZE_ICON.get(size, '')
+        size_vi   = self._SIZE_VI.get(size, size)
+
+        lines = [
+            f"🎯 <b>DỰ ĐOÁN KỲ #{draw_number}</b>",
+            f"━━━━━━━━━━━━━━━━",
+            f"📍 Kỳ <b>#{draw_number}</b>  |  🕐 {draw_time} ICT",
+            f"",
+            f"🎲 Số: <b>{nums_str}</b>  |  Tổng: {self._sum_cat(numbers)}",
+            f"📐 Độ tin cậy: <b>{confidence:.1%}</b>  ({tier})  |  🤖 {model_name}",
+        ]
+
+        # ── Tại sao SIZE này? (voter breakdown) ──────────────────
+        vi = vote_info or {}
+        detail = vi.get('all_votes_detail', {})
+        majority = vi.get('final_size') or vi.get('majority_size') or size
+        sw = vi.get('size_weights', {})
+        sw_total = sum(sw.values()) or 1.0
+
+        if detail:
+            lines.append(f"")
+            lines.append(f"━━ TẠI SAO SIZE {self._SIZE_ICON.get(majority,'')} <b>{self._SIZE_VI.get(majority, majority)}</b>? ━━")
+
+            # Sort: winners first, then by effective weight desc
+            voters_sorted = sorted(
+                detail.items(),
+                key=lambda x: (-int(x[1].get('winner', False)), -x[1].get('eff_w_pct', 0))
+            )
+            for vname, vd in voters_sorted:
+                v_size   = vd.get('size', '?')
+                v_eff    = vd.get('eff_w_pct', 0)
+                v_win    = vd.get('winner', False)
+                v_streak = vd.get('streak', 0)
+                v_decay  = vd.get('decay', 1.0)
+                v_mult   = vd.get('mult', 1.0)
+
+                label      = self._VOTER_NAME.get(vname, vname)
+                s_icon     = self._SIZE_ICON.get(v_size, '')
+                s_vi       = self._SIZE_VI.get(v_size, v_size)
+                win_mark   = ' ✅' if v_win else ''
+                decay_note = f' [{v_streak}L→{v_decay:.0%}]' if v_streak >= 2 else ''
+                mult_note  = f' (×{v_mult:.1f})' if abs(v_mult - 1.0) >= 0.15 else ''
+
+                lines.append(f"  <b>{label}</b> → {s_icon}{s_vi}  {v_eff:.0f}%{win_mark}{mult_note}{decay_note}")
+
+            w_pct = sw.get(majority, 0) / sw_total * 100
+            summary_line = f"→ <b>{self._SIZE_VI.get(majority, majority)}</b> thắng: <b>{w_pct:.0f}%</b> tổng trọng số"
+
+            flipped = vi.get('size_flipped')
+            if flipped:
+                _from, _to = flipped.split('→')
+                summary_line += (f"\n⚡ SizePredictor lật: "
+                                 f"{self._SIZE_VI.get(_from, _from)} → "
+                                 f"<b>{self._SIZE_VI.get(_to, _to)}</b>")
+
+            streak_boost = (reason_info or {}).get('loss_streak', 0)
+            if streak_boost >= 7:
+                summary_line += f"\n🔥 StreakBoost: đang thua {streak_boost} kỳ → tăng trọng NHỎ"
+
+            lines.append(summary_line)
+
+        # ── Tại sao bộ số này? (cold rank + absence) ─────────────
+        ri = reason_info or {}
+        absence     = ri.get('absence', {})
+        combo_rank  = ri.get('combo_rank')
+        combo_total = ri.get('combo_total')
+
+        lines.append(f"")
+        nums_sorted = sorted(numbers)
+        lines.append(f"━━ TẠI SAO BỘ [{', '.join(str(n) for n in nums_sorted)}]? ━━")
+
+        if combo_rank and combo_total:
+            lines.append(f"  🧊 Lạnh thứ <b>{combo_rank}/{combo_total}</b> trong SIZE {size_vi} (30 kỳ gần nhất)")
+
+        if absence:
+            abs_parts = [f"Số {n}: vắng <b>{absence.get(n, 0)} kỳ</b>" for n in nums_sorted]
+            lines.append("  " + "  ·  ".join(abs_parts))
+
+        # ── Gợi ý cược bộ đôi / bộ ba (chỉ khi có số lặp) ────────
+        _counts = {n: nums_sorted.count(n) for n in set(nums_sorted)}
+        _max_cnt = max(_counts.values())
+        if _max_cnt == 3:
+            _triple_n = nums_sorted[0]
+            lines.append(f"")
+            lines.append(f"💡 <b>Gợi ý cược:</b>  Bộ ba ({_triple_n}·{_triple_n}·{_triple_n}) ×120  |  Bộ 3 bất kỳ ×20")
+        elif _max_cnt == 2:
+            _pair_n = next(n for n, c in _counts.items() if c == 2)
+            lines.append(f"")
+            lines.append(f"💡 <b>Gợi ý cược:</b>  Bộ đôi ({_pair_n}·{_pair_n}) ×7.5")
+
+        # ── HotAdjust note (ghép vào đây, không gửi tin riêng) ───────
+        hot_note = ri.get('hot_adjust')
+        if hot_note:
+            # Parse: "streak=6 NHO=8 HOA=4 LON=8 dominant=NHO(40%) LON→NHO"
+            lines.append(f"")
+            lines.append(f"🔥 <b>HotAdjust</b>: {hot_note}")
+
+        # ── Transition signal ──────────────────────────────────────
+        if signal:
+            lines.append(f"")
+            lines.append(f"📡 {signal}")
+
+        lines.append(f"━━━━━━━━━━━━━━━━")
+        lines.append(f"⏱ Bingo18 quay mỗi 6 phút")
+
+        return self._send("\n".join(lines))
 
     @staticmethod
     def _size_cat(numbers: List[int]) -> str:

@@ -348,22 +348,23 @@ _TOD_MIN_SAMPLES = 500           # only use hour if enough draws
 
 # ── Carry-over stats: xác suất số lặp lại từ kỳ trước theo giờ VN (3000-kỳ) ──
 _CARRYOVER_STATS: dict = {
-    6:  {1: 36.7, 2: 53.9, 3: 42.0, 4: 42.7, 5: 25.0, 6: 34.5},
-    7:  {1: 40.2, 2: 48.9, 3: 32.2, 4: 41.2, 5: 36.2, 6: 47.9},
-    8:  {1: 33.8, 2: 39.1, 3: 37.7, 4: 40.7, 5: 51.9, 6: 52.0},
-    9:  {1: 38.7, 2: 45.5, 3: 44.1, 4: 50.6, 5: 35.5, 6: 40.0},
-    10: {1: 40.6, 2: 60.2, 3: 40.2, 4: 42.1, 5: 43.9, 6: 37.6},
-    11: {1: 43.4, 2: 37.6, 3: 47.9, 4: 48.1, 5: 44.3, 6: 34.4},
-    12: {1: 46.8, 2: 34.5, 3: 53.5, 4: 47.8, 5: 45.7, 6: 39.3},
-    13: {1: 34.8, 2: 35.4, 3: 48.6, 4: 46.9, 5: 41.0, 6: 37.7},
-    14: {1: 46.8, 2: 50.9, 3: 39.8, 4: 44.4, 5: 40.0, 6: 40.0},
-    15: {1: 47.5, 2: 38.3, 3: 43.1, 4: 35.5, 5: 39.6, 6: 38.1},
-    16: {1: 34.9, 2: 46.2, 3: 49.5, 4: 50.0, 5: 46.6, 6: 43.4},
-    17: {1: 49.5, 2: 48.4, 3: 42.4, 4: 49.0, 5: 37.5, 6: 29.9},
-    18: {1: 44.0, 2: 35.5, 3: 43.0, 4: 38.4, 5: 44.5, 6: 32.6},
-    19: {1: 40.2, 2: 36.7, 3: 34.9, 4: 44.5, 5: 32.1, 6: 37.3},
-    20: {1: 41.0, 2: 47.2, 3: 42.9, 4: 45.7, 5: 27.5, 6: 43.6},
-    21: {1: 34.9, 2: 41.4, 3: 46.5, 4: 30.7, 5: 29.9, 6: 47.1},
+    # 6000 kỳ gần nhất, phân theo giờ VN (6h-21h)
+    6:  {1: 40.1, 2: 44.4, 3: 39.3, 4: 35.7, 5: 31.5, 6: 45.1},
+    7:  {1: 48.0, 2: 43.9, 3: 41.4, 4: 36.4, 5: 44.8, 6: 43.9},
+    8:  {1: 40.5, 2: 45.9, 3: 36.5, 4: 44.4, 5: 41.6, 6: 51.9},
+    9:  {1: 41.0, 2: 46.0, 3: 46.8, 4: 46.4, 5: 41.6, 6: 47.7},
+    10: {1: 48.5, 2: 43.4, 3: 41.0, 4: 39.9, 5: 45.9, 6: 42.9},
+    11: {1: 44.3, 2: 38.8, 3: 48.2, 4: 43.9, 5: 43.3, 6: 46.9},
+    12: {1: 41.7, 2: 42.3, 3: 52.3, 4: 44.6, 5: 43.3, 6: 43.7},
+    13: {1: 33.0, 2: 43.2, 3: 42.6, 4: 42.7, 5: 40.4, 6: 34.5},
+    14: {1: 48.9, 2: 45.6, 3: 37.0, 4: 35.4, 5: 37.1, 6: 37.9},
+    15: {1: 41.4, 2: 40.4, 3: 46.2, 4: 39.3, 5: 38.6, 6: 35.7},
+    16: {1: 42.7, 2: 45.3, 3: 41.0, 4: 47.4, 5: 46.2, 6: 44.3},
+    17: {1: 48.0, 2: 41.6, 3: 44.1, 4: 50.3, 5: 47.1, 6: 39.8},
+    18: {1: 44.9, 2: 36.7, 3: 40.7, 4: 36.5, 5: 45.0, 6: 34.7},
+    19: {1: 43.5, 2: 48.2, 3: 33.7, 4: 43.4, 5: 36.1, 6: 47.1},
+    20: {1: 38.6, 2: 38.9, 3: 41.8, 4: 47.4, 5: 35.6, 6: 43.1},
+    21: {1: 39.7, 2: 39.3, 3: 40.2, 4: 42.0, 5: 41.4, 6: 37.8},
 }
 _CARRYOVER_MIN_PCT  = 45.0   # ngưỡng để tính là "hot carry" (trên baseline ~41%)
 _CARRYOVER_MAX_CONF = 0.38   # confidence tối đa của carry-over voter
@@ -937,7 +938,8 @@ def _ensure_transition_cache(db, current_draw: int):
 
 
 def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
-                           prev_sum: Optional[int] = None) -> List[int]:
+                           prev_sum: Optional[int] = None,
+                           loss_streak: int = 0) -> List[int]:
     """
     If SizePredictor is confident about a category that differs from the
     current numbers' size, swap to the coldest combo in the predicted category.
@@ -957,13 +959,15 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
 
         if current_cat == pred_cat:
             return numbers
-        # P149: HOA blocked at SizePredictor level too — closes gap in P142 (majority vote block).
-        # Zero HOA flips post-P142 confirmed, but close the path defensively.
+        # P149: HOA blocked at SizePredictor level too
         if pred_cat == 'HOA':
             return numbers
-        # P146: LON→NHO flip historically 30.0% WR vs 37.2% NHO baseline (n=70, 7d).
-        # NHO→LON flip wins 44.9% (+7.9pp) — keep that direction, block this one.
+        # P146: LON→NHO flip blocked (30.0% WR vs 37.2% baseline)
         if current_cat == 'LON' and pred_cat == 'NHO':
+            return numbers
+        # P150: NHO→LON flip blocked permanently (18.75% WR over 16 cases on 04/06/2026
+        # vs 37.5% baseline — majority vote NHO signal is correct, flip consistently hurts)
+        if current_cat == 'NHO' and pred_cat == 'LON':
             return numbers
         if pred_conf < _SIZE_ADJUST_THRESHOLD:
             # SizePredictor uncertain — fallback to transition probability from prev draw
@@ -1037,16 +1041,15 @@ _HOT_ADJUST_STREAK_THRESHOLD = 3  # kích hoạt khi thua liên tiếp >= N kỳ
 _HOT_WINDOW = 20                  # cửa sổ để tính hot numbers
 
 def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
-                     banned: set, telegram=None) -> List[int]:
-    """Nếu loss_streak >= ngưỡng, điều chỉnh SIZE dựa vào actual SIZE trend gần nhất."""
+                     banned: set) -> tuple:
+    """Nếu loss_streak >= ngưỡng, điều chỉnh SIZE dựa vào actual SIZE trend gần nhất.
+    Returns (numbers, hot_adjust_note) — note được ghép vào prediction message, không gửi riêng."""
     if loss_streak < _HOT_ADJUST_STREAK_THRESHOLD:
-        return numbers
+        return numbers, None
     try:
         from models import _parse_numbers as _pn
         recent = df.head(_HOT_WINDOW)
 
-        # P-FIX1: dùng actual SIZE distribution thay vì avg hot-number
-        # (cách cũ: avg của hot numbers luôn ~3.5 khi tất cả 6 số đều hot → không kích hoạt)
         size_count = {'NHO': 0, 'HOA': 0, 'LON': 0}
         for _, row in recent.iterrows():
             nums = _pn(row['numbers'])
@@ -1059,18 +1062,16 @@ def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
                 size_count['LON'] += 1
 
         total = sum(size_count.values()) or 1
-        # Chỉ xét NHO/LON vì HOA đã block toàn hệ thống
         dominant = max(('NHO', 'LON'), key=lambda sz: size_count[sz])
-        # Chỉ kích hoạt khi có tín hiệu rõ ràng (dominant > 40% draws)
         if size_count[dominant] / total < 0.40:
             logger.debug("HotAdjust: no clear signal NHO=%d HOA=%d LON=%d",
                          size_count['NHO'], size_count['HOA'], size_count['LON'])
-            return numbers
+            return numbers, None
 
         hot_size = dominant
         current_size = 'HOA' if 10 <= sum(numbers) <= 11 else ('NHO' if sum(numbers) <= 9 else 'LON')
         if hot_size == current_size:
-            return numbers
+            return numbers, None
 
         combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=30)
         target = [
@@ -1078,27 +1079,13 @@ def _hot_adjust_size(numbers: List[int], df, loss_streak: int,
             if SizePredictor._cat(sum(c)) == hot_size and c not in banned
         ]
         if not target:
-            return numbers
+            return numbers, None
         best = min(target, key=lambda c: combo_freq.get(c, 0))
         new_numbers = list(best)
-        logger.info(
-            "HotAdjust: loss_streak=%d SIZE_dist=%s dominant=%s(%.0f%%) → %s→%s %s→%s",
-            loss_streak, size_count, hot_size, size_count[dominant] / total * 100,
-            current_size, hot_size, numbers, new_numbers
-        )
-        if telegram:
-            try:
-                telegram.send_message(
-                    f"🔥 <b>HOT ADJUST · Streak thua {loss_streak} kỳ</b>\n"
-                    f"━━━━━━━━━━━━━━━━\n"
-                    f"SIZE 20 kỳ: NHO={size_count['NHO']} HOA={size_count['HOA']} LON={size_count['LON']}\n"
-                    f"Tín hiệu: <b>{hot_size}</b> ({size_count[dominant]/total*100:.0f}%)\n"
-                    f"Chuyển dự đoán: <b>{current_size} → {hot_size}</b>\n"
-                    f"Bộ số mới: <b>[{', '.join(map(str, new_numbers))}]</b>"
-                )
-            except Exception:
-                pass
-        return new_numbers
+        note = (f"streak={loss_streak} NHO={size_count['NHO']} HOA={size_count['HOA']} LON={size_count['LON']}"
+                f" dominant={hot_size}({size_count[dominant]/total*100:.0f}%) {current_size}→{hot_size}")
+        logger.info("HotAdjust: %s → %s", numbers, new_numbers)
+        return new_numbers, note
     except Exception as e:
         logger.debug("HotAdjust error: %s", e)
         return numbers
@@ -1809,10 +1796,11 @@ def run_prediction_cycle() -> dict:
 
     # Size predictor chạy cho tất cả modes khi skip_size_adjust=False
     if not skip_size_adjust:
-        numbers = _apply_size_prediction(numbers, df, size_pred, banned, prev_sum)
+        numbers = _apply_size_prediction(numbers, df, size_pred, banned, prev_sum,
+                                         loss_streak=_current_loss_streak)
 
     # Hot-Adjust: khi loss streak >= 3, điều chỉnh SIZE theo hot numbers
-    numbers = _hot_adjust_size(numbers, df, _current_loss_streak, banned, telegram)
+    numbers, _hot_adjust_note = _hot_adjust_size(numbers, df, _current_loss_streak, banned)
 
     # P148: log final SIZE after SizePredictor for post-checkpoint flip analysis
     if _vote_info is not None:
@@ -1851,10 +1839,45 @@ def run_prediction_cycle() -> dict:
     _sw = (_vote_info or {}).get('size_weights', {})
     _sw_total = sum(_sw.values()) or 1
     _tg_vote_tally = {k: round(v / _sw_total * 100) for k, v in _sw.items()} if _sw else (_vote_info or {}).get('size_tally')
-    pred_id = db.insert_prediction(next_draw, best_name, numbers, confidence, _vote_info)
+    pred_id, _is_new_pred = db.insert_prediction(next_draw, best_name, numbers, confidence, _vote_info)
     _update_pred_diversity(numbers)  # B: cập nhật diversity tracker
+
+    if not _is_new_pred:
+        logger.info("Draw #%d prediction already sent — skip Telegram (duplicate cycle)", next_draw)
+        return {"skipped": True, "draw_number": next_draw, "reason": "duplicate_prediction",
+                "processed": processed_results}
+
+    # Build reason_info: absence per number + combo rank within SIZE
+    _reason_info: dict = {'loss_streak': _current_loss_streak,
+                          'hot_adjust': _hot_adjust_note}
+    try:
+        from models import _parse_numbers as _pn_ri
+        _abs_map: dict = {}
+        for _ri, _row in enumerate(df.itertuples()):
+            _ns = [int(x) for x in _pn_ri(_row.numbers)]
+            for _n in _ns:
+                if _n not in _abs_map:
+                    _abs_map[_n] = _ri   # 0 = most recent draw
+        for _n in range(1, 7):
+            if _n not in _abs_map:
+                _abs_map[_n] = len(df)
+        _reason_info['absence'] = {n: _abs_map.get(n, 0) for n in numbers}
+
+        _final_sz = SizePredictor._cat(sum(numbers))
+        _cfr2, _nfr2, _sfr2 = _build_recent_freq(df, window=30)
+        _pnf2 = _recent_pred_nums if _recent_pred_nums else None
+        _same_sz = [c for c in ComboColdModel.ALL_COMBOS
+                    if SizePredictor._cat(sum(c)) == _final_sz]
+        _ranked2 = sorted(_same_sz, key=lambda c: _cold_score(c, _cfr2, _nfr2, _sfr2, _pnf2))
+        _pred_combo_ri = tuple(sorted(int(x) for x in numbers))
+        _reason_info['combo_rank']  = next((i + 1 for i, c in enumerate(_ranked2) if c == _pred_combo_ri), None)
+        _reason_info['combo_total'] = len(_same_sz)
+    except Exception as _rie:
+        logger.debug("reason_info build error: %s", _rie)
+
     telegram.send_prediction(next_draw, best_name, numbers, win_prob,
-                             signal=_tg_signal, vote_tally=_tg_vote_tally)
+                             signal=_tg_signal, vote_tally=_tg_vote_tally,
+                             vote_info=_vote_info, reason_info=_reason_info)
 
     logger.info("Predicted draw #%d: %s (model=%s raw_conf=%.1f%% calibrated=%.2f%%)",
                 next_draw, sorted(numbers), best_name, confidence * 100, win_prob * 100)
