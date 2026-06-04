@@ -224,17 +224,41 @@ def _build_recent_freq(df, window: int = 30):
 
 def _cold_score(combo: tuple, combo_freq: Counter, num_freq: Counter,
                 sum_freq: Counter = None,
-                pred_num_freq: Counter = None) -> float:
+                pred_num_freq: Counter = None,
+                multi_freq: dict = None) -> float:
     """Lower = colder = better prediction target.
     Blends combo-level, number-level, sum-level recency, plus prediction diversity penalty.
+    multi_freq: {window: Counter} for B multi-window cold score.
     pred_num_freq: số lần mỗi number đã được predict gần đây — penalize over-predicted.
     """
     c = combo_freq.get(combo, 0)
     n = sum(num_freq.get(x, 0) for x in combo) / 3.0
     s = (sum_freq.get(sum(combo), 0) / 1.5) if sum_freq else 0.0
-    # B: penalize numbers predicted nhiều gần đây → push toward under-predicted numbers
     p = (sum(pred_num_freq.get(x, 0) for x in combo) / 3.0 * 0.40) if pred_num_freq else 0.0
-    return c + 0.25 * n + 0.10 * s + p
+
+    # B: multi-window cold — combo cold across 60+100 kỳ is "truly cold", not just noise
+    # Normalized by expected random freq (window/56). Small weight to not override recency signal.
+    m = 0.0
+    if multi_freq:
+        for w, wt in ((60, 0.08), (100, 0.05)):
+            freq_w = multi_freq.get(w)
+            if freq_w is not None:
+                m += (freq_w.get(combo, 0) / (w / 56.0)) * wt
+
+    return c + 0.25 * n + 0.10 * s + p + m
+
+
+def _build_multi_window_combo_freq(df, windows=(60, 100)) -> dict:
+    """Returns {window: Counter} of combo frequencies for B multi-window cold score."""
+    from models import _parse_numbers as _pn_mw
+    result = {}
+    rows = list(df.head(max(windows)).itertuples())
+    for w in windows:
+        freq: Counter = Counter()
+        for row in rows[:w]:
+            freq[tuple(sorted(int(x) for x in _pn_mw(row.numbers)))] += 1
+        result[w] = freq
+    return result
 
 
 # ── Prediction diversity tracker (B) ────────────────────────
@@ -1235,8 +1259,58 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     except Exception as _m2e:
         logger.debug("markov2_size voter error: %s", _m2e)
 
+    # ── G: Sum transition voter — P(NHO|prev_sum) vs P(LON|prev_sum) ────────────
+    try:
+        if prev_sum is not None:
+            _tc_g = _transition_cache
+            _t_probs_g = ((_tc_g['probs'].get(prev_sum) if _tc_g and 'probs' in _tc_g else None)
+                          or _TRANSITION_PROBS.get(prev_sum, _TRANSITION_FALLBACK))
+            _p_nho_g = _t_probs_g.get('NHO', 0.375)
+            _p_lon_g = _t_probs_g.get('LON', 0.375)
+            _st_winner = 'NHO' if _p_nho_g >= _p_lon_g else 'LON'
+            _st_edge   = abs(max(_p_nho_g, _p_lon_g) - 0.375)
+            if _st_edge > 0.010:  # only vote when edge > 1pp
+                _st_conf = round(min(0.32, 0.25 + _st_edge * 5), 3)
+                _st_nums = [1, 1, 2] if _st_winner == 'NHO' else [4, 5, 6]
+                votes.append({'name': 'sum_transition', 'nums': _st_nums,
+                              'size': _st_winner, 'conf': _st_conf})
+    except Exception as _ge:
+        logger.debug("sum_transition voter error: %s", _ge)
+
+    # ── H: SIZE frequency voter — low freq → continue; high freq → reverse ──────
+    # Signal from 6000-kỳ: freq=3/10 → stay 54.6% (2.3σ); freq=4/10 → reverse 52.8% (1.7σ)
+    try:
+        if len(df) >= 10:
+            from models import _parse_numbers as _pn_h
+            _prev_sz_h = SizePredictor._cat(sum(int(x) for x in _pn_h(df.iloc[0]['numbers'])))
+            if _prev_sz_h != 'HOA':
+                _freq10 = sum(
+                    1 for row in df.head(10).itertuples()
+                    if SizePredictor._cat(sum(int(x) for x in _pn_h(row.numbers))) == _prev_sz_h
+                )
+                if _freq10 <= 3:
+                    # Continuation more likely (stay with same SIZE)
+                    votes.append({'name': 'size_freq', 'nums': [1,1,1] if _prev_sz_h=='NHO' else [5,6,6],
+                                  'size': _prev_sz_h, 'conf': 0.27})
+                elif _freq10 >= 4:
+                    # Reversal slightly more likely
+                    _h_opp = 'LON' if _prev_sz_h == 'NHO' else 'NHO'
+                    _h_conf = round(min(0.28, 0.25 + (_freq10 - 3) * 0.01), 3)
+                    votes.append({'name': 'size_freq', 'nums': [1,1,1] if _h_opp=='NHO' else [5,6,6],
+                                  'size': _h_opp, 'conf': _h_conf})
+    except Exception as _he:
+        logger.debug("size_freq voter error: %s", _he)
+
     if not votes:
         return None, 0.0, {}
+
+    # D: Calibration cap — raw model confidence > 0.45 has no added WR signal
+    # (30k-draw analysis: conf 0.45-0.80 all give WR 31-39%, same as conf 0.25)
+    # Cap prevents high-conf voters from dominating with spurious confidence scores.
+    _CONF_CAP = 0.45
+    for _v in votes:
+        if _v['conf'] > _CONF_CAP and _v['name'] not in ('prior_nho', 'prior_lon'):
+            _v['conf'] = _CONF_CAP
 
     # NOTE: Transition voter removed (P23). DB analysis shows max transition signal is
     # only ~1.4% above base rate (game is essentially memoryless). Adding it introduced
@@ -1356,8 +1430,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     _top = combo_tally.most_common(1)
     best_combo, best_count = _top[0] if _top else (None, 0)
 
-    combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=15)  # A: 30→15
-    _pnf = _recent_pred_nums if _recent_pred_nums else None              # B: diversity
+    combo_freq, num_freq, sum_freq = _build_recent_freq(df, window=15)
+    _pnf = _recent_pred_nums if _recent_pred_nums else None
+    _mfreq = _build_multi_window_combo_freq(df, windows=(60, 100))  # B: multi-window cold
 
     if best_count >= 2:
         numbers = list(best_combo)
@@ -1367,7 +1442,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                            if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if all_size_combos:
             numbers = list(min(all_size_combos,
-                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf)))
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf, _mfreq)))
         else:
             best_vote = max(majority_votes, key=lambda v: v['conf'])
             numbers = best_vote['nums']
@@ -1379,7 +1454,7 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
                   if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if target:
             numbers = list(min(target,
-                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf)))
+                               key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf, _mfreq)))
 
     vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
 

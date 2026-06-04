@@ -92,11 +92,11 @@ class TelegramBot:
     @staticmethod
     def _conf_tier(conf: float) -> str:
         if conf >= 0.44:
-            return "🔥 Cao"
-        elif conf >= 0.37:
-            return "✅ Vừa"
+            return "✅ Trên baseline"
+        elif conf >= 0.355:
+            return "→ Bình thường"
         else:
-            return "⚠️ Thấp"
+            return "⚠️ Dưới baseline"
 
     _SIZE_ICON = {'NHO': '🔵', 'HOA': '🟡', 'LON': '🔴'}
     _SIZE_VI   = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}
@@ -177,6 +177,13 @@ class TelegramBot:
             streak_boost = (reason_info or {}).get('loss_streak', 0)
             if streak_boost >= 7:
                 summary_line += f"\n🔥 StreakBoost: đang thua {streak_boost} kỳ → tăng trọng NHỎ"
+
+            # E: vote_share quality annotation (3000-kỳ data)
+            _vs = vi.get('vote_share', 0)
+            if _vs > 0 and 0.50 <= _vs < 0.55:
+                summary_line += f"\n⚠️ Phiếu chia đôi (hist WR 34%) — tín hiệu yếu"
+            elif 0.55 <= _vs <= 0.65:
+                summary_line += f"\n✅ Đồng thuận vừa (hist WR 41%) — vùng tốt nhất"
 
             lines.append(summary_line)
 
