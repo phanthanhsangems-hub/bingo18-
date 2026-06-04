@@ -387,6 +387,28 @@ _TOD_SIZE_STATS: dict = {
     21: {'NHO': 0.379, 'HOA': 0.261, 'LON': 0.361},
 }
 
+# ── K: Per-voter WR by hour multiplier (3000-kỳ vote_breakdown analysis) ─────
+# factor = voter_wr_at_hour / voter_overall_wr. Only entries with |delta| >= 5pp.
+# Applied as additional eff multiplier in majority vote alongside existing wr_mult.
+_VOTER_HOUR_MULT: dict = {
+    'prior_lon': {
+        6:  0.84,  # WR 30.1% vs 36.0% overall (n=156, -7.4pp)
+        7:  0.94,  # WR 33.7% (n=163, borderline)
+    },
+    'prior_nho': {
+        6:  1.08,  # WR 40.4% vs 37.2% overall (n=156, +3.2pp)
+        11: 1.14,  # WR 42.3% (n=189, +5.1pp)
+        8:  0.90,  # WR 33.5% (n=167, -3.7pp)
+        16: 0.91,  # WR 33.7% (n=190, -3.5pp)
+    },
+    'markov': {
+        6:  0.59,  # WR 20.7% (n=29, -14.9pp) — terrible at 6h
+        9:  0.61,  # WR 21.7% (n=46, -13.9pp) — terrible at 9h
+        12: 0.75,  # WR 26.5% (n=34, -9.1pp)
+        17: 0.68,  # WR 24.1% (n=29, -11.5pp)
+    },
+}
+
 # ── Time-of-day SIZE prior cache (legacy — giữ cho backward compat) ──────────
 _tod_prior_cache: dict = {}
 _tod_prior_ts: int = 0
@@ -1369,7 +1391,9 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
         else:
             wr_mult    = _mults.get(v['name'], 1.0)
             decay_mult = _decay.get(v['name'], {}).get('decay', 1.0)
-            eff = max(0.5, wr_mult * decay_mult)  # floor 0.5 keeps prior_nho always active
+            # K: per-voter hourly adjustment (3000-kỳ per-hour WR analysis)
+            hour_adj   = _VOTER_HOUR_MULT.get(v['name'], {}).get(_vn_hour, 1.0)
+            eff = max(0.3, wr_mult * decay_mult * hour_adj)
         _eff_mults[v['name']] = eff
         size_weights[v['size']] += v['conf'] * eff
     size_tally = Counter(v['size'] for v in votes)  # kept for logging
