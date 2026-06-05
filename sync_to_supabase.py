@@ -1326,7 +1326,7 @@ if __name__ == '__main__':
     print(f"\n{'='*52}")
     print(f"  Bingo18 Sync v4.3 — mode: {args.mode}")
     print(f"  DB: {DB_CONFIG['host']}")
-    print(f"  Bảng: {TABLE}")
+    print(f"  Table: {TABLE}")
     print(f"{'='*52}\n")
 
     {'test': mode_test, 'bulk': mode_bulk, 'watch': mode_watch,

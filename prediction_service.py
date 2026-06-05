@@ -1116,19 +1116,12 @@ def _apply_size_prediction(numbers: List[int], df, size_pred, banned: set,
         if not target_combos:
             return numbers
 
-        # Narrow to likely next sum from transition cache (improves is_win_sum)
-        # Only apply when transition gives clear signal (pct > 8.5% = 35% above uniform baseline 6.25%)
-        if prev_sum is not None:
-            _tc = _transition_cache
-            top_sums = (_tc.get('top_sums', {}).get(prev_sum, []) if _tc else [])
-            for next_sum, pct in top_sums[:2]:
-                if (SizePredictor._cat(next_sum) == pred_cat and pct > 0.085):
-                    sum_filtered = [c for c in target_combos if sum(c) == next_sum]
-                    if sum_filtered:
-                        target_combos = sum_filtered
-                        logger.info("SumAlign: prev=%d → prefer sum=%d (%.1f%%) → %d combos",
-                                    prev_sum, next_sum, pct * 100, len(sum_filtered))
-                        break
+        # Prefer mode sum within predicted SIZE (highest base probability by combinatorics)
+        _SIZE_MODE_SUM = {'NHO': 9, 'HOA': 10, 'LON': 12}
+        _mode = _SIZE_MODE_SUM.get(pred_cat)
+        _mode_combos = [c for c in target_combos if sum(c) == _mode]
+        if _mode_combos:
+            target_combos = _mode_combos
 
         coldest = min(target_combos, key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq))
         logger.info("SizePredictor: %s→%s (conf=%.2f) swap %s→%s",
@@ -1458,26 +1451,38 @@ def _run_majority_vote(df, next_draw: int, hybrid, selector, fwbr, ensemble,
     _pnf = _recent_pred_nums if _recent_pred_nums else None
     _mfreq = _build_multi_window_combo_freq(df, windows=(60, 100))  # B: multi-window cold
 
+    # Mode sum within each SIZE (highest base probability by combinatorics)
+    _SIZE_MODE_SUM = {'NHO': 9, 'HOA': 10, 'LON': 12}
+
     if best_count >= 2:
         numbers = list(best_combo)
     else:
-        # No exact-combo consensus → pick coldest combo across ALL combos in majority SIZE
+        # No exact-combo consensus → prefer mode-sum combos in majority SIZE, then coldest
         all_size_combos = [c for c in ComboColdModel.ALL_COMBOS
                            if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if all_size_combos:
-            numbers = list(min(all_size_combos,
+            _mode = _SIZE_MODE_SUM.get(majority_size)
+            _mode_combos = [c for c in all_size_combos if sum(c) == _mode]
+            _pool = _mode_combos if _mode_combos else all_size_combos
+            numbers = list(min(_pool,
                                key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf, _mfreq)))
+            if _mode_combos:
+                logger.info("ModeSum: %s → sum=%d pool (%d combos) → %s",
+                            majority_size, _mode, len(_mode_combos), sorted(numbers))
         else:
             best_vote = max(majority_votes, key=lambda v: v['conf'])
             numbers = best_vote['nums']
 
-    # Kiểm tra ban-list; nếu bị ban → coldest combo trong majority SIZE
+    # Kiểm tra ban-list; nếu bị ban → coldest mode-sum combo trong majority SIZE
     current_combo = tuple(sorted(numbers))
     if current_combo in banned:
         target = [c for c in ComboColdModel.ALL_COMBOS
                   if SizePredictor._cat(sum(c)) == majority_size and c not in banned]
         if target:
-            numbers = list(min(target,
+            _mode = _SIZE_MODE_SUM.get(majority_size)
+            _mode_t = [c for c in target if sum(c) == _mode]
+            _pool_t = _mode_t if _mode_t else target
+            numbers = list(min(_pool_t,
                                key=lambda c: _cold_score(c, combo_freq, num_freq, sum_freq, _pnf, _mfreq)))
 
     vote_share = size_weights[majority_size] / total_weight  # 0-1: consensus strength
