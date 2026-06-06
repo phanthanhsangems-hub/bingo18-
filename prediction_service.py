@@ -155,6 +155,10 @@ def _get_models(db):
 # ── Ban-list diversity ────────────────────────────────────────
 BAN_WINDOW = 8    # số kỳ gần nhất không được lặp combo
 
+# P151: Triples banned permanently — occur 4× less than expected (0.45% vs 1.79% uniform)
+# majority_vote was picking them 24% of the time via cold score; triple SUM WR = 5.4%
+_BANNED_TRIPLES = frozenset({(1,1,1),(2,2,2),(3,3,3),(4,4,4),(5,5,5),(6,6,6)})
+
 def _get_banned_combos(db: DatabaseManager) -> set:
     """Trả về set các combo (tuple sorted) đã predict trong BAN_WINDOW kỳ gần nhất."""
     conn = db.get_connection()
@@ -166,7 +170,7 @@ def _get_banned_combos(db: DatabaseManager) -> set:
         rows = cur.fetchall()
     finally:
         conn.close()
-    banned = set()
+    banned = set(_BANNED_TRIPLES)  # always ban triples
     for (nums,) in rows:
         parsed = json.loads(nums) if isinstance(nums, str) else nums
         banned.add(tuple(sorted(int(x) for x in parsed)))
