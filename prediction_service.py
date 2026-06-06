@@ -155,9 +155,21 @@ def _get_models(db):
 # ── Ban-list diversity ────────────────────────────────────────
 BAN_WINDOW = 8    # số kỳ gần nhất không được lặp combo
 
-# P151: Triples banned permanently — occur 4× less than expected (0.45% vs 1.79% uniform)
-# majority_vote was picking them 24% of the time via cold score; triple SUM WR = 5.4%
-_BANNED_TRIPLES = frozenset({(1,1,1),(2,2,2),(3,3,3),(4,4,4),(5,5,5),(6,6,6)})
+# P151/P152: Only predict from 20 distinct-number combos (3 different numbers).
+# Analysis of 67k draws: distinct=1.56× expected, pair=0.78×, triple=0.26×.
+# Machine structurally favors distinct combos — pairs/triples are permanently suppressed.
+# 20 distinct combos cover 55.6% of actual draws; cold score now works without structural bias.
+_STRUCTURAL_BANS: frozenset = frozenset({
+    # 6 triples
+    (1,1,1),(2,2,2),(3,3,3),(4,4,4),(5,5,5),(6,6,6),
+    # 30 pairs (one repeated digit + one different)
+    (1,1,2),(1,1,3),(1,1,4),(1,1,5),(1,1,6),
+    (1,2,2),(2,2,3),(2,2,4),(2,2,5),(2,2,6),
+    (1,3,3),(2,3,3),(3,3,4),(3,3,5),(3,3,6),
+    (1,4,4),(2,4,4),(3,4,4),(4,4,5),(4,4,6),
+    (1,5,5),(2,5,5),(3,5,5),(4,5,5),(5,5,6),
+    (1,6,6),(2,6,6),(3,6,6),(4,6,6),(5,6,6),
+})
 
 def _get_banned_combos(db: DatabaseManager) -> set:
     """Trả về set các combo (tuple sorted) đã predict trong BAN_WINDOW kỳ gần nhất."""
@@ -170,7 +182,7 @@ def _get_banned_combos(db: DatabaseManager) -> set:
         rows = cur.fetchall()
     finally:
         conn.close()
-    banned = set(_BANNED_TRIPLES)  # always ban triples
+    banned = set(_STRUCTURAL_BANS)  # always ban pairs + triples (structural bias)
     for (nums,) in rows:
         parsed = json.loads(nums) if isinstance(nums, str) else nums
         banned.add(tuple(sorted(int(x) for x in parsed)))
