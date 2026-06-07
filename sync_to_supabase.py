@@ -388,7 +388,7 @@ def check_and_alert_hot_combo(conn, draw: dict, alerted: dict):
 
 
 def _tg_send(text: str):
-    """Gửi tin nhắn Telegram đơn giản."""
+    """Gửi tin nhắn Telegram đơn giản (plain text)."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
         return
     try:
@@ -399,6 +399,23 @@ def _tg_send(text: str):
         )
     except Exception as e:
         logger.warning(f"Telegram send: {e}")
+
+
+def _tg_html(text: str):
+    """Gửi tin nhắn Telegram với HTML formatting."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT, "text": text, "parse_mode": "HTML"},
+            timeout=5,
+        )
+        if not r.ok:
+            import re as _re
+            _tg_send(_re.sub(r'<[^>]+>', '', text))
+    except Exception as e:
+        logger.warning(f"Telegram html: {e}")
 
 
 def announce_prediction(conn, draw_number: int):
@@ -682,21 +699,99 @@ def check_triple_number(draw: dict, triple_alerted: dict):
         if isinstance(nums, str):
             import json as _j
             nums = _j.loads(nums)
+        nums = [int(x) for x in nums]
         if len(nums) == 3 and nums[0] == nums[1] == nums[2]:
             draw_id = draw.get('draw_id', '?')
             if triple_alerted.get(draw_id):
                 return
             triple_alerted[draw_id] = True
-            sz = draw.get('size', '')
-            sz_vn = {'NHO': 'NHỎ', 'HOA': 'HÒA', 'LON': 'LỚN'}.get(sz, sz)
-            _tg_send(
-                f"🎯 *BA SỐ GIỐNG NHAU!*\n"
-                f"Kỳ #{draw_id}: [{nums[0]}, {nums[1]}, {nums[2]}] — {sz_vn}\n"
-                f"Xác suất: 1/36 ≈ 2.8%"
+            n = nums[0]
+            s = sum(nums)
+            size_vi = 'NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')
+            _tg_html(
+                f"🎰  <b>TRIPLE RA ROI! KY #{draw_id}</b>\n"
+                f"────────────────────\n"
+                f"     <b>{n}  ·  {n}  ·  {n}</b>\n"
+                f"     Tong <b>{s}</b>   <b>{size_vi}</b>\n"
+                f"────────────────────\n"
+                f"Xac suat: 0.45% — trung binh 220 ky moi ra 1 lan"
             )
-            logger.info("Triple alert kỳ #%s: [%s,%s,%s]", draw_id, *nums)
+            logger.info("Triple alert ky #%s: %s-%s-%s", draw_id, n, n, n)
     except Exception as e:
         logger.warning("check_triple_number: %s", e)
+
+
+def check_pair_triple_drought(conn, drought_alerted: dict):
+    """Alert khi triple hoặc pair chưa ra trong nhiều kỳ liên tiếp (GAN RA)."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        import json as _j
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT numbers FROM draw_history
+            ORDER BY draw_number DESC LIMIT 120
+        """)
+        rows = [r[0] for r in cur.fetchall()]
+        cur.close()
+
+        def parse(raw):
+            if isinstance(raw, list): return [int(x) for x in raw]
+            return [int(x) for x in _j.loads(raw)]
+
+        # Đếm kỳ liên tiếp gần nhất KHÔNG có triple / pair
+        triple_drought = pair_drought = 0
+        for raw in rows:
+            nums = parse(raw)
+            from collections import Counter as _C
+            mc = max(_C(nums).values())
+            if mc == 3:
+                break
+            triple_drought += 1
+        for raw in rows:
+            nums = parse(raw)
+            from collections import Counter as _C
+            mc = max(_C(nums).values())
+            if mc >= 2:
+                break
+            pair_drought += 1
+
+        # ── TRIPLE drought ─────────────────────────────────────
+        TRIPLE_THRESH = 50   # avg=220 ky; alert khi qua 50 (lan dau) va 80
+        for threshold in (50, 80):
+            key = f'triple_d{threshold}'
+            if triple_drought >= threshold:
+                if not drought_alerted.get(key):
+                    drought_alerted[key] = True
+                    _tg_html(
+                        f"⚠️  <b>TRIPLE CHUA RA {triple_drought} KY!</b>\n"
+                        f"────────────────────\n"
+                        f"Trung binh 220 ky/lan — dang cham\n"
+                        f"Chon: 1·1·1  2·2·2  3·3·3  4·4·4  5·5·5  6·6·6"
+                    )
+                    logger.info("Triple drought alert: %d ky", triple_drought)
+            else:
+                drought_alerted.pop(key, None)  # reset khi triple da ra
+
+        # ── PAIR drought ───────────────────────────────────────
+        PAIR_THRESH = 6   # avg=2.4 ky; alert khi qua 6 (1 lan) va 9
+        for threshold in (6, 9):
+            key = f'pair_d{threshold}'
+            if pair_drought >= threshold:
+                if not drought_alerted.get(key):
+                    drought_alerted[key] = True
+                    _tg_html(
+                        f"⚠️  <b>BO DOI CHUA RA {pair_drought} KY!</b>\n"
+                        f"────────────────────\n"
+                        f"Trung binh 2.4 ky/lan — dang kho han\n"
+                        f"Xac suat co bo doi ky tiep: ~42%"
+                    )
+                    logger.info("Pair drought alert: %d ky", pair_drought)
+            else:
+                drought_alerted.pop(key, None)
+
+    except Exception as e:
+        logger.warning("check_pair_triple_drought: %s", e)
 
 
 def check_cold_numbers(conn, cold_alerted: dict):
@@ -1178,6 +1273,7 @@ def mode_watch():
     triple_alerted:    dict = {}  # draw_id → True (#32)
     hoa_reeval_state:  dict = {}  # {last_ts} (#49)
     wr_alerted:        dict = {}  # {low, recovered} (#42)
+    drought_alerted:   dict = {}  # triple_dN / pair_dN → True
     conf_gap_alerted:  dict = {}  # {active} (#47)
     sh_alerted:        dict = {}  # {status, last_check} system health
     last_draw_time_utc       = None  # #24 gap detector
@@ -1225,6 +1321,8 @@ def mode_watch():
                     check_system_health_alert(conn, sh_alerted)
                     # #49: HOA monthly re-evaluation
                     check_hoa_reeval(conn, hoa_reeval_state)
+                    # triple/pair drought alert (GAN RA)
+                    check_pair_triple_drought(conn, drought_alerted)
             else:
                 logger.info(f"Không có kỳ mới (last=#{last_id})")
                 check_draw_gap(last_draw_time_utc, gap_alerted)  # #24
