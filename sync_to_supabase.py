@@ -1115,13 +1115,61 @@ def _run_sync_predictions(limit: int = 50):
         logger.warning("sync_predictions failed: %s", e)
 
 
+def _send_play_reminder(conn, draw_number: int):
+    """Gửi nhắc nhở ngắn ~2 phút trước kỳ draw_number."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT:
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT predicted_numbers, confidence
+            FROM predictions
+            WHERE draw_number = %s
+              AND model_name = 'majority_vote'
+            ORDER BY prediction_time DESC LIMIT 1
+        """, (draw_number,))
+        row = cur.fetchone()
+        cur.close()
+        if not row:
+            return
+        pred_nums, conf = row
+        if isinstance(pred_nums, str):
+            import json as _j
+            pred_nums = _j.loads(pred_nums)
+        nums = [int(x) for x in pred_nums]
+        s = sum(nums)
+        size = 'NHO' if s <= 9 else ('HOA' if s <= 11 else 'LON')
+        size_vi   = {'NHO': 'NHO', 'HOA': 'HOA', 'LON': 'LON'}[size]
+        size_icon = {'NHO': '\U0001f535', 'HOA': '\U0001f7e1', 'LON': '\U0001f534'}[size]
+        nums_str = ' · '.join(str(n) for n in nums)
+        conf_str = f"{float(conf)*100:.0f}%" if conf else "?"
+        msg = (
+            f"⏰  <b>SAP RA KY #{draw_number} — CON ~2 PHUT!</b>\n"
+            f"────────────────────\n"
+            f"     <b>{nums_str}</b>\n"
+            f"     Tong <b>{s}</b>  {size_icon}  <b>{size_vi}</b>   ·   {conf_str}\n"
+            f"────────────────────"
+        )
+        requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT, "text": msg, "parse_mode": "HTML"},
+            timeout=5,
+        )
+        logger.info("Reminder sent for ky #%d: %s", draw_number, nums_str)
+    except Exception as e:
+        logger.warning("send_play_reminder: %s", e)
+
+
 def mode_watch():
     logger.info(f"👀  Watch mode: fetch mỗi {FETCH_INTERVAL}s, fill_gaps mỗi 600s")
 
     FILL_GAPS_INTERVAL    = 600  # 10 phút
     MISSING_PRED_INTERVAL = 300  # 5 phút — #13 auto-retry missing predictions
+    REMINDER_DELAY        = 240  # 4 phút sau kỳ mới → nhắc nhở ~2 phút trước kỳ tiếp
     last_fill_time    = 0
     last_missing_time = 0
+    reminder_due_at: float = 0   # timestamp khi cần gửi reminder
+    reminder_draw:   int   = 0   # draw_number cần nhắc (kỳ sắp ra)
     hot_combo_alerted: dict = {}  # (date_vn, combo_key) → True; tự reset theo ngày
     streak_alerted:    dict = {}  # streak_key → True
     cold_alerted:      dict = {}  # num → last_alerted_draw_number
@@ -1159,9 +1207,10 @@ def mode_watch():
                 # Trigger prediction + announce sau khi có kỳ mới (non-blocking)
                 if inserted > 0:
                     threading.Thread(target=trigger_prediction, daemon=True).start()
-                    # announce_prediction disabled: Cloud Run đã gửi tin dự đoán chi tiết
-                    # qua send_prediction (gộp kết quả + dự đoán vào 1 tin). Gửi thêm ở đây
-                    # sẽ tạo tin thứ 2 trùng lặp.
+                    # Đặt reminder 4 phút sau → nhắc nhở ~2 phút trước kỳ tiếp
+                    reminder_due_at = time.time() + REMINDER_DELAY
+                    reminder_draw   = last_inserted_id + 1
+                    logger.info("Reminder scheduled for ky #%d in %ds", reminder_draw, REMINDER_DELAY)
                     # #4: size streak alert
                     check_size_streak(conn, streak_alerted)
                     # #6: cold number alert
@@ -1215,6 +1264,12 @@ def mode_watch():
                 except Exception as e:
                     logger.warning("missing_pred check: %s", e)
                 last_missing_time = now
+
+            # Reminder: gửi nhắc nhở ~2 phút trước kỳ tiếp
+            if reminder_due_at > 0 and time.time() >= reminder_due_at and reminder_draw > 0:
+                _send_play_reminder(conn, reminder_draw)
+                reminder_due_at = 0
+                reminder_draw   = 0
 
             conn.close()
 
