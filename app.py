@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import time as _time
 
 # Auto-load .env khi chạy local (không có DATABASE_URL trong env)
@@ -351,8 +352,9 @@ def _check_triple_drought_alert():
             return
         _last_triple_alert_ts = now_t
         _triple_drought_notified_gap = gap
-        cum_prob = round((1 - 0.9722 ** gap) * 100, 1)
-        next10   = round((1 - 0.9722 ** 10) * 100, 1)
+        q_val   = 0.9722
+        cum_prob = round((1 - q_val ** gap) * 100, 1)
+        next10   = round((1 - q_val ** 10) * 100, 1)
         if gap >= _TRIPLE_DROUGHT_P95:
             level, note = "🚨", "cực hiếm — top 5% hạn hán lịch sử"
         elif gap >= _TRIPLE_DROUGHT_P90:
@@ -360,16 +362,27 @@ def _check_triple_drought_alert():
         elif gap >= 47:
             level, note = "⚠️", "trên trung bình (avg=47kỳ)"
         else:
-            level, note = "🎲", f"đang tích lũy (median=25kỳ)"
+            level, note = "🎲", "đang tích lũy (median=25kỳ)"
+        # Milestone projections from NOW (memoryless)
+        log_q = math.log(q_val)
+        milestones = []
+        for pct, label in [(50, "Median"), (75, "75%"), (90, "P90"), (95, "P95")]:
+            n = math.ceil(math.log(1 - pct / 100) / log_q)
+            draw_at = latest_draw + n
+            hrs = n * 6 / 60
+            hrs_str = f"{hrs:.1f}h" if hrs < 24 else f"{hrs/24:.1f}ngày"
+            milestones.append(f"  {label}: ~{n} kỳ → <b>#{draw_at}</b> (~{hrs_str})")
+        milestone_text = "\n".join(milestones)
         from telegram_bot import TelegramBot
         from zoneinfo import ZoneInfo
         TelegramBot().send_message(
             f"{level} <b>Triple Alert · {gap} kỳ chưa có triple</b>\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"Kỳ triple cuối: <b>#{last_triple_draw}</b> · {note}\n"
-            f"📊 Xác suất tích lũy đã thoát: <b>{cum_prob}%</b>\n"
-            f"🎲 P(triple trong 10 kỳ tới): <b>{next10}%</b>\n"
-            f"💡 Mỗi kỳ luôn là 2.78% — cân nhắc <b>Bộ 3 bất kỳ ×20</b>\n"
+            f"📊 Xác suất đã qua: <b>{cum_prob}%</b>  |  P(10 kỳ tới): <b>{next10}%</b>\n"
+            f"\n📅 Dự kiến triple tiếp theo (từ kỳ #{latest_draw}):\n"
+            f"{milestone_text}\n"
+            f"\n💡 Mỗi kỳ luôn 2.78% — cân nhắc <b>Bộ 3 bất kỳ ×20</b>\n"
             f"⏱ {datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%H:%M %d/%m/%Y')} VN"
         )
     except Exception:
