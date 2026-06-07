@@ -756,8 +756,37 @@ def check_pair_triple_drought(conn, drought_alerted: dict):
                 break
             pair_drought += 1
 
+        # ── Tìm triple lạnh nhất (chưa ra lâu nhất) ──────────────
+        cur2 = conn.cursor()
+        cur2.execute("""
+            SELECT draw_number, numbers FROM draw_history
+            ORDER BY draw_number DESC LIMIT 2000
+        """)
+        history = [(r[0], parse(r[1])) for r in cur2.fetchall()]
+        cur2.close()
+
+        triples_all = [(v, v, v) for v in range(1, 7)]
+        triple_last_seen = {}  # value → draws ago
+        max_dn = history[0][0] if history else 0
+        for v in range(1, 7):
+            last = next(
+                (max_dn - dn for dn, nums in history if nums[0] == nums[1] == nums[2] == v),
+                9999
+            )
+            triple_last_seen[v] = last
+
+        coldest_triple_val = max(triple_last_seen, key=triple_last_seen.get)
+        coldest_ago        = triple_last_seen[coldest_triple_val]
+        coldest_str        = f"{coldest_triple_val}·{coldest_triple_val}·{coldest_triple_val}"
+        coldest_s          = coldest_triple_val * 3
+        coldest_size       = 'NHO' if coldest_s <= 9 else 'LON'
+
+        # Bảng tất cả 6 triples với số kỳ vắng mặt
+        triple_table = "  ".join(
+            f"{v}·{v}·{v}({triple_last_seen[v]}k)" for v in range(1, 7)
+        )
+
         # ── TRIPLE drought ─────────────────────────────────────
-        TRIPLE_THRESH = 50   # avg=220 ky; alert khi qua 50 (lan dau) va 80
         for threshold in (50, 80):
             key = f'triple_d{threshold}'
             if triple_drought >= threshold:
@@ -766,10 +795,13 @@ def check_pair_triple_drought(conn, drought_alerted: dict):
                     _tg_html(
                         f"⚠️  <b>TRIPLE CHUA RA {triple_drought} KY!</b>\n"
                         f"────────────────────\n"
-                        f"Trung binh 220 ky/lan — dang cham\n"
-                        f"Chon: 1·1·1  2·2·2  3·3·3  4·4·4  5·5·5  6·6·6"
+                        f"🎯  Goi y choi:  <b>{coldest_str}</b>  ({coldest_size})  — vang <b>{coldest_ago} ky</b>\n"
+                        f"────────────────────\n"
+                        f"Tat ca 6 triple (vang mat):\n"
+                        f"{triple_table}"
                     )
-                    logger.info("Triple drought alert: %d ky", triple_drought)
+                    logger.info("Triple drought alert: %d ky — coldest: %s (%d k)",
+                                triple_drought, coldest_str, coldest_ago)
             else:
                 drought_alerted.pop(key, None)  # reset khi triple da ra
 
