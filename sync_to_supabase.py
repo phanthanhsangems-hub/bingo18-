@@ -341,7 +341,8 @@ def check_and_alert_hot_combo(conn, draw: dict, alerted: dict):
         sorted_nums = sorted(nums)
         cur.execute("""
             SELECT COUNT(*) FROM draw_history
-            WHERE (SELECT array_agg(x ORDER BY x) FROM jsonb_array_elements_text(numbers::jsonb) AS x)
+            WHERE (SELECT array_agg(x::int ORDER BY x::int)
+                   FROM jsonb_array_elements_text(numbers::jsonb) AS x)
                   = %s::int[]
               AND (draw_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                   = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
@@ -351,6 +352,7 @@ def check_and_alert_hot_combo(conn, draw: dict, alerted: dict):
         count = row[0] if row else 0
     except Exception as e:
         logger.warning(f"check_hot_combo query: {e}")
+        conn.rollback()
         return
 
     if count < 3:
@@ -1227,11 +1229,14 @@ def mode_bulk():
         trigger_prediction()
 
 
-def _run_sync_predictions(limit: int = 50):
+def _run_sync_predictions(limit: int = 50, min_draw: int = 0):
     """Backfill predictions for draws inserted by fill_gaps (runs in daemon thread)."""
     try:
+        cmd = [sys.executable, 'sync_predictions.py', '--limit', str(limit)]
+        if min_draw > 0:
+            cmd += ['--min-draw', str(min_draw)]
         result = subprocess.run(
-            [sys.executable, 'sync_predictions.py', '--limit', str(limit)],
+            cmd,
             capture_output=True, text=True, timeout=300,
         )
         if result.returncode == 0:
@@ -1377,18 +1382,22 @@ def mode_watch():
                 try:
                     cur_m = conn.cursor()
                     cur_m.execute("""
-                        SELECT COUNT(*) FROM draw_history dh
+                        SELECT COUNT(*), (SELECT MAX(draw_number) - 200 FROM draw_history)
+                        FROM draw_history dh
                         LEFT JOIN predictions p ON p.draw_number = dh.draw_number
                         WHERE p.id IS NULL
                           AND dh.draw_number > (SELECT MAX(draw_number) - 200 FROM draw_history)
                     """)
-                    missing = cur_m.fetchone()[0] or 0
+                    row_m = cur_m.fetchone()
+                    missing = row_m[0] or 0
+                    min_draw_threshold = row_m[1] or 0
                     cur_m.close()
                     if missing > 0:
-                        logger.info("#13 auto-retry: %d kỳ thiếu prediction — sync...", missing)
+                        logger.info("#13 auto-retry: %d kỳ thiếu prediction (draw>%d) — sync...",
+                                    missing, min_draw_threshold)
                         threading.Thread(
                             target=_run_sync_predictions,
-                            args=(missing + 5,),
+                            args=(missing + 5, min_draw_threshold),
                             daemon=True,
                         ).start()
                 except Exception as e:

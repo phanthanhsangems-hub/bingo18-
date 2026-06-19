@@ -54,7 +54,7 @@ def get_draws_before(db, draw_number: int, limit: int = 100):
     return df
 
 
-def run(limit: int = 500, dry_run: bool = False, batch_size: int = 50):
+def run(limit: int = 500, dry_run: bool = False, batch_size: int = 50, min_draw: int = 0):
     from database import DatabaseManager
     from models import HybridModel, ModelSelector
     import config
@@ -66,12 +66,14 @@ def run(limit: int = 500, dry_run: bool = False, batch_size: int = 50):
     try:
         cur = conn.cursor()
         ph = db._ph()
+        min_draw_clause = f"AND dh.draw_number >= {min_draw}" if min_draw > 0 else ""
         cur.execute(f"""
             SELECT dh.draw_number, dh.numbers
             FROM draw_history dh
             WHERE NOT EXISTS (
                 SELECT 1 FROM predictions p WHERE p.draw_number = dh.draw_number
             )
+            {min_draw_clause}
             ORDER BY dh.draw_number ASC
             LIMIT {ph}
         """, (limit,))
@@ -200,10 +202,12 @@ def main():
                         help="Số kỳ tối đa cần xử lý (mặc định: 500)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Chỉ xem, không ghi DB")
-    parser.add_argument("--batch",   type=int, default=50,
+    parser.add_argument("--batch",    type=int, default=50,
                         help="Log tiến độ mỗi N kỳ (mặc định: 50)")
+    parser.add_argument("--min-draw", type=int, default=0,
+                        help="Chỉ xử lý draw_number >= giá trị này (mặc định: 0 = tất cả)")
     args = parser.parse_args()
-    run(limit=args.limit, dry_run=args.dry_run, batch_size=args.batch)
+    run(limit=args.limit, dry_run=args.dry_run, batch_size=args.batch, min_draw=args.min_draw)
 
 
 if __name__ == "__main__":
